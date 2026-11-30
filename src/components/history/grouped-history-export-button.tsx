@@ -13,11 +13,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   collectGroupedExport,
-  groupedExportContent,
   type HistoryGroupFilters,
   type HistoryKind,
 } from "@/modules/history/grouped-history";
 import { loadHistoryGroupDocumentsAction } from "@/modules/history/grouped-history.actions";
+import { downloadGroupedDocuments } from "./grouped-history-download";
 
 type Scope = "page" | "filtered" | "all";
 const SCOPES: { value: Scope; label: string }[] = [
@@ -53,40 +53,12 @@ export function GroupedHistoryExportButton({
           limit: 500,
         })
       );
-      const { headers, rows } = groupedExportContent(kind, documents);
-      const module = await import("xlsx");
-      const XLSX = module.default ?? module;
-      const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-      sheet["!cols"] = headers.map((header, index) => ({
-        wch: Math.min(
-          55,
-          rows.reduce(
-            (max, row) => Math.max(max, String(row[index] ?? "").length),
-            header.length
-          ) + 2
-        ),
-      }));
-      let blob: Blob;
-      if (format === "csv") {
-        blob = new Blob(["\uFEFF", XLSX.utils.sheet_to_csv(sheet)], {
-          type: "text/csv;charset=utf-8;",
-        });
-      } else {
-        const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, sheet, "Comprobantes");
-        blob = new Blob(
-          [XLSX.write(workbook, { type: "array", bookType: "xlsx" })],
-          {
-            type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-          }
-        );
-      }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${kind === "sales" ? "ventas" : "compras"}-historicas-${scope}-${new Date().toISOString().slice(0, 10)}.${format}`;
-      link.click();
-      URL.revokeObjectURL(url);
+      await downloadGroupedDocuments(
+        kind,
+        documents,
+        `${kind === "sales" ? "ventas" : "compras"}-historicas-${scope}-${new Date().toISOString().slice(0, 10)}`,
+        format
+      );
     } catch (error) {
       toast.error(
         error instanceof Error

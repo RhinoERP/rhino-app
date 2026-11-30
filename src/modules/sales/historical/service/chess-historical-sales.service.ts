@@ -109,16 +109,6 @@ export type ChessHistoricalSalesPage = {
   pageSize: number;
 };
 
-export type ChessHistoricalSalesProductMetric = {
-  product_id: string | null;
-  product_chess_code: string;
-  product_name: string;
-  signed_quantity: number | null;
-  signed_remainder_quantity: number;
-  signed_amount: number;
-  document_count: number;
-};
-
 async function getReadableOrganization(orgSlug: string) {
   const [organization, access] = await Promise.all([
     getOrganizationBySlug(orgSlug),
@@ -329,35 +319,6 @@ export async function getChessHistoricalSalesExport(
   }
 
   return documents;
-}
-
-export async function getChessHistoricalSalesProductMetrics(
-  orgSlug: string,
-  dateFrom: string,
-  dateTo: string,
-  limit = 20
-): Promise<ChessHistoricalSalesProductMetric[] | null> {
-  const organization = await getReadableOrganization(orgSlug);
-  if (!organization) {
-    return null;
-  }
-
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc(
-    "get_historical_sales_product_metrics" as never,
-    {
-      p_org_id: organization.id,
-      p_date_from: dateFrom,
-      p_date_to: dateTo,
-      p_limit: limit,
-    } as never
-  );
-  if (error) {
-    throw new Error(
-      `No se pudieron calcular métricas por producto: ${error.message}`
-    );
-  }
-  return (data ?? []) as ChessHistoricalSalesProductMetric[];
 }
 
 export type ChessHistoricalSalesLine = {

@@ -52,6 +52,20 @@ export function historyGroupAmount(value: number, currency: string) {
   );
 }
 
+export function historyPartyExportFileName(
+  kind: HistoryKind,
+  partyKey: string,
+  date = new Date()
+) {
+  const code = partyKey.startsWith("code:") ? partyKey.slice(5) : "sin-cliente";
+  const safeCode =
+    code
+      .replace(/[^a-zA-Z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "sin-codigo";
+  return `${kind === "sales" ? "ventas" : "compras"}-historicas-${safeCode}-${date.toISOString().slice(0, 10)}`;
+}
+
 export function groupedExportContent(
   kind: HistoryKind,
   documents: HistoryGroupDocument[]
