@@ -62,7 +62,6 @@ import {
   getPurchaseDiscountDetails,
   type PurchaseDiscountDetails,
   recalculateHabitualPurchaseLine,
-  updatePurchaseListCost,
 } from "@/modules/purchases/utils/purchase-discounts";
 import {
   quantityAfterVariantChange,
@@ -981,6 +980,10 @@ export function PurchaseDetailItems({
                   };
                   const unitLabel =
                     unitOfMeasureLabels[unitOfMeasure] || unitOfMeasure;
+                  const hasItemizedDiscounts =
+                    discountsEnabled || item.list_unit_cost != null;
+                  const showDiscount =
+                    !hasItemizedDiscounts || (item.discount_percent ?? 0) > 0;
 
                   const itemIsWeightOrVolume =
                     item.unit_of_measure === "KG" ||
@@ -1011,9 +1014,16 @@ export function PurchaseDetailItems({
                     <div
                       className={cn(
                         "grid gap-3 px-4 py-3",
-                        isCaseProduct
-                          ? "grid-cols-2 items-end sm:grid-cols-3 xl:grid-cols-[minmax(160px,1.4fr)_minmax(110px,1fr)_minmax(80px,0.7fr)_minmax(120px,1fr)_auto]"
-                          : "sm:grid-cols-[minmax(0,2fr)_80px_100px_100px_80px_120px_auto] sm:items-center"
+                        isCaseProduct && "grid-cols-2 items-end sm:grid-cols-3",
+                        isCaseProduct &&
+                          (showDiscount
+                            ? "xl:grid-cols-[minmax(160px,1.4fr)_minmax(110px,1fr)_minmax(80px,0.7fr)_minmax(120px,1fr)_auto]"
+                            : "xl:grid-cols-[minmax(160px,1.4fr)_minmax(110px,1fr)_minmax(120px,1fr)_auto]"),
+                        !isCaseProduct && "sm:items-center",
+                        !isCaseProduct &&
+                          (showDiscount
+                            ? "sm:grid-cols-[minmax(0,2fr)_80px_100px_100px_80px_120px_auto]"
+                            : "sm:grid-cols-[minmax(0,2fr)_80px_100px_100px_120px_auto]")
                       )}
                       key={item.id ?? item.product_id}
                     >
@@ -1021,7 +1031,9 @@ export function PurchaseDetailItems({
                         className={cn(
                           "min-w-0",
                           isCaseProduct &&
-                            "col-span-2 sm:col-span-3 xl:col-span-5"
+                            (showDiscount
+                              ? "col-span-2 sm:col-span-3 xl:col-span-5"
+                              : "col-span-2 sm:col-span-3 xl:col-span-4")
                         )}
                       >
                         <div className="flex flex-wrap items-center gap-2">
@@ -1250,38 +1262,44 @@ export function PurchaseDetailItems({
                         })()}
                       </div>
 
-                      <div className="flex flex-col gap-1">
-                        <span className="text-muted-foreground text-xs">
-                          {item.list_unit_cost != null
-                            ? "Descuento adicional %"
-                            : "Descuento %"}
-                        </span>
-                        {isEditingDetails ? (
-                          <Input
-                            className="h-8 w-full"
-                            inputMode="decimal"
-                            max={100}
-                            min={0}
-                            onChange={(event) => {
-                              handleDiscountChange(item.id, event.target.value);
-                            }}
-                            step="0.01"
-                            type="number"
-                            value={
-                              Number.isNaN(item.discount_percent) ||
-                              item.discount_percent === 0
-                                ? ""
-                                : item.discount_percent
-                            }
-                          />
-                        ) : (
-                          <p className="text-sm">
-                            {item.discount_percent && item.discount_percent > 0
-                              ? `${item.discount_percent}%`
-                              : "-"}
-                          </p>
-                        )}
-                      </div>
+                      {showDiscount && (
+                        <div className="flex flex-col gap-1">
+                          <span className="text-muted-foreground text-xs">
+                            {hasItemizedDiscounts
+                              ? "Descuento adicional"
+                              : "Descuento %"}
+                          </span>
+                          {isEditingDetails && !hasItemizedDiscounts ? (
+                            <Input
+                              className="h-8 w-full"
+                              inputMode="decimal"
+                              max={100}
+                              min={0}
+                              onChange={(event) => {
+                                handleDiscountChange(
+                                  item.id,
+                                  event.target.value
+                                );
+                              }}
+                              step="0.01"
+                              type="number"
+                              value={
+                                Number.isNaN(item.discount_percent) ||
+                                item.discount_percent === 0
+                                  ? ""
+                                  : item.discount_percent
+                              }
+                            />
+                          ) : (
+                            <p className="text-sm">
+                              {item.discount_percent &&
+                              item.discount_percent > 0
+                                ? `${item.discount_percent}%`
+                                : "-"}
+                            </p>
+                          )}
+                        </div>
+                      )}
 
                       <div className="flex flex-col items-start gap-1 sm:items-end">
                         <span className="text-muted-foreground text-xs">
@@ -1371,15 +1389,6 @@ export function PurchaseDetailItems({
                                           postInvoiceIncludeTaxes,
                                         ...details,
                                       }
-                                    : current
-                                )
-                              )
-                            }
-                            onListCostChange={(cost) =>
-                              onItemsChange(
-                                items.map((current) =>
-                                  current === item
-                                    ? updatePurchaseListCost(item, cost)
                                     : current
                                 )
                               )

@@ -71,9 +71,10 @@ export function PurchaseDiscountsSettings({
                 Calcular descuentos post factura con impuestos
               </Label>
               <p className="text-muted-foreground text-sm">
-                Aplica a las nuevas líneas. Apagado: base neta sin impuestos.
-                Los descuentos habituales siempre son preimpuestos; los post
-                factura solo afectan el costo operativo.
+                Apagado: se calculan sobre el neto sin impuestos. Encendido:
+                sobre el neto más impuestos. Solo cambia el costo operativo, no
+                el total de la compra ni la deuda. Aplica a nuevas líneas; las
+                guardadas conservan su base.
               </p>
             </div>
             <Switch

@@ -80,6 +80,12 @@ const configNavItems: ConfigNavItem[] = [
     requiredPermission: ADMIN_PERMISSION,
   },
   {
+    title: "Descuentos",
+    url: (slug: string) => `/org/${slug}/configuracion/descuentos`,
+    icon: PercentIcon,
+    requiredPermission: ADMIN_PERMISSION,
+  },
+  {
     title: "Preventa",
     url: (slug: string) => `/org/${slug}/configuracion/preventa`,
     icon: ReceiptIcon,

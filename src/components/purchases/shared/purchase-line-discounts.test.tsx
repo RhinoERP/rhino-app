@@ -16,6 +16,9 @@ it("editar un descuento post factura actualiza el costo operativo sin cambiar el
       PurchaseDiscountDetails & { unit_cost: number; subtotal: number }
     >({
       unit_cost: 100,
+      list_unit_cost: 125,
+      habitual_discount_method: "sequential",
+      discount_1_percentage: 20,
       subtotal: 1000,
       post_invoice_volume_discount_percentage: 0,
     });
@@ -28,7 +31,6 @@ it("editar un descuento post factura actualiza el costo operativo sin cambiar el
           item={item}
           netAmount={item.subtotal}
           onChange={(details) => setItem({ ...item, ...details })}
-          onListCostChange={vi.fn()}
           taxAmount={210}
         />
       </>
@@ -55,7 +57,7 @@ it("editar un descuento post factura actualiza el costo operativo sin cambiar el
     });
     expect(container.textContent).toContain("Subtotal fiscal: 1000");
     expect(container.textContent?.replace(/\s/g, "")).toContain(
-      "Costooperativodelalínea:$800,00"
+      "Costooperativo:$800,00"
     );
     expect(input.value).toBe("20");
   } finally {
