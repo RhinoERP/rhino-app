@@ -6,10 +6,7 @@ import { HistoryViewSelector } from "@/components/history/history-view-selector"
 import { HistoricalSalesDataTable } from "@/components/sales/historical-sales-data-table";
 import { Button } from "@/components/ui/button";
 import { parseSearchParams } from "@/lib/parse-search-params";
-import {
-  getChessHistoricalSalesPage,
-  getChessHistoricalSalesProductMetrics,
-} from "@/modules/sales/historical/service/chess-historical-sales.service";
+import { getChessHistoricalSalesPage } from "@/modules/sales/historical/service/chess-historical-sales.service";
 
 export const metadata: Metadata = {
   title: "Ventas históricas CHESS",
@@ -29,13 +26,6 @@ type HistoricalSalesPageProps = {
     vista?: string;
   }>;
 };
-
-function formatAmount(value: number) {
-  return new Intl.NumberFormat("es-AR", {
-    style: "currency",
-    currency: "ARS",
-  }).format(Number(value));
-}
 
 function resolvePageResult(
   pageResult:
@@ -96,28 +86,20 @@ export default async function HistoricalSalesPage({
     );
   }
 
-  const [pageResult, productMetrics] = await Promise.all([
-    getChessHistoricalSalesPage(orgSlug, {
-      ...pagination,
-      documentCode,
-      dateFrom,
-      dateTo,
-    })
-      .then((data) => ({ data }))
-      .catch((error: unknown) => ({ error })),
-    getChessHistoricalSalesProductMetrics(
-      orgSlug,
-      dateFrom || "1900-01-01",
-      dateTo || new Date().toISOString().split("T")[0],
-      5
-    ),
-  ]);
+  const pageResult = await getChessHistoricalSalesPage(orgSlug, {
+    ...pagination,
+    documentCode,
+    dateFrom,
+    dateTo,
+  })
+    .then((data) => ({ data }))
+    .catch((error: unknown) => ({ error }));
 
   const { searchFailed, result } = resolvePageResult(
     pageResult,
     pagination.search
   );
-  if (!(productMetrics && (searchFailed || result))) {
+  if (!(searchFailed || result)) {
     notFound();
   }
   const pageData = result ?? {
@@ -146,62 +128,6 @@ export default async function HistoricalSalesPage({
           </Link>
         </Button>
       </div>
-
-      <section className="space-y-3 rounded-lg border bg-card p-4">
-        <div>
-          <h2 className="font-semibold">Productos más vendidos</h2>
-          <p className="text-muted-foreground text-sm">
-            Cinco productos principales por importe, con notas de crédito
-            restadas. Las líneas genéricas “MERCADERIA” no se asignan a un SKU.
-          </p>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[650px] text-left text-sm">
-            <thead className="text-muted-foreground">
-              <tr>
-                <th className="py-2 font-medium">Artículo</th>
-                <th className="py-2 text-right font-medium">Unidades netas</th>
-                <th className="py-2 text-right font-medium">Importe</th>
-                <th className="py-2 text-right font-medium">Comprobantes</th>
-              </tr>
-            </thead>
-            <tbody>
-              {productMetrics.map((metric) => (
-                <tr className="border-t" key={metric.product_chess_code}>
-                  <td className="py-2">
-                    <span className="font-medium">{metric.product_name}</span>
-                    <span className="ml-2 text-muted-foreground text-xs">
-                      {metric.product_chess_code}
-                    </span>
-                  </td>
-                  <td className="py-2 text-right tabular-nums">
-                    {metric.signed_quantity == null
-                      ? "Sin presentación"
-                      : Number(metric.signed_quantity).toLocaleString("es-AR")}
-                  </td>
-                  <td className="py-2 text-right tabular-nums">
-                    {formatAmount(metric.signed_amount)}
-                  </td>
-                  <td className="py-2 text-right tabular-nums">
-                    {Number(metric.document_count).toLocaleString("es-AR")}
-                  </td>
-                </tr>
-              ))}
-              {productMetrics.length === 0 ? (
-                <tr>
-                  <td
-                    className="py-5 text-center text-muted-foreground"
-                    colSpan={4}
-                  >
-                    Todavía no hay líneas de productos históricas para este
-                    período.
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
-      </section>
 
       <section className="space-y-3">
         <HistoryViewSelector />

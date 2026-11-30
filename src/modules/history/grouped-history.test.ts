@@ -14,6 +14,7 @@ import {
   collectGroupedExport,
   groupedExportContent,
   type HistoryGroupDocument,
+  historyPartyExportFileName,
 } from "./grouped-history";
 import {
   getHistoryGroupDocuments,
@@ -158,6 +159,19 @@ describe("grouped exports", () => {
       0,
       "OP 1; OP 2",
     ]);
+  });
+
+  it("names per-party exports with the CHESS code and export date", () => {
+    const date = new Date("2026-11-30T15:00:00Z");
+    expect(historyPartyExportFileName("sales", "code:12345", date)).toBe(
+      "ventas-historicas-12345-2026-11-30"
+    );
+    expect(historyPartyExportFileName("purchases", "unlinked", date)).toBe(
+      "compras-historicas-sin-cliente-2026-11-30"
+    );
+    expect(historyPartyExportFileName("sales", "code:12/34", date)).toBe(
+      "ventas-historicas-12-34-2026-11-30"
+    );
   });
 
   it("collects every batch and fails rather than exporting partial data", async () => {

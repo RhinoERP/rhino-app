@@ -18,6 +18,7 @@ import {
   historyGroupDate,
 } from "@/modules/history/grouped-history";
 import { loadHistoryGroupDocumentsAction } from "@/modules/history/grouped-history.actions";
+import { HistoryPartyExportButton } from "./history-party-export-button";
 
 export function HistoryPartyGroupPanel({
   group,
@@ -71,21 +72,30 @@ export function HistoryPartyGroupPanel({
       }}
       open={open}
     >
-      <CollapsibleTrigger className="flex w-full items-center justify-between gap-3 rounded-lg p-4 text-left hover:bg-muted/30">
-        <div>
-          <p className="font-semibold">{group.party_name}</p>
-          <p className="text-muted-foreground text-xs">
-            {Number(group.document_count).toLocaleString("es-AR")} comprobantes
-            {group.party_key.startsWith("code:")
-              ? ` · Código CHESS ${group.party_key.slice(5)}`
-              : ""}
-          </p>
-        </div>
-        <span className="flex items-center gap-2 text-sm">
-          {open ? "Ocultar" : "Ver comprobantes"}
-          {open ? <CaretDownIcon /> : <CaretRightIcon />}
-        </span>
-      </CollapsibleTrigger>
+      <div className="flex items-center gap-3 rounded-lg p-4 hover:bg-muted/30">
+        <CollapsibleTrigger className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left">
+          <div className="min-w-0">
+            <p className="truncate font-semibold">{group.party_name}</p>
+            <p className="text-muted-foreground text-xs">
+              {Number(group.document_count).toLocaleString("es-AR")}{" "}
+              comprobantes
+              {group.party_key.startsWith("code:")
+                ? ` · Código CHESS ${group.party_key.slice(5)}`
+                : ""}
+            </p>
+          </div>
+          <span className="flex shrink-0 items-center gap-2 text-sm">
+            {open ? "Ocultar" : "Ver comprobantes"}
+            {open ? <CaretDownIcon /> : <CaretRightIcon />}
+          </span>
+        </CollapsibleTrigger>
+        <HistoryPartyExportButton
+          filters={filters}
+          kind={kind}
+          orgSlug={orgSlug}
+          partyKey={group.party_key}
+        />
+      </div>
       <CollapsibleContent className="space-y-3 px-4 pb-4">
         {documents.length > 0 ? (
           <div className="max-h-[60dvh] overflow-auto rounded-md border">
