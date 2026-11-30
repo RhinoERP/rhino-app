@@ -72,18 +72,21 @@ export function HistoricalPurchasesDataTable({
       {
         id: "type",
         header: "Tipo",
+        meta: { label: "Tipo" },
         accessorFn: (doc) => PURCHASE_HISTORY_TYPES[doc.document_code],
         enableSorting: false,
       },
       {
         id: "classification",
         header: "Clasificación",
+        meta: { label: "Clasificación" },
         accessorFn: historyClassification,
         enableSorting: false,
       },
       {
         id: "total",
         header: "Movimiento de deuda",
+        meta: { label: "Movimiento de deuda" },
         accessorFn: (doc) => Math.abs(Number(doc.total_amount)) * doc.debt_sign,
         cell: ({ row }) =>
           historyAmount(
@@ -96,6 +99,7 @@ export function HistoricalPurchasesDataTable({
       {
         id: "settlement",
         header: "Estado de cuenta",
+        meta: { label: "Estado de cuenta" },
         cell: () => "Sin conciliar",
         enableSorting: false,
       },

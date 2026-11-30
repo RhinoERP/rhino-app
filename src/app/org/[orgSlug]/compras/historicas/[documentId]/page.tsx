@@ -35,7 +35,6 @@ function SourceRow({
 }) {
   return (
     <tr className="border-t">
-      <td className="px-3 py-3">{item.source_row}</td>
       <td className="px-3 py-3">
         {item.row_kind === "ARTICLE" ? "Artículo" : "Desglose contable"}
       </td>
@@ -110,7 +109,7 @@ export default async function PurchaseHistoryDetailPage({
   const { document, items } = result;
   const debt = Math.abs(Number(document.total_amount)) * document.debt_sign;
   return (
-    <main className="space-y-6">
+    <main className="min-w-0 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-muted-foreground text-sm">
@@ -204,12 +203,14 @@ export default async function PurchaseHistoryDetailPage({
           Artículos y desgloses contables conservados del Excel. La cantidad
           normalizada usa la presentación del maestro CHESS del piloto.
         </p>
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-muted/50">
+        <section
+          aria-label="Renglones del comprobante de compra"
+          className="max-h-[70dvh] overflow-auto rounded-lg border"
+        >
+          <table className="w-full min-w-[1500px] text-left text-sm [&_td]:align-top [&_th]:whitespace-nowrap">
+            <thead className="sticky top-0 z-10 bg-muted">
               <tr>
                 {[
-                  "Fila Excel",
                   "Renglón",
                   "Código",
                   "Descripción / concepto",
@@ -239,7 +240,7 @@ export default async function PurchaseHistoryDetailPage({
               ))}
             </tbody>
           </table>
-        </div>
+        </section>
       </section>
     </main>
   );

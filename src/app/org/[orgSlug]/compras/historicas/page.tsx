@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { GroupedHistorySection } from "@/components/history/grouped-history-section";
+import { HistoryViewSelector } from "@/components/history/history-view-selector";
 import { HistoricalPurchasesDataTable } from "@/components/purchases/historical-purchases-data-table";
 import { Button } from "@/components/ui/button";
 import { parseSearchParams } from "@/lib/parse-search-params";
@@ -22,6 +24,7 @@ export default async function HistoricalPurchasesPage({
     tipo?: string;
     desde?: string;
     hasta?: string;
+    vista?: string;
   }>;
 }) {
   const [{ orgSlug }, query] = await Promise.all([params, searchParams]);
@@ -47,12 +50,15 @@ export default async function HistoricalPurchasesPage({
     );
   }
   const filters = parsed.data;
-  const result = await getPurchaseHistoryPage(orgSlug, {
-    ...filters,
-    page: pagination.page,
-    pageSize: pagination.pageSize,
-  });
-  if (!result) {
+  const grouped = query.vista === "agrupada";
+  const result = grouped
+    ? null
+    : await getPurchaseHistoryPage(orgSlug, {
+        ...filters,
+        page: pagination.page,
+        pageSize: pagination.pageSize,
+      });
+  if (!(grouped || result)) {
     notFound();
   }
   return (
@@ -72,20 +78,32 @@ export default async function HistoricalPurchasesPage({
           </Link>
         </Button>
       </div>
-      <section className="space-y-3">
-        <p className="text-muted-foreground text-sm">
-          {result.totalCount.toLocaleString("es-AR")} comprobantes
-        </p>
-        <HistoricalPurchasesDataTable
-          data={result.data}
+      <HistoryViewSelector />
+      {grouped ? (
+        <GroupedHistorySection
           filters={filters}
+          kind="purchases"
           orgSlug={orgSlug}
-          pageCount={Math.max(
-            1,
-            Math.ceil(result.totalCount / result.pageSize)
-          )}
+          page={pagination.page}
+          pageSize={pagination.pageSize}
         />
-      </section>
+      ) : null}
+      {result ? (
+        <section className="space-y-3">
+          <p className="text-muted-foreground text-sm">
+            {result.totalCount.toLocaleString("es-AR")} comprobantes
+          </p>
+          <HistoricalPurchasesDataTable
+            data={result.data}
+            filters={filters}
+            orgSlug={orgSlug}
+            pageCount={Math.max(
+              1,
+              Math.ceil(result.totalCount / result.pageSize)
+            )}
+          />
+        </section>
+      ) : null}
     </main>
   );
 }
