@@ -14,10 +14,7 @@ import {
 import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getCustomerOpenReceivablesAction } from "@/modules/collections/actions/get-customer-open-receivables.action";
-import {
-  openReceivablesCsv,
-  summarizeOpenReceivables,
-} from "@/modules/collections/utils/customer-open-receivables";
+import { summarizeOpenReceivables } from "@/modules/collections/utils/customer-open-receivables";
 
 function todayInArgentina() {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -34,11 +31,13 @@ function todayInArgentina() {
 export function CustomerOpenReceivablesSection({
   orgSlug,
   customerId,
+  customerName,
   canReadCollections,
   compact = false,
 }: {
   orgSlug: string;
   customerId: string;
+  customerName: string;
   canReadCollections: boolean;
   compact?: boolean;
 }) {
@@ -64,15 +63,14 @@ export function CustomerOpenReceivablesSection({
         orgSlug,
         customerId
       );
-      const blob = new Blob(["\ufeff", openReceivablesCsv(accounts)], {
-        type: "text/csv;charset=utf-8",
-      });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `facturas-pendientes-${customerId}.csv`;
-      link.click();
-      URL.revokeObjectURL(url);
+      const { createCustomerOpenReceivablesPdf } = await import(
+        "@/modules/collections/utils/customer-open-receivables-pdf"
+      );
+      createCustomerOpenReceivablesPdf(
+        accounts,
+        customerName,
+        todayInArgentina()
+      ).save(`facturas-pendientes-${customerId}.pdf`);
     } catch {
       toast.error("No se pudieron exportar las facturas pendientes");
     } finally {
@@ -158,7 +156,7 @@ export function CustomerOpenReceivablesSection({
           type="button"
           variant="outline"
         >
-          {exporting ? "Exportando..." : "Exportar facturas pendientes (CSV)"}
+          {exporting ? "Exportando..." : "Exportar facturas pendientes (PDF)"}
         </Button>
       </>
     );
@@ -176,10 +174,12 @@ export function CustomerOpenReceivablesSection({
 export function PreSaleCustomerAccount({
   orgSlug,
   customerId,
+  customerName,
   canReadCollections,
 }: {
   orgSlug: string;
   customerId: string;
+  customerName: string;
   canReadCollections: boolean;
 }) {
   if (!customerId) {
@@ -199,6 +199,7 @@ export function PreSaleCustomerAccount({
         <CustomerOpenReceivablesSection
           canReadCollections={canReadCollections}
           customerId={customerId}
+          customerName={customerName}
           orgSlug={orgSlug}
         />
       </CardContent>

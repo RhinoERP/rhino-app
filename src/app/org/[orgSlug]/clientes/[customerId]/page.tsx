@@ -92,6 +92,7 @@ export default async function CustomerDetailsPage({
     creditBreakdown,
     orgSettings,
     debitNotes,
+    siteAccess,
   ] = await Promise.all([
     getOrganizationBySlug(orgSlug),
     getCustomerWithStats(orgSlug, customerId),
@@ -99,6 +100,7 @@ export default async function CustomerDetailsPage({
     getCustomerCreditBreakdown(orgSlug, customerId),
     getOrgSettings(orgSlug),
     getDebitNotesByCustomerId(orgSlug, customerId),
+    getSalesAccessContext(orgSlug),
   ]);
 
   if (!customerWithStats) {
@@ -106,10 +108,16 @@ export default async function CustomerDetailsPage({
   }
 
   const productionEnabled = organization?.production_enabled === true;
+  const canReadQuotes =
+    siteAccess.isOrganizationAdmin ||
+    READ_PERMISSIONS.quotes.some((permission) =>
+      siteAccess.permissions.includes(permission)
+    );
 
-  const quoteMetrics = productionEnabled
-    ? await getQuoteMetricsAction(orgSlug, customerId)
-    : null;
+  const quoteMetrics =
+    productionEnabled && canReadQuotes
+      ? await getQuoteMetricsAction(orgSlug, customerId)
+      : null;
 
   const configurablePriceListsEnabled =
     orgSettings.configurable_price_lists_enabled;
@@ -130,7 +138,6 @@ export default async function CustomerDetailsPage({
     await getAssignedCustomerPricing(orgSlug, customer);
 
   const displayName = customer.fantasy_name || customer.business_name;
-  const siteAccess = await getSalesAccessContext(orgSlug);
   const canReadCollections =
     siteAccess.isOrganizationAdmin ||
     READ_PERMISSIONS.collections.some((permission) =>
@@ -233,7 +240,7 @@ export default async function CustomerDetailsPage({
           />
 
           {/* Presupuestos */}
-          {productionEnabled && (
+          {productionEnabled && canReadQuotes && (
             <RecentQuotesCard customerId={customerId} orgSlug={orgSlug} />
           )}
 

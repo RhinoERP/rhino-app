@@ -9,10 +9,14 @@ import { getSalesAccessContext } from "@/modules/sales/service/sales.service";
 import {
   emptyKpis,
   isSoldOrder,
+  KPI_FIELDS,
   type KpiValues,
   monthlySellerKpis,
-  quantityKpis,
   type SaleFact,
+  sellingSitesBySeller,
+  soldUnits,
+  type VisitFact,
+  type VisitSaleLink,
 } from "./progress";
 
 const PAGE_SIZE = 1000;
@@ -90,21 +94,19 @@ function goalMetrics(value: unknown): KpiValues {
     value && typeof value === "object" && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
+  // Las metas anteriores medían unidades sueltas y facturación bruta:
+  // no convertirlas implícitamente a la nueva definición.
+  if (!Object.hasOwn(record, "sellingSites")) {
+    return emptyKpis();
+  }
   return {
-    billing: asAmount(record.billing),
     units: asAmount(record.units),
-    kg: asAmount(record.kg),
-    lt: asAmount(record.lt),
-    boxes: asAmount(record.boxes),
-    meters: asAmount(record.meters),
-    newCustomers: asAmount(record.newCustomers),
-    visits: asAmount(record.visits),
-    sales: asAmount(record.sales),
+    sellingSites: asAmount(record.sellingSites),
+    billing: asAmount(record.billing),
   };
 }
 
-function toArs(row: Row): number {
-  const total = asAmount(row.total_amount);
+function toArs(row: Row, amount: number): number {
   if (row.currency === "USD") {
     const rate = readSaleDocumentRate({
       arca_status: typeof row.arca_status === "string" ? row.arca_status : null,
@@ -116,9 +118,24 @@ function toArs(row: Row): number {
       exchange_rate: asAmount(row.exchange_rate),
       commercial_exchange_rate: asAmount(row.commercial_exchange_rate),
     });
-    return rate !== null && rate > 0 ? total * rate : total;
+    return rate !== null && rate > 0 ? amount * rate : amount;
   }
-  return total;
+  return amount;
+}
+
+/** El total ya incluye descuentos; restar IVA evita facturación bruta. */
+function netBilling(row: Row): number {
+  const total = asAmount(row.total_amount);
+  if (row.total_tax_amount != null) {
+    return toArs(row, total - asAmount(row.total_tax_amount));
+  }
+  if (row.sub_total != null) {
+    return toArs(
+      row,
+      asAmount(row.sub_total) - asAmount(row.global_discount_amount)
+    );
+  }
+  return toArs(row, total);
 }
 
 function nextMonthOf(month: string): string {
@@ -204,15 +221,13 @@ async function readGoals({
   }
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: paginates tenant-scoped sale items and catalog units before classifying every measure
-async function loadSoldQuantities(
+/** Suma unidades individuales, no cajas ni cantidades expresadas en peso/volumen. */
+async function loadSoldUnits(
   db: SupabaseClient,
   organizationId: string,
   sales: SaleFact[],
   month: string
-): Promise<
-  Map<string, Pick<KpiValues, "units" | "kg" | "lt" | "boxes" | "meters">>
-> {
+): Promise<Map<string, number>> {
   const current = sales.filter(
     (sale) => isSoldOrder(sale) && sale.date.slice(0, 7) === month.slice(0, 7)
   );
@@ -224,9 +239,7 @@ async function loadSoldQuantities(
       ...(await pages((from, to) =>
         db
           .from("sales_order_items")
-          .select(
-            "id, sales_order_id, product_id, quantity, unit_quantity, is_adjustment"
-          )
+          .select("id, sales_order_id, product_id, quantity, is_adjustment")
           .eq("organization_id", organizationId)
           .in("sales_order_id", ids)
           .order("id")
@@ -252,7 +265,7 @@ async function loadSoldQuantities(
       ...(await pages((from, to) =>
         db
           .from("products")
-          .select("id, unit_of_measure, units_per_box")
+          .select("id, unit_of_measure")
           .eq("organization_id", organizationId)
           .in("id", productIds.slice(index, index + ID_BATCH))
           .order("id")
@@ -263,10 +276,7 @@ async function loadSoldQuantities(
   const productById = new Map(
     products.map((product) => [String(product.id), product])
   );
-  const bySeller = new Map<
-    string,
-    Pick<KpiValues, "units" | "kg" | "lt" | "boxes" | "meters">
-  >();
+  const bySeller = new Map<string, number>();
   for (const item of items) {
     const sellerId = sellerBySale.get(String(item.sales_order_id));
     if (!sellerId || item.is_adjustment || !item.product_id) {
@@ -278,25 +288,11 @@ async function loadSoldQuantities(
         "No se pudo identificar la unidad de un producto vendido."
       );
     }
-    const quantity = quantityKpis({
-      quantity: asAmount(item.quantity),
-      unitQuantity:
-        item.unit_quantity === null ? null : asAmount(item.unit_quantity),
-      unitOfMeasure: String(product.unit_of_measure),
-      unitsPerBox:
-        product.units_per_box === null ? null : asAmount(product.units_per_box),
-    });
-    const totals = bySeller.get(sellerId) ?? {
-      units: 0,
-      kg: 0,
-      lt: 0,
-      boxes: 0,
-      meters: 0,
-    };
-    for (const key of ["units", "kg", "lt", "boxes", "meters"] as const) {
-      totals[key] += quantity[key];
-    }
-    bySeller.set(sellerId, totals);
+    bySeller.set(
+      sellerId,
+      (bySeller.get(sellerId) ?? 0) +
+        soldUnits(asAmount(item.quantity), String(product.unit_of_measure))
+    );
   }
   return bySeller;
 }
@@ -357,7 +353,7 @@ export async function getSellerProgress(
       let query = db
         .from("sales_orders")
         .select(
-          "id, customer_id, user_id, sale_date, status, document_type, total_amount, currency, exchange_rate, commercial_exchange_rate, arca_request_json, invoice_type, invoice_number, arca_status, arca_authorized_at"
+          "id, customer_id, user_id, sale_date, status, document_type, total_amount, total_tax_amount, sub_total, global_discount_amount, currency, exchange_rate, commercial_exchange_rate, arca_request_json, invoice_type, invoice_number, arca_status, arca_authorized_at"
         )
         .eq("organization_id", organization.id)
         .lt("sale_date", until);
@@ -369,7 +365,7 @@ export async function getSellerProgress(
     pages((from, to) => {
       let query = db
         .from("commercial_visits")
-        .select("id, seller_id, checked_in_at, review_status")
+        .select("id, seller_id, customer_id, site_id, checked_in_at")
         .eq("organization_id", organization.id)
         .gte("visit_date", month)
         .lt("visit_date", until);
@@ -396,7 +392,7 @@ export async function getSellerProgress(
       date: String(row.sale_date),
       status: String(row.status),
       documentType: String(row.document_type),
-      amount: toArs(row),
+      amount: netBilling(row),
       invoiceType: row.invoice_type ? String(row.invoice_type) : null,
       invoiceNumber: row.invoice_number ? String(row.invoice_number) : null,
       arcaStatus: row.arca_status ? String(row.arca_status) : null,
@@ -405,12 +401,42 @@ export async function getSellerProgress(
         : null,
     }));
   const progress = monthlySellerKpis(facts, month);
-  const quantities = await loadSoldQuantities(
-    db,
-    organization.id,
-    facts,
-    month
-  );
+  const visitFacts: VisitFact[] = visits.map((visit) => ({
+    id: String(visit.id),
+    sellerId: String(visit.seller_id),
+    customerId: String(visit.customer_id),
+    siteId: visit.site_id ? String(visit.site_id) : null,
+    checkedIn: Boolean(visit.checked_in_at),
+  }));
+  const visitIds = visitFacts
+    .filter((visit) => visit.checkedIn)
+    .map((visit) => visit.id);
+  const links: VisitSaleLink[] = [];
+  for (let index = 0; index < visitIds.length; index += ID_BATCH) {
+    const batch = await pages((from, to) =>
+      db
+        .from("commercial_visit_documents")
+        .select("id, visit_id, sales_order_id")
+        .eq("organization_id", organization.id)
+        .in("visit_id", visitIds.slice(index, index + ID_BATCH))
+        .not("sales_order_id", "is", null)
+        .order("id")
+        .range(from, to)
+    );
+    links.push(
+      ...batch.map((link) => ({
+        visitId: String(link.visit_id),
+        saleId: String(link.sales_order_id),
+      }))
+    );
+    if (links.length > MAX_ROWS) {
+      throw new Error(
+        "Hay demasiados documentos de visitas para calcular el avance completo."
+      );
+    }
+  }
+  const units = await loadSoldUnits(db, organization.id, facts, month);
+  const sellingSites = sellingSitesBySeller(visitFacts, links, facts);
   const goalBySeller = new Map(
     goalResult.rows.map((goal) => [String(goal.seller_id), goal])
   );
@@ -418,10 +444,8 @@ export async function getSellerProgress(
     const goal = goalBySeller.get(id);
     const actual = {
       ...(progress.get(id) ?? emptyKpis()),
-      ...(quantities.get(id) ?? {}),
-      visits: visits.filter(
-        (visit) => visit.seller_id === id && visit.checked_in_at
-      ).length,
+      units: units.get(id) ?? 0,
+      sellingSites: sellingSites.get(id) ?? 0,
     };
     return {
       sellerId: id,
@@ -439,7 +463,7 @@ export async function getSellerProgress(
   };
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: validates nine metric targets and active memberships before the RLS-protected write
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: validates target values and active memberships before the RLS-protected write
 export async function saveSellerProgressGoal(input: {
   orgSlug: string;
   sellerId: string;
@@ -453,19 +477,7 @@ export async function saveSellerProgressGoal(input: {
   if (!allowedMonth(input.month)) {
     throw new Error("Período inválido.");
   }
-  const values = (
-    [
-      "billing",
-      "units",
-      "kg",
-      "lt",
-      "boxes",
-      "meters",
-      "newCustomers",
-      "visits",
-      "sales",
-    ] as const
-  ).map((key) => input.targets?.[key]);
+  const values = KPI_FIELDS.map((key) => input.targets?.[key]);
   if (
     values.some(
       (value) =>
@@ -478,7 +490,7 @@ export async function saveSellerProgressGoal(input: {
     throw new Error("Los importes de las metas deben ser válidos.");
   }
   if (
-    (["units", "boxes", "newCustomers", "visits", "sales"] as const).some(
+    (["units", "sellingSites"] as const).some(
       (key) => !Number.isSafeInteger(input.targets[key])
     )
   ) {
@@ -524,19 +536,7 @@ export async function saveSellerProgressGoal(input: {
         period_month: input.month,
         target_amount: input.targets.billing,
         metric_targets: Object.fromEntries(
-          (
-            [
-              "billing",
-              "units",
-              "kg",
-              "lt",
-              "boxes",
-              "meters",
-              "newCustomers",
-              "visits",
-              "sales",
-            ] as const
-          ).map((key) => [key, input.targets[key]])
+          KPI_FIELDS.map((key) => [key, input.targets[key]])
         ),
         updated_by: access.userId,
         updated_at: new Date().toISOString(),

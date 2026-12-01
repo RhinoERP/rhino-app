@@ -42,6 +42,9 @@ function setup(
         customer_id: "c",
         sale_date: "2026-11-02",
         total_amount: 100,
+        total_tax_amount: 21,
+        sub_total: 100,
+        global_discount_amount: 0,
         currency: "ARS",
         status: "CONFIRMED",
         document_type: "STANDARD",
@@ -55,6 +58,7 @@ function setup(
         customer_id: "c",
         sale_date: "2026-11-03",
         total_amount: 999,
+        total_tax_amount: 189,
         currency: "ARS",
         status: "CONFIRMED",
         document_type: "STANDARD",
@@ -81,6 +85,15 @@ function setup(
         unit_quantity: null,
         is_adjustment: false,
       },
+      {
+        id: "item-kg",
+        organization_id: "org",
+        sales_order_id: "sale-ana",
+        product_id: "weight",
+        quantity: 5,
+        unit_quantity: 12.5,
+        is_adjustment: false,
+      },
     ],
     products: [
       {
@@ -89,6 +102,7 @@ function setup(
         unit_of_measure: "CAJA",
         units_per_box: 6,
       },
+      { id: "weight", organization_id: "org", unit_of_measure: "KG" },
     ],
     sales_quote_requests: [
       {
@@ -106,16 +120,36 @@ function setup(
     ],
     commercial_visits: [
       {
+        id: "visit-ana",
         organization_id: "org",
         seller_id: USER,
+        customer_id: "c",
+        site_id: "site-a",
         checked_in_at: "2026-11-02",
         review_status: "confirmed",
       },
       {
+        id: "visit-beto",
         organization_id: "org",
         seller_id: OTHER,
+        customer_id: "c",
+        site_id: "site-b",
         checked_in_at: null,
         review_status: "not_visited",
+      },
+    ],
+    commercial_visit_documents: [
+      {
+        id: "link-1",
+        organization_id: "org",
+        visit_id: "visit-ana",
+        sales_order_id: "sale-ana",
+      },
+      {
+        id: "link-2",
+        organization_id: "org",
+        visit_id: "visit-beto",
+        sales_order_id: "sale-beto",
       },
     ],
     seller_progress_goals: [],
@@ -140,6 +174,12 @@ function setup(
       in: (column: string, values: unknown[]) => {
         conditions.push((row: Record<string, unknown>) =>
           values.includes(row[column])
+        );
+        return query;
+      },
+      not: (column: string, _operator: string, value: unknown) => {
+        conditions.push(
+          (row: Record<string, unknown>) => row[column] !== value
         );
         return query;
       },
@@ -183,7 +223,7 @@ function setup(
       },
     },
   });
-  return { filters, upserts };
+  return { filters, upserts, rows };
 }
 
 describe("acceso al progreso", () => {
@@ -207,18 +247,15 @@ describe("acceso al progreso", () => {
     expect(mocks.admin).not.toHaveBeenCalled();
   });
 
-  it("filtra ventas, cotizaciones, visitas y metas al usuario autenticado", async () => {
+  it("filtra ventas, visitas, documentos y metas al usuario autenticado", async () => {
     const { filters } = setup();
     const result = await getSellerProgress("org", "2026-11-01");
     expect(result.goalsAvailable).toBe(true);
     expect(result.rows).toHaveLength(1);
     expect(result.rows[0].actual).toMatchObject({
-      billing: 100,
-      boxes: 1,
-      units: 2,
-      newCustomers: 1,
-      visits: 1,
-      sales: 1,
+      billing: 79,
+      units: 8,
+      sellingSites: 1,
     });
     for (const [table, column] of [
       ["sales_orders", "user_id"],
@@ -239,13 +276,7 @@ describe("acceso al progreso", () => {
         targets: {
           billing: 1,
           units: 0,
-          kg: 0,
-          lt: 0,
-          boxes: 0,
-          meters: 0,
-          newCustomers: 0,
-          visits: 0,
-          sales: 0,
+          sellingSites: 0,
         },
       })
     ).rejects.toThrow("Solo el administrador");
@@ -255,7 +286,7 @@ describe("acceso al progreso", () => {
     const { filters } = setup(true);
     const result = await getSellerProgress("org", "2026-11-01");
     expect(result.rows.map((row) => row.sellerName)).toEqual(["Ana", "Beto"]);
-    expect(result.rows.map((row) => row.actual.billing)).toEqual([100, 999]);
+    expect(result.rows.map((row) => row.actual.billing)).toEqual([79, 810]);
     expect(
       filters.some(
         (filter) =>
@@ -272,7 +303,7 @@ describe("acceso al progreso", () => {
     });
     const result = await getSellerProgress("org");
     expect(result.goalsAvailable).toBe(false);
-    expect(result.rows.map((row) => row.actual.billing)).toEqual([100, 999]);
+    expect(result.rows.map((row) => row.actual.billing)).toEqual([79, 810]);
     expect(result.rows.every((row) => row.targets.billing === 0)).toBe(true);
   });
 
@@ -288,7 +319,29 @@ describe("acceso al progreso", () => {
     });
     const result = await getSellerProgress("org");
     expect(result.goalsAvailable).toBe(false);
-    expect(result.rows[0].actual.sales).toBe(1);
+    expect(result.rows[0].actual.sellingSites).toBe(1);
+  });
+
+  it("no reinterpreta metas de facturación bruta y unidades sueltas como los nuevos KPI", async () => {
+    const { rows } = setup(true);
+    rows.seller_progress_goals.push({
+      id: "old-goal",
+      organization_id: "org",
+      seller_id: USER,
+      period_month: "2026-11-01",
+      metric_targets: {
+        billing: 121,
+        units: 2,
+        boxes: 1,
+        visits: 3,
+      },
+    });
+    const result = await getSellerProgress("org");
+    expect(result.rows[0].targets).toEqual({
+      billing: 0,
+      units: 0,
+      sellingSites: 0,
+    });
   });
 
   it("guarda por vendedor y mes con la sesión del administrador", async () => {
@@ -300,13 +353,7 @@ describe("acceso al progreso", () => {
       targets: {
         billing: 100,
         units: 20,
-        kg: 30,
-        lt: 50,
-        boxes: 3,
-        meters: 0,
-        newCustomers: 1,
-        visits: 2,
-        sales: 4,
+        sellingSites: 2,
       },
     });
     expect(mocks.admin).not.toHaveBeenCalled();
@@ -320,11 +367,76 @@ describe("acceso al progreso", () => {
           target_amount: 100,
           metric_targets: expect.objectContaining({
             billing: 100,
-            boxes: 3,
-            sales: 4,
+            units: 20,
+            sellingSites: 2,
           }),
         }),
       },
     ]);
+  });
+
+  it("no duplica un punto por varias ventas ni visitas y calcula neto con descuentos en USD", async () => {
+    const { rows } = setup(true);
+    rows.sales_orders.push(
+      {
+        id: "sale-ana-2",
+        organization_id: "org",
+        user_id: USER,
+        customer_id: "c",
+        sale_date: "2026-11-04",
+        total_amount: 121,
+        total_tax_amount: 21,
+        currency: "USD",
+        exchange_rate: 1000,
+        status: "CONFIRMED",
+        document_type: "STANDARD",
+        invoice_type: "FACTURA_B",
+        invoice_number: "0001-0002",
+      },
+      {
+        id: "sale-ana-3",
+        organization_id: "org",
+        user_id: USER,
+        customer_id: "c",
+        sale_date: "2026-11-05",
+        total_amount: 95,
+        total_tax_amount: null,
+        sub_total: 100,
+        global_discount_amount: 5,
+        currency: "ARS",
+        status: "CONFIRMED",
+        document_type: "STANDARD",
+        invoice_type: "FACTURA_B",
+        invoice_number: "0001-0003",
+      }
+    );
+    rows.commercial_visits.push({
+      id: "visit-ana-again",
+      organization_id: "org",
+      seller_id: USER,
+      customer_id: "c",
+      site_id: "site-a",
+      checked_in_at: "2026-11-05",
+    });
+    rows.commercial_visit_documents.push(
+      {
+        id: "link-3",
+        organization_id: "org",
+        visit_id: "visit-ana",
+        sales_order_id: "sale-ana-2",
+      },
+      {
+        id: "link-4",
+        organization_id: "org",
+        visit_id: "visit-ana-again",
+        sales_order_id: "sale-ana-3",
+      }
+    );
+    const result = await getSellerProgress("org");
+    expect(result.rows[0].actual).toMatchObject({
+      billing: 100_174,
+      sellingSites: 1,
+      units: 8,
+    });
   });
 });

@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   isIssuedInvoice,
   monthlySellerKpis,
-  quantityKpis,
   type SaleFact,
+  sellingSitesBySeller,
+  soldUnits,
+  type VisitFact,
 } from "./progress";
 
 const month = "2026-11-01";
@@ -31,24 +33,19 @@ function sale(
   };
 }
 
-describe("KPI del vendedor", () => {
-  it("cuenta una única primera compra mensual por cliente y vendedor", () => {
-    const result = monthlySellerKpis(
-      [
-        sale("a", "ana", "c", "2026-11-01"),
-        sale("b", "ana", "c", "2026-11-09"),
-        sale("c", "beto", "c", "2026-11-10"),
-        sale("d", "ana", "viejo", "2026-07-01"),
-        sale("e", "ana", "viejo", "2026-11-11"),
-      ],
-      month
-    );
-    expect(result.get("ana")?.newCustomers).toBe(1);
-    expect(result.get("ana")?.sales).toBe(3);
-    expect(result.get("beto")?.newCustomers).toBe(1);
-  });
+// biome-ignore lint/nursery/useMaxParams: compact fixture for multiple visited sites
+function visit(
+  id: string,
+  sellerId: string,
+  customerId: string,
+  siteId: string | null,
+  checkedIn = true
+): VisitFact {
+  return { id, sellerId, customerId, siteId, checkedIn };
+}
 
-  it("solo factura comprobantes emitidos, en el mes de autorización, sin sumar preventas", () => {
+describe("KPI del vendedor", () => {
+  it("factura solo comprobantes emitidos en el mes de autorización, sin sumar preventas", () => {
     const result = monthlySellerKpis(
       [
         sale("a", "ana", "c", "2026-10-01", {
@@ -80,7 +77,6 @@ describe("KPI del vendedor", () => {
       month
     );
     expect(result.get("ana")?.billing).toBe(500);
-    expect(result.get("ana")?.sales).toBe(3);
     expect(
       isIssuedInvoice(
         sale("x", "ana", "c", month, {
@@ -91,66 +87,75 @@ describe("KPI del vendedor", () => {
     ).toBe(false);
   });
 
-  it("no cuenta documentos de anticipo como ventas ni clientes nuevos", () => {
-    const result = monthlySellerKpis(
-      [
-        sale("advance", "ana", "c", month, {
-          documentType: "ADVANCE",
-          invoiceType: "FACTURA_B",
-          arcaStatus: "authorized",
-          amount: 40,
-        }),
-        sale("sale", "ana", "c", "2026-11-08", { amount: 60 }),
-      ],
-      month
-    );
-    expect(result.get("ana")).toMatchObject({
-      billing: 40,
-      sales: 1,
-      newCustomers: 1,
+  it("incluye facturas de anticipo sin contar el anticipo como venta del punto", () => {
+    const advance = sale("advance", "ana", "c", month, {
+      documentType: "ADVANCE",
+      invoiceType: "FACTURA_B",
+      arcaStatus: "authorized",
+      amount: 40,
     });
+    expect(monthlySellerKpis([advance], month).get("ana")?.billing).toBe(40);
+    expect(
+      sellingSitesBySeller(
+        [visit("v", "ana", "c", "site")],
+        [{ visitId: "v", saleId: "advance" }],
+        [advance]
+      ).get("ana")
+    ).toBeUndefined();
   });
 
-  it("separa unidades, kilogramos, litros, metros y cajas completas más unidades sueltas", () => {
+  it("cuenta cada sucursal visitada con venta una sola vez aunque haya varias ventas y visitas", () => {
+    const visits = [
+      visit("v1", "ana", "c", "site-1"),
+      visit("v2", "ana", "c", "site-1"),
+      visit("v3", "ana", "c", "site-2"),
+      visit("v4", "ana", "other", "site-3"),
+      visit("v5", "ana", "c", "site-4", false),
+      visit("v6", "beto", "c", "site-1"),
+    ];
+    const links = [
+      { visitId: "v1", saleId: "s1" },
+      { visitId: "v1", saleId: "s2" },
+      { visitId: "v2", saleId: "s3" },
+      { visitId: "v3", saleId: "draft" },
+      { visitId: "v3", saleId: "s6" },
+      { visitId: "v4", saleId: "s1" },
+      { visitId: "v5", saleId: "s4" },
+      { visitId: "v6", saleId: "s5" },
+    ];
+    const sales = [
+      sale("s1", "ana", "c", month),
+      sale("s2", "ana", "c", month),
+      sale("s3", "ana", "c", month),
+      sale("s4", "ana", "c", month),
+      sale("s5", "beto", "c", month),
+      sale("s6", "ana", "c", month),
+      sale("draft", "ana", "c", month, { status: "DRAFT" }),
+    ];
+    expect([...sellingSitesBySeller(visits, links, sales)]).toEqual([
+      ["ana", 2],
+      ["beto", 1],
+    ]);
+  });
+
+  it("usa el cliente para visitas antiguas sin sucursal", () => {
     expect(
-      quantityKpis({
-        quantity: 20,
-        unitQuantity: null,
-        unitOfMeasure: "CAJA",
-        unitsPerBox: 6,
-      })
-    ).toEqual({ units: 2, kg: 0, lt: 0, boxes: 3, meters: 0 });
-    expect(
-      quantityKpis({
-        quantity: 2,
-        unitQuantity: 7.5,
-        unitOfMeasure: "KG",
-        unitsPerBox: null,
-      }).kg
-    ).toBe(7.5);
-    expect(
-      quantityKpis({
-        quantity: 3,
-        unitQuantity: 4.25,
-        unitOfMeasure: "LT",
-        unitsPerBox: null,
-      }).lt
-    ).toBe(4.25);
-    expect(
-      quantityKpis({
-        quantity: 5,
-        unitQuantity: null,
-        unitOfMeasure: "UN",
-        unitsPerBox: null,
-      }).units
-    ).toBe(5);
-    expect(
-      quantityKpis({
-        quantity: 2,
-        unitQuantity: 8,
-        unitOfMeasure: "MT",
-        unitsPerBox: null,
-      }).meters
-    ).toBe(8);
+      sellingSitesBySeller(
+        [visit("v1", "ana", "c", null), visit("v2", "ana", "c", null)],
+        [
+          { visitId: "v1", saleId: "s1" },
+          { visitId: "v2", saleId: "s2" },
+        ],
+        [sale("s1", "ana", "c", month), sale("s2", "ana", "c", month)]
+      ).get("ana")
+    ).toBe(1);
+  });
+
+  it("suma unidades individuales de productos UN y CAJA, no medidas de peso o volumen", () => {
+    expect(soldUnits(20, "CAJA")).toBe(20);
+    expect(soldUnits(5, "UN")).toBe(5);
+    expect(soldUnits(7.5, "KG")).toBe(0);
+    expect(soldUnits(4.25, "LT")).toBe(0);
+    expect(soldUnits(8, "MT")).toBe(0);
   });
 });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { getBaseUnitPrice } from "@/modules/inventory/utils/case-units";
+import { capturePreSaleCreationSnapshot } from "@/modules/sales/service/pre-sale-creation-snapshot.service";
 import { prepareWhatsAppPreSaleOrder } from "@/modules/sales/service/sales.service";
 import { computeAverageQuantityPerUnit } from "@/modules/sales/utils/quantity-per-unit";
 import { formatAssistantReply } from "../../../../services/whatsapp-agent/src/response-capitalization";
@@ -533,6 +534,26 @@ async function mutate(
   );
   if (error) {
     throw new Error(error.message);
+  }
+  if (
+    operation === "CONVERT" &&
+    data &&
+    typeof data === "object" &&
+    "preSaleId" in data &&
+    typeof data.preSaleId === "string"
+  ) {
+    try {
+      await capturePreSaleCreationSnapshot(
+        createWhatsAppAdminClient(),
+        context.organizationId,
+        data.preSaleId
+      );
+    } catch (snapshotError) {
+      console.warn(
+        "No se pudo conservar el original de la preventa de WhatsApp",
+        snapshotError
+      );
+    }
   }
   return data;
 }

@@ -1,15 +1,5 @@
-/** Métricas independientes: no se suman cantidades de distintas unidades. */
-export const KPI_FIELDS = [
-  "billing",
-  "units",
-  "kg",
-  "lt",
-  "boxes",
-  "meters",
-  "newCustomers",
-  "visits",
-  "sales",
-] as const;
+/** Indicadores mensuales independientes del progreso comercial. */
+export const KPI_FIELDS = ["units", "sellingSites", "billing"] as const;
 
 export type KpiField = (typeof KPI_FIELDS)[number];
 export type KpiValues = Record<KpiField, number>;
@@ -28,18 +18,18 @@ export type SaleFact = {
   authorizedAt: string | null;
 };
 
+export type VisitFact = {
+  id: string;
+  sellerId: string;
+  customerId: string;
+  siteId: string | null;
+  checkedIn: boolean;
+};
+
+export type VisitSaleLink = { visitId: string; saleId: string };
+
 export function emptyKpis(): KpiValues {
-  return {
-    billing: 0,
-    units: 0,
-    kg: 0,
-    lt: 0,
-    boxes: 0,
-    meters: 0,
-    newCustomers: 0,
-    visits: 0,
-    sales: 0,
-  };
+  return { units: 0, sellingSites: 0, billing: 0 };
 }
 
 const SOLD_STATUSES = new Set([
@@ -76,103 +66,54 @@ export function invoiceMonth(sale: SaleFact): string {
   return sale.date.slice(0, 7);
 }
 
-/** Primera compra confirmada del par vendedor-cliente, sin usar la cartera actual. */
-function firstSalesBySellerCustomer(sales: SaleFact[]): Map<string, string> {
-  const firstSale = new Map<string, string>();
-  for (const sale of sales) {
-    if (!(isSoldOrder(sale) && sale.customerId)) {
-      continue;
-    }
-    const key = `${sale.sellerId}:${sale.customerId}`;
-    const day = sale.date.slice(0, 10);
-    const earliest = firstSale.get(key);
-    if (!earliest || day < earliest) {
-      firstSale.set(key, day);
-    }
-  }
-  return firstSale;
-}
-
-function countNewCustomer(
-  sale: SaleFact,
-  month: string,
-  firstSale: Map<string, string>,
-  seen: Set<string>
-): boolean {
-  if (!sale.customerId) {
-    return false;
-  }
-  const key = `${sale.sellerId}:${sale.customerId}`;
-  if (seen.has(key) || firstSale.get(key)?.slice(0, 7) !== month.slice(0, 7)) {
-    return false;
-  }
-  seen.add(key);
-  return true;
-}
-
-/** El importe facturado y la venta pueden caer en meses diferentes. */
+/** La facturación puede caer en otro mes que la venta. */
 export function monthlySellerKpis(
   sales: SaleFact[],
   month: string
 ): Map<string, KpiValues> {
-  const firstSale = firstSalesBySellerCustomer(sales);
   const result = new Map<string, KpiValues>();
-  const newCustomerKeys = new Set<string>();
   for (const sale of sales) {
     const kpis = result.get(sale.sellerId) ?? emptyKpis();
     if (isIssuedInvoice(sale) && invoiceMonth(sale) === month.slice(0, 7)) {
       kpis.billing += sale.amount;
-    }
-    if (isSoldOrder(sale) && sale.date.slice(0, 7) === month.slice(0, 7)) {
-      kpis.sales += 1;
-      if (countNewCustomer(sale, month, firstSale, newCustomerKeys)) {
-        kpis.newCustomers += 1;
-      }
     }
     result.set(sale.sellerId, kpis);
   }
   return result;
 }
 
-export type SoldItem = {
-  quantity: number;
-  unitQuantity: number | null;
-  unitOfMeasure: string;
-  unitsPerBox: number | null;
-};
-
-/** CAJA almacena unidades individuales: cajas completas + unidades sueltas. */
-export function quantityKpis(
-  item: SoldItem
-): Pick<KpiValues, "units" | "kg" | "lt" | "boxes" | "meters"> {
-  const result = { units: 0, kg: 0, lt: 0, boxes: 0, meters: 0 };
-  const quantity = Number(item.quantity) || 0;
-  const measured = Number(item.unitQuantity ?? item.quantity) || 0;
-  switch (item.unitOfMeasure) {
-    case "KG":
-      result.kg = measured;
-      break;
-    case "LT":
-      result.lt = measured;
-      break;
-    case "MT":
-      result.meters = measured;
-      break;
-    case "CAJA":
-      if (
-        Number.isSafeInteger(quantity) &&
-        quantity >= 0 &&
-        Number.isSafeInteger(item.unitsPerBox) &&
-        (item.unitsPerBox ?? 0) > 0
-      ) {
-        result.boxes = Math.floor(quantity / (item.unitsPerBox as number));
-        result.units = quantity % (item.unitsPerBox as number);
-      } else {
-        result.units = quantity;
-      }
-      break;
-    default:
-      result.units = quantity;
+/** Cada sucursal visitada con una venta confirmada cuenta una sola vez en el mes. */
+export function sellingSitesBySeller(
+  visits: VisitFact[],
+  links: VisitSaleLink[],
+  sales: SaleFact[]
+): Map<string, number> {
+  const soldById = new Map(
+    sales.filter(isSoldOrder).map((sale) => [sale.id, sale])
+  );
+  const visitsById = new Map(visits.map((visit) => [visit.id, visit]));
+  const sites = new Map<string, Set<string>>();
+  for (const link of links) {
+    const visit = visitsById.get(link.visitId);
+    const sale = soldById.get(link.saleId);
+    if (
+      !(visit?.checkedIn && sale) ||
+      sale.sellerId !== visit.sellerId ||
+      sale.customerId !== visit.customerId
+    ) {
+      continue;
+    }
+    const sellerSites = sites.get(visit.sellerId) ?? new Set<string>();
+    // Las visitas antiguas sin sucursal identificada corresponden al cliente.
+    sellerSites.add(visit.siteId ?? visit.customerId);
+    sites.set(visit.sellerId, sellerSites);
   }
-  return result;
+  return new Map(
+    [...sites].map(([sellerId, sellerSites]) => [sellerId, sellerSites.size])
+  );
+}
+
+/** CAJA ya guarda unidades individuales; las medidas KG/LT/MT no son unidades. */
+export function soldUnits(quantity: number, unitOfMeasure: string): number {
+  return unitOfMeasure === "UN" || unitOfMeasure === "CAJA" ? quantity : 0;
 }

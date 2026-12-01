@@ -38,6 +38,7 @@ function render(canReadCollections: boolean) {
       canReadCollections={canReadCollections}
       compact
       customerId="customer-a"
+      customerName="Cliente de prueba"
       orgSlug="org-qa"
     />
   );
@@ -49,7 +50,7 @@ describe("customer current-account section", () => {
     expect(html).toContain("Pendiente (ARS)");
     expect(html).toContain("Vencido");
     expect(html).toContain("Factura de prueba");
-    expect(html).toContain("Exportar facturas pendientes (CSV)");
+    expect(html).toContain("Exportar facturas pendientes (PDF)");
   });
 
   it("does not display debt when collections access is unavailable", () => {

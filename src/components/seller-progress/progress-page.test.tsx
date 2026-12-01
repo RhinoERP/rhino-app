@@ -21,12 +21,7 @@ const snapshot: SellerProgressSnapshot = {
         ...emptyKpis(),
         billing: 2500,
         units: 2,
-        kg: 7,
-        lt: 3,
-        boxes: 1,
-        newCustomers: 2,
-        visits: 3,
-        sales: 4,
+        sellingSites: 3,
       },
       targets: emptyKpis(),
     },
@@ -34,25 +29,29 @@ const snapshot: SellerProgressSnapshot = {
 };
 
 describe("KPI de progreso", () => {
-  it("muestra los cinco KPI y objetivos editables para el administrador", () => {
+  it("muestra solo los tres KPI y objetivos editables para el administrador", () => {
     const html = renderToStaticMarkup(
       <ProgressPage orgSlug="acme" snapshot={snapshot} />
     );
     for (const label of [
-      "Facturación ($)",
-      "Cantidad vendida",
-      "Clientes nuevos",
-      "Visitas realizadas",
-      "Cantidad de ventas",
-      "Kilogramos",
-      "Litros",
-      "Bultos (cajas)",
+      "Facturación neta sin IVA ($)",
+      "Unidades vendidas",
+      "Puntos de venta con venta",
     ]) {
       expect(html).toContain(label);
     }
-    expect(html.match(/type="number"/g)).toHaveLength(8);
-    expect(html).not.toContain("Mantener la base");
-    expect(html).not.toContain("Recuperar");
+    expect(html.match(/type="number"/g)).toHaveLength(3);
+    for (const removed of [
+      "Kilogramos",
+      "Litros",
+      "Bultos",
+      "Metros",
+      "Clientes nuevos",
+      "Visitas realizadas",
+      "Cantidad de ventas",
+    ]) {
+      expect(html).not.toContain(removed);
+    }
   });
 
   it("oculta la edición de objetivos al vendedor", () => {

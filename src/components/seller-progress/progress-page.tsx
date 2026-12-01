@@ -18,23 +18,11 @@ import type {
 const money = new Intl.NumberFormat("es-AR", {
   style: "currency",
   currency: "ARS",
-  maximumFractionDigits: 0,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
 });
 const number = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 });
-const COUNT_FIELDS = new Set<KpiField>([
-  "units",
-  "boxes",
-  "newCustomers",
-  "visits",
-  "sales",
-]);
-const QUANTITIES = [
-  { key: "units", label: "Unidades sueltas" },
-  { key: "kg", label: "Kilogramos" },
-  { key: "lt", label: "Litros" },
-  { key: "boxes", label: "Bultos (cajas)" },
-  { key: "meters", label: "Metros" },
-] as const;
+const COUNT_FIELDS = new Set<KpiField>(["units", "sellingSites"]);
 
 function display(key: KpiField, value: number): string {
   return key === "billing" ? money.format(value) : number.format(value);
@@ -139,52 +127,23 @@ function SellerCard({
             field="billing"
             onChange={onChange}
             targets={targets}
-            title="Facturación ($)"
-          />
-          <div className="rounded-lg border p-4">
-            <h3 className="mb-3 font-semibold">Cantidad vendida</h3>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {QUANTITIES.filter(
-                (unit) =>
-                  unit.key !== "meters" ||
-                  row.actual.meters > 0 ||
-                  targets.meters > 0
-              ).map(({ key, label }) => (
-                <KpiCard
-                  actual={row.actual}
-                  editable={editable}
-                  field={key}
-                  key={key}
-                  onChange={onChange}
-                  targets={targets}
-                  title={label}
-                />
-              ))}
-            </div>
-          </div>
-          <KpiCard
-            actual={row.actual}
-            editable={editable}
-            field="newCustomers"
-            onChange={onChange}
-            targets={targets}
-            title="Clientes nuevos"
+            title="Facturación neta sin IVA ($)"
           />
           <KpiCard
             actual={row.actual}
             editable={editable}
-            field="visits"
+            field="units"
             onChange={onChange}
             targets={targets}
-            title="Visitas realizadas"
+            title="Unidades vendidas"
           />
           <KpiCard
             actual={row.actual}
             editable={editable}
-            field="sales"
+            field="sellingSites"
             onChange={onChange}
             targets={targets}
-            title="Cantidad de ventas"
+            title="Puntos de venta con venta"
           />
         </div>
         {editable && (
@@ -262,8 +221,8 @@ export function ProgressPage({
           {snapshot.isAdmin ? "Progreso del equipo" : "Mi progreso"}
         </h1>
         <p className="text-muted-foreground">
-          {label} · Facturas emitidas, ventas confirmadas y visitas con
-          check-in. Las cantidades se muestran separadas por unidad de medida.
+          {label} · Unidades de ventas confirmadas, puntos visitados con venta
+          confirmada y facturas emitidas sin IVA.
         </p>
         <p className="text-muted-foreground text-sm">
           Disponible con conexión. La actividad de la PWA aparece al
@@ -298,31 +257,24 @@ export function ProgressPage({
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
             <p>
-              Facturación: <strong>{money.format(team.actual.billing)}</strong>{" "}
-              / meta {money.format(team.targets.billing)}
+              Facturación neta sin IVA:{" "}
+              <strong>{money.format(team.actual.billing)}</strong> / meta{" "}
+              {money.format(team.targets.billing)}
             </p>
             <p>
-              Clientes nuevos:{" "}
-              <strong>{number.format(team.actual.newCustomers)}</strong> / meta{" "}
-              {number.format(team.targets.newCustomers)} · Visitas:{" "}
-              <strong>{number.format(team.actual.visits)}</strong> / meta{" "}
-              {number.format(team.targets.visits)} · Ventas:{" "}
-              <strong>{number.format(team.actual.sales)}</strong> / meta{" "}
-              {number.format(team.targets.sales)}
+              Unidades vendidas:{" "}
+              <strong>{number.format(team.actual.units)}</strong> / meta{" "}
+              {number.format(team.targets.units)}
             </p>
             <p>
-              Cantidad vendida:{" "}
-              {QUANTITIES.map(({ key, label: unitLabel }) => (
-                <span className="mr-3 inline-block" key={key}>
-                  {unitLabel}:{" "}
-                  <strong>{number.format(team.actual[key])}</strong> /{" "}
-                  {number.format(team.targets[key])}
-                </span>
-              ))}
+              Puntos de venta con venta:{" "}
+              <strong>{number.format(team.actual.sellingSites)}</strong> / meta{" "}
+              {number.format(team.targets.sellingSites)}
             </p>
             <p className="text-muted-foreground">
               Asigná y guardá las metas individuales debajo. Las metas del
-              equipo son su suma.
+              equipo son su suma. Las metas anteriores a este cambio deben
+              definirse nuevamente.
             </p>
           </CardContent>
         </Card>

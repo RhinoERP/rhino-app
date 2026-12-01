@@ -75,6 +75,7 @@ export default async function PreSalePage({
 
   return (
     <PreSaleForm
+      canEditUnitPrice={accessContext.canEditUnitPrice}
       canReadCollections={
         READ_PERMISSIONS.collections.some((permission) =>
           accessContext.permissions.includes(permission)
