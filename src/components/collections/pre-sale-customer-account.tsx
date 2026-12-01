@@ -11,22 +11,16 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { downloadPdfFromBase64 } from "@/lib/download-pdf";
 import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { downloadOpenReceivablesPdfAction } from "@/modules/collections/actions/download-open-receivables-pdf.action";
 import { getCustomerOpenReceivablesAction } from "@/modules/collections/actions/get-customer-open-receivables.action";
-import { summarizeOpenReceivables } from "@/modules/collections/utils/customer-open-receivables";
-
-function todayInArgentina() {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Argentina/Buenos_Aires",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const part = (type: string) =>
-    parts.find((entry) => entry.type === type)?.value;
-  return `${part("year")}-${part("month")}-${part("day")}`;
-}
+import { getGroupOpenReceivablesAction } from "@/modules/collections/actions/get-group-open-receivables.action";
+import {
+  summarizeOpenReceivables,
+  todayInArgentina,
+} from "@/modules/collections/utils/customer-open-receivables";
 
 export function CustomerOpenReceivablesSection({
   orgSlug,
@@ -34,17 +28,28 @@ export function CustomerOpenReceivablesSection({
   customerName,
   canReadCollections,
   compact = false,
+  groupMode = false,
 }: {
   orgSlug: string;
   customerId: string;
   customerName: string;
   canReadCollections: boolean;
   compact?: boolean;
+  groupMode?: boolean;
 }) {
   const [exporting, setExporting] = useState(false);
   const { data, isPending, isError, refetch } = useQuery({
-    queryKey: ["pre-sale-customer-account", orgSlug, customerId],
-    queryFn: () => getCustomerOpenReceivablesAction(orgSlug, customerId),
+    queryKey: ["pre-sale-customer-account", orgSlug, customerId, groupMode],
+    queryFn: async () =>
+      groupMode
+        ? getGroupOpenReceivablesAction(orgSlug, customerId)
+        : {
+            group: null,
+            accounts: await getCustomerOpenReceivablesAction(
+              orgSlug,
+              customerId
+            ),
+          },
     enabled: Boolean(customerId && canReadCollections),
     retry: false,
     staleTime: 30_000,
@@ -53,26 +58,24 @@ export function CustomerOpenReceivablesSection({
     return null;
   }
 
-  const totals = summarizeOpenReceivables(data ?? [], todayInArgentina());
+  const accounts = data?.accounts ?? [];
+  const totals = summarizeOpenReceivables(accounts, todayInArgentina());
 
   async function downloadPendingInvoices() {
     setExporting(true);
     try {
-      // Fetch again with server-side permission/scope checks, never trust cached rows.
-      const accounts = await getCustomerOpenReceivablesAction(
+      const result = await downloadOpenReceivablesPdfAction(
         orgSlug,
-        customerId
+        customerId,
+        groupMode ? "group" : "customer"
       );
-      const { createCustomerOpenReceivablesPdf } = await import(
-        "@/modules/collections/utils/customer-open-receivables-pdf"
-      );
-      createCustomerOpenReceivablesPdf(
-        accounts,
-        customerName,
-        todayInArgentina()
-      ).save(`facturas-pendientes-${customerId}.pdf`);
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      downloadPdfFromBase64(result.pdfBase64, result.filename);
     } catch {
-      toast.error("No se pudieron exportar las facturas pendientes");
+      toast.error("No se pudo generar el PDF de facturas pendientes");
     } finally {
       setExporting(false);
     }
@@ -96,7 +99,7 @@ export function CustomerOpenReceivablesSection({
         </Button>
       </div>
     );
-  } else if (data?.length) {
+  } else if (accounts.length) {
     content = (
       <>
         {totals.map((total) => (
@@ -130,12 +133,15 @@ export function CustomerOpenReceivablesSection({
           </div>
         ))}
         <ul className="max-h-64 divide-y overflow-y-auto rounded-md border">
-          {data.map((account) => (
+          {accounts.map((account) => (
             <li
               className="flex flex-wrap items-center justify-between gap-1 p-3 text-sm"
               key={account.id}
             >
               <span>
+                {groupMode && (
+                  <span className="font-medium">{account.customerName} · </span>
+                )}
                 {account.invoiceNumber ||
                   (account.saleNumber
                     ? `Venta ${account.saleNumber}`
@@ -151,12 +157,15 @@ export function CustomerOpenReceivablesSection({
           ))}
         </ul>
         <Button
+          aria-label={`Exportar facturas pendientes de ${groupMode ? (data?.group?.name ?? customerName) : customerName} en PDF`}
           disabled={exporting}
           onClick={downloadPendingInvoices}
           type="button"
           variant="outline"
         >
-          {exporting ? "Exportando..." : "Exportar facturas pendientes (PDF)"}
+          {exporting
+            ? "Generando PDF..."
+            : "Exportar facturas pendientes (PDF)"}
         </Button>
       </>
     );
@@ -168,7 +177,14 @@ export function CustomerOpenReceivablesSection({
     );
   }
 
-  return <div className="space-y-4">{content}</div>;
+  return (
+    <div className="space-y-4">
+      {groupMode && data?.group && (
+        <p className="font-medium">Grupo: {data.group.name}</p>
+      )}
+      {content}
+    </div>
+  );
 }
 
 export function PreSaleCustomerAccount({
@@ -187,19 +203,80 @@ export function PreSaleCustomerAccount({
   }
 
   return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>Cuenta corriente del cliente</CardTitle>
+          <CardDescription>
+            Facturas pendientes visibles para tu usuario. Los saldos a favor no
+            se descuentan de estos importes.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <CustomerOpenReceivablesSection
+            canReadCollections={canReadCollections}
+            customerId={customerId}
+            customerName={customerName}
+            orgSlug={orgSlug}
+          />
+        </CardContent>
+      </Card>
+      <GroupPreSaleAccount
+        canReadCollections={canReadCollections}
+        customerId={customerId}
+        orgSlug={orgSlug}
+      />
+    </div>
+  );
+}
+
+function GroupPreSaleAccount({
+  orgSlug,
+  customerId,
+  canReadCollections,
+}: {
+  orgSlug: string;
+  customerId: string;
+  canReadCollections: boolean;
+}) {
+  const { data, isError, refetch } = useQuery({
+    queryKey: ["pre-sale-customer-account", orgSlug, customerId, true],
+    queryFn: () => getGroupOpenReceivablesAction(orgSlug, customerId),
+    enabled: Boolean(customerId && canReadCollections),
+    retry: false,
+    staleTime: 30_000,
+  });
+  if (isError) {
+    return (
+      <Card>
+        <CardContent className="space-y-2 pt-6">
+          <p role="alert">No se pudo consultar el grupo del cliente.</p>
+          <Button onClick={() => refetch()} type="button" variant="outline">
+            Reintentar
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
+  if (!data?.group) {
+    return null;
+  }
+  return (
     <Card>
       <CardHeader>
-        <CardTitle>Cuenta corriente del cliente</CardTitle>
+        <CardTitle>Cuenta corriente del grupo: {data.group.name}</CardTitle>
         <CardDescription>
-          Facturas pendientes visibles para tu usuario. Los saldos a favor no se
-          descuentan de estos importes.
+          Facturas pendientes de los integrantes visibles para tu usuario,
+          agrupadas por moneda. Los saldos a favor no se descuentan de estos
+          importes.
         </CardDescription>
       </CardHeader>
       <CardContent>
         <CustomerOpenReceivablesSection
           canReadCollections={canReadCollections}
           customerId={customerId}
-          customerName={customerName}
+          customerName={data.group.name}
+          groupMode
           orgSlug={orgSlug}
         />
       </CardContent>

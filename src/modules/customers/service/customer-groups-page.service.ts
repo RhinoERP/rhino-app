@@ -1,0 +1,57 @@
+import { getGroupReceivablesByOrgSlug } from "@/modules/collections/service/collections.service";
+import { getCustomerGroups } from "@/modules/customers/service/customer-groups.service";
+import { getVisibleCustomersByOrgSlug } from "@/modules/customers/service/customers.service";
+import { READ_PERMISSIONS } from "@/modules/organizations/utils/permission-groups";
+import { getSalesAccessContext } from "@/modules/sales/service/sales.service";
+
+export async function getCustomerGroupsPageData(
+  orgSlug: string,
+  groupId?: string
+) {
+  const [groupData, customers, access] = await Promise.all([
+    getCustomerGroups(orgSlug),
+    getVisibleCustomersByOrgSlug(orgSlug, "all"),
+    getSalesAccessContext(orgSlug),
+  ]);
+  const canReadCollections =
+    access.isOrganizationAdmin ||
+    READ_PERMISSIONS.collections.some((permission) =>
+      access.permissions.includes(permission)
+    );
+  const visibleNames = new Map(
+    customers.map((customer) => [customer.id, customer.business_name])
+  );
+  const members = groupData.members
+    .filter((member) => visibleNames.has(member.customer_id))
+    .map((member) => ({
+      ...member,
+      business_name: visibleNames.get(member.customer_id) ?? "",
+    }));
+  const customerIds = [
+    ...new Set(
+      members
+        .filter((member) => !groupId || member.group_id === groupId)
+        .map((member) => member.customer_id)
+    ),
+  ];
+  const accounts =
+    canReadCollections && customerIds.length
+      ? await getGroupReceivablesByOrgSlug(orgSlug, customerIds, {
+          openOnly: !groupId,
+          includeLastPayment: Boolean(groupId),
+        })
+      : [];
+  return {
+    groups: groupData.groups,
+    members,
+    customers: customers.map((customer) => ({
+      id: customer.id,
+      name: customer.business_name,
+    })),
+    accounts,
+    canManage:
+      access.isOrganizationAdmin ||
+      access.permissions.includes("customers.manage"),
+    canReadCollections,
+  };
+}

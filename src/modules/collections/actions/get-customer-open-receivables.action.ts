@@ -5,6 +5,7 @@ import { ensureCollectionsRead } from "@/modules/collections/utils/permissions";
 
 export type CustomerOpenReceivable = {
   id: string;
+  customerName?: string;
   invoiceNumber: string | null;
   saleNumber: number | null;
   saleDate: string | null;
@@ -28,6 +29,7 @@ export async function getCustomerOpenReceivablesAction(
     )
     .map((account) => ({
       id: account.id,
+      customerName: account.customer.business_name,
       invoiceNumber: account.sale?.invoice_number ?? null,
       saleNumber: account.sale?.sale_number ?? null,
       saleDate: account.sale?.sale_date ?? null,
