@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CustomerOpenReceivable } from "@/modules/collections/actions/get-customer-open-receivables.action";
-import {
-  openReceivablesCsv,
-  summarizeOpenReceivables,
-} from "./customer-open-receivables";
+import { summarizeOpenReceivables } from "./customer-open-receivables";
 
 const account: CustomerOpenReceivable = {
   id: "one",
@@ -31,9 +28,5 @@ describe("customer pending invoices", () => {
       { currency: "ARS", total: 30, overdue: 20, notOverdue: 10 },
       { currency: "USD", total: 5, overdue: 5, notOverdue: 0 },
     ]);
-  });
-
-  it("escapes spreadsheet formulas in exported invoice numbers", () => {
-    expect(openReceivablesCsv([account])).toContain("'\u003dIMPORT");
   });
 });

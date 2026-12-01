@@ -203,6 +203,12 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
           ],
         },
         {
+          title: "Grupos de clientes",
+          url: `/org/${orgSlug}/grupos-de-clientes`,
+          icon: <UsersIcon weight="duotone" />,
+          requiredPermission: READ_PERMISSIONS.customers,
+        },
+        {
           title: "Notas de Crédito",
           url: `/org/${orgSlug}/notas-de-credito`,
           icon: <ReceiptIcon weight="duotone" />,

@@ -1,7 +1,5 @@
 import type { CustomerOpenReceivable } from "@/modules/collections/actions/get-customer-open-receivables.action";
 
-const SPREADSHEET_FORMULA_PREFIX = /^[=+@-]/u;
-
 export function summarizeOpenReceivables(
   accounts: CustomerOpenReceivable[],
   today: string
@@ -28,29 +26,14 @@ export function summarizeOpenReceivables(
   return [...byCurrency.values()];
 }
 
-export function openReceivablesCsv(accounts: CustomerOpenReceivable[]) {
-  const safeCell = (value: string | number | null) => {
-    const text = String(value ?? "");
-    // Prevent spreadsheet formula execution when opening an exported CSV.
-    const escaped = SPREADSHEET_FORMULA_PREFIX.test(text.trimStart())
-      ? `'${text}`
-      : text;
-    return `"${escaped.replaceAll('"', '""')}"`;
-  };
-  return [
-    "Comprobante;Venta;Fecha;Vencimiento;Moneda;Importe;Saldo pendiente",
-    ...accounts.map((account) =>
-      [
-        account.invoiceNumber,
-        account.saleNumber,
-        account.saleDate?.slice(0, 10) ?? null,
-        account.dueDate.slice(0, 10),
-        account.currency,
-        account.totalAmount,
-        account.pendingBalance,
-      ]
-        .map(safeCell)
-        .join(";")
-    ),
-  ].join("\r\n");
+export function todayInArgentina() {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const part = (type: string) =>
+    parts.find((entry) => entry.type === type)?.value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
 }
