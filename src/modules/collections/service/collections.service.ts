@@ -2,6 +2,7 @@ import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
 import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-method";
 import { generateCommissions } from "@/modules/commissions/service/commissions-generation.service";
+import type { GroupAccount } from "@/modules/customers/utils/customer-group-finances";
 import { getOrganizationMembersWithUsersAdmin } from "@/modules/organizations/service/members.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { isPosCashPaymentMethod } from "@/modules/pos/utils/payment-method";
@@ -609,7 +610,7 @@ function deriveItemQuantities(item: SaleItemRaw | PurchaseItemRaw): {
     discountPercentage
   );
 
-  if (unitOfMeasure === "UN") {
+  if (unitOfMeasure === "UN" || unitOfMeasure === "CAJA") {
     return {
       units,
       kilograms: null,
@@ -1098,6 +1099,117 @@ const RECEIVABLES_SELECT = `
   ),
   manual_invoice:manual_fiscal_invoices(invoice_number, issue_date, sub_total, created_by)
 `;
+
+type GroupReceivableRow = Pick<
+  ReceivableRow,
+  | "id"
+  | "customer_id"
+  | "total_amount"
+  | "pending_balance"
+  | "currency"
+  | "due_date"
+> &
+  Pick<ReceivableWithRelations, "sale" | "manual_invoice">;
+
+async function fetchGroupReceivableRows(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  organizationId: string,
+  customerIds: string[],
+  openOnly: boolean
+): Promise<GroupReceivableRow[]> {
+  const rows: GroupReceivableRow[] = [];
+  // PostgREST limita las respuestas; recorrer cada lote evita
+  // perder comprobantes cuando una organización tiene muchos clientes.
+  const pageSize = 500;
+  for (let i = 0; i < customerIds.length; i += 100) {
+    const ids = customerIds.slice(i, i + 100);
+    for (let offset = 0; ; offset += pageSize) {
+      let query = supabase
+        .from("accounts_receivable")
+        .select(
+          `id, customer_id, total_amount, pending_balance, currency, due_date,
+           sale:sales_orders(status, user_id, invoice_number, sale_number),
+           manual_invoice:manual_fiscal_invoices(created_by)`
+        )
+        .eq("organization_id", organizationId)
+        .eq("is_collection_deferred" as never, false)
+        .in("customer_id", ids)
+        .order("due_date", { ascending: true })
+        .range(offset, offset + pageSize - 1);
+      if (openOnly) {
+        query = query.gt("pending_balance", 0);
+      }
+      const { data, error } = await query;
+      if (error) {
+        throw new Error(`Error obteniendo cuentas del grupo: ${error.message}`);
+      }
+      const batch = (data ?? []) as unknown as GroupReceivableRow[];
+      rows.push(...batch);
+      if (batch.length < pageSize) {
+        break;
+      }
+    }
+  }
+  return rows;
+}
+
+/**
+ * Consulta liviana para grupos: preserva el alcance de cobranzas, pero no
+ * carga productos, proveedores ni vendedores para toda la organización.
+ */
+export async function getGroupReceivablesByOrgSlug(
+  orgSlug: string,
+  customerIds: string[],
+  options: { openOnly?: boolean; includeLastPayment?: boolean } = {}
+): Promise<GroupAccount[]> {
+  if (!customerIds.length) {
+    return [];
+  }
+  const org = await getOrganizationBySlug(orgSlug);
+  if (!org?.id) {
+    throw new Error("Organización no encontrada");
+  }
+  const supabase = await createClient();
+  const access = await resolveCollectionsAccessContext(supabase, orgSlug);
+  if (access.scope === "own" && !access.userId) {
+    return [];
+  }
+
+  const rows = await fetchGroupReceivableRows(
+    supabase,
+    org.id,
+    customerIds,
+    options.openOnly ?? false
+  );
+
+  const visible = rows.filter(
+    (row) =>
+      !isCancelledSale(row.sale) &&
+      canAccessReceivable(row as ReceivableWithRelations, access)
+  );
+  const paymentDates = options.includeLastPayment
+    ? await fetchLastReceivablePaymentDates(
+        supabase,
+        visible.map((row) => row.id)
+      )
+    : new Map<string, string | null>();
+  return visible.map((row) => {
+    const sale = Array.isArray(row.sale) ? row.sale[0] : row.sale;
+    return {
+      id: row.id,
+      customerId: row.customer_id,
+      currency: row.currency ?? "ARS",
+      pendingBalance: truncateMoney(
+        Math.max(0, Number(row.pending_balance ?? 0))
+      ),
+      totalAmount: truncateMoney(Number(row.total_amount ?? 0)),
+      invoiceNumber: sale?.invoice_number ?? null,
+      saleNumber: sale?.sale_number ?? null,
+      dueDate: row.due_date,
+      lastPaymentDate: paymentDates.get(row.id) ?? null,
+    };
+  });
+}
 
 export async function getReceivablesByOrgSlug(
   orgSlug: string,

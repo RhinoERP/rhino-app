@@ -16,6 +16,10 @@ import {
   undoStockReentries,
 } from "@/modules/inventory/service/stock-reentry.service";
 import {
+  assertCaseQuantity,
+  getTransactionProductUnits,
+} from "@/modules/inventory/service/transaction-units.service";
+import {
   assertWholesaleWarehouseForOrganization,
   resolveWholesaleWarehouseId,
 } from "@/modules/inventory/service/warehouse-stock.service";
@@ -63,6 +67,13 @@ import {
   computeReceivableDueDateFromDispatch,
 } from "../utils/date";
 import { computeAverageQuantityPerUnit } from "../utils/quantity-per-unit";
+import { hasSalesConfirmPermission } from "../utils/sales-confirm-permission";
+import { hasSalesPriceEditPermission } from "../utils/sales-price-edit-permission";
+import { capturePreSaleCreationSnapshot } from "./pre-sale-creation-snapshot.service";
+import {
+  assertPreSaleItemPrices,
+  getPreSaleReferencePrices,
+} from "./pre-sale-price-guard";
 import { getSaleStockOriginLedger } from "./sale-stock-origin.service";
 import { applySalesDateFilters } from "./sales-filters";
 import {
@@ -128,6 +139,8 @@ export type SalesSeller = {
 
 export type SalesOrderAccess = {
   canManage: boolean;
+  canConfirm: boolean;
+  canEditUnitPrice: boolean;
   canViewAll: boolean;
 };
 
@@ -144,6 +157,8 @@ export type SalesAccessContext = {
   scope: SalesReadScope;
   canRead: boolean;
   canManage: boolean;
+  canConfirm: boolean;
+  canEditUnitPrice: boolean;
   canManageAll: boolean;
   canViewAll: boolean;
   isOrganizationAdmin: boolean;
@@ -372,12 +387,14 @@ export type SalesOrderItemDetail = {
   sku: string;
   brand?: string | null;
   quantity: number;
+  unitQuantity?: number | null;
   weightQuantity: number | null;
   unitPrice: number;
   basePrice: number;
   discountPercent: number;
   subtotal: number;
   unitOfMeasure: SaleProduct["unitOfMeasure"];
+  unitsPerBox?: number | null;
   tracksStockUnits: boolean;
   accountingAccountCode?: string | null;
   averageQuantityPerUnit: number | null;
@@ -755,6 +772,8 @@ async function resolveSalesAccessContext(
     scope: canViewAll ? "all" : "own",
     canRead,
     canManage: canManageSales(permissions),
+    canConfirm: hasSalesConfirmPermission(permissions),
+    canEditUnitPrice: hasSalesPriceEditPermission(permissions),
     canManageAll,
     canViewAll,
     isOrganizationAdmin,
@@ -795,6 +814,16 @@ function assertCanManageSale(
   }
 }
 
+function assertCanConfirmSale(
+  accessContext: SalesAccessContext,
+  saleUserId: string | null
+) {
+  assertCanManageSale(accessContext, saleUserId);
+  if (!accessContext.canConfirm) {
+    throw new Error("No tienes permiso para confirmar preventas");
+  }
+}
+
 function assertCanAssignSeller(
   accessContext: SalesAccessContext,
   sellerId: string | null
@@ -816,13 +845,16 @@ function buildSalesOrderAccess(
   saleUserId: string | null,
   accessContext: SalesAccessContext
 ): SalesOrderAccess {
+  const canManage =
+    accessContext.isOrganizationAdmin ||
+    accessContext.canManageAll ||
+    (accessContext.canManage &&
+      Boolean(accessContext.userId) &&
+      saleUserId === accessContext.userId);
   return {
-    canManage:
-      accessContext.isOrganizationAdmin ||
-      accessContext.canManageAll ||
-      (accessContext.canManage &&
-        Boolean(accessContext.userId) &&
-        saleUserId === accessContext.userId),
+    canManage,
+    canConfirm: canManage && accessContext.canConfirm,
+    canEditUnitPrice: canManage && accessContext.canEditUnitPrice,
     canViewAll: accessContext.canViewAll,
   };
 }
@@ -1027,7 +1059,7 @@ function deriveItemQuantities(item: SalesOrderItemRaw): {
       ? truncateMoney(Number(item.subtotal))
       : null;
 
-  if (unitOfMeasure === "UN") {
+  if (unitOfMeasure === "UN" || unitOfMeasure === "CAJA") {
     return {
       units: quantity !== null ? Number(quantity) : null,
       kilograms: null,
@@ -1042,17 +1074,77 @@ function deriveItemQuantities(item: SalesOrderItemRaw): {
   };
 }
 
+async function resolveSaleUnits<
+  T extends {
+    productId?: string | null;
+    quantity: number;
+    weightQuantity?: number | null;
+    unitOfMeasure?: SaleProduct["unitOfMeasure"] | null;
+  },
+>(supabase: SupabaseServerClient, orgId: string, items: T[]): Promise<T[]> {
+  const products = await getTransactionProductUnits(
+    supabase,
+    orgId,
+    items.flatMap((item) => (item.productId ? [item.productId] : []))
+  );
+  return items.map((item) => {
+    const product = item.productId ? products.get(item.productId) : null;
+    if (
+      product &&
+      item.unitOfMeasure &&
+      item.unitOfMeasure !== product.unit_of_measure
+    ) {
+      throw new Error("La unidad del producto cambió; actualizá el formulario");
+    }
+    if (product?.unit_of_measure === "CAJA") {
+      assertCaseQuantity(Number(item.quantity));
+      if ((item.weightQuantity ?? 0) !== 0) {
+        throw new Error(
+          "Los productos por caja no registran peso por separado"
+        );
+      }
+    }
+    return {
+      ...item,
+      unitOfMeasure: product?.unit_of_measure ?? item.unitOfMeasure,
+    };
+  });
+}
+
+function normalizeSaleUnitPrice(
+  value: number,
+  unitOfMeasure?: string | null
+): number {
+  if (!Number.isFinite(Number(value))) {
+    throw new Error("El precio del producto debe ser un importe válido");
+  }
+  return unitOfMeasure === "CAJA"
+    ? Number(value)
+    : truncateMoney(Number(value));
+}
+
+function normalizeSaleBasePrice(
+  basePrice: number | undefined,
+  unitPrice: number,
+  unitOfMeasure?: string | null
+): number {
+  const value = Number.isFinite(basePrice) ? Number(basePrice) : unitPrice;
+  return normalizeSaleUnitPrice(value, unitOfMeasure);
+}
+
 function normalizeItems(items: PreSaleItemInput[]): PreSaleItemInput[] {
-  return items
+  const normalized = items
     .map((item) => ({
       ...item,
       id: item.id ?? randomUUID(),
       type: item.type ?? "product",
       quantity: Number(item.quantity),
-      unitPrice: truncateMoney(Number(item.unitPrice)),
-      basePrice: Number.isFinite(item.basePrice)
-        ? truncateMoney(Number(item.basePrice))
-        : truncateMoney(Number(item.unitPrice)),
+      unitPrice: normalizeSaleUnitPrice(item.unitPrice, item.unitOfMeasure),
+      basePrice: normalizeSaleBasePrice(
+        item.basePrice,
+        item.unitPrice,
+        item.unitOfMeasure
+      ),
       discountPercentage: Number.isFinite(item.discountPercentage)
         ? Math.min(Math.max(Number(item.discountPercentage), 0), 100)
         : null,
@@ -1077,25 +1169,36 @@ function normalizeItems(items: PreSaleItemInput[]): PreSaleItemInput[] {
         discountPercentage: 0,
         discountAmount: 0,
       };
-    })
-    .filter((item) => {
-      if (item.type === "adjustment") {
-        return Number.isFinite(item.unitPrice ?? 0);
-      }
-      const hasQuantity = item.quantity > 0;
-      const hasWeightQuantity = (item.weightQuantity ?? 0) > 0;
-      return (
-        Boolean(item.productId) &&
-        item.unitPrice >= 0 &&
-        (hasQuantity || hasWeightQuantity)
-      );
     });
+
+  for (const item of normalized) {
+    if (
+      item.type !== "adjustment" &&
+      item.unitOfMeasure === "CAJA" &&
+      !Number.isSafeInteger(item.quantity)
+    ) {
+      throw new Error("La cantidad de productos por caja debe ser un entero");
+    }
+  }
+
+  return normalized.filter((item) => {
+    if (item.type === "adjustment") {
+      return Number.isFinite(item.unitPrice ?? 0);
+    }
+    const hasQuantity = item.quantity > 0;
+    const hasWeightQuantity = (item.weightQuantity ?? 0) > 0;
+    return (
+      Boolean(item.productId) &&
+      item.unitPrice >= 0 &&
+      (hasQuantity || hasWeightQuantity)
+    );
+  });
 }
 
 function normalizeConfirmItems(
   items: ConfirmSaleItemInput[]
 ): ConfirmSaleItemInput[] {
-  return items
+  const normalized = items
     .map((item) => ({
       ...item,
       type: item.type ?? "product",
@@ -1106,10 +1209,12 @@ function normalizeConfirmItems(
         item.weightQuantity !== undefined && item.weightQuantity !== null
           ? Math.max(0, Number(item.weightQuantity))
           : null,
-      unitPrice: truncateMoney(Number(item.unitPrice)),
-      basePrice: Number.isFinite(item.basePrice)
-        ? truncateMoney(Number(item.basePrice))
-        : truncateMoney(Number(item.unitPrice)),
+      unitPrice: normalizeSaleUnitPrice(item.unitPrice, item.unitOfMeasure),
+      basePrice: normalizeSaleBasePrice(
+        item.basePrice,
+        item.unitPrice,
+        item.unitOfMeasure
+      ),
       discountPercentage:
         item.discountPercentage !== undefined &&
         item.discountPercentage !== null
@@ -1139,14 +1244,25 @@ function normalizeConfirmItems(
         tracksStockUnits: false,
         unitOfMeasure: "UN" as const,
       };
-    })
-    .filter(
-      (item) =>
-        item.type === "adjustment" ||
-        (Boolean(item.productId) &&
-          item.unitPrice >= 0 &&
-          (item.quantity > 0 || (item.weightQuantity ?? 0) > 0))
-    );
+    });
+
+  for (const item of normalized) {
+    if (
+      item.type !== "adjustment" &&
+      item.unitOfMeasure === "CAJA" &&
+      !Number.isSafeInteger(item.quantity)
+    ) {
+      throw new Error("La cantidad de productos por caja debe ser un entero");
+    }
+  }
+
+  return normalized.filter(
+    (item) =>
+      item.type === "adjustment" ||
+      (Boolean(item.productId) &&
+        item.unitPrice >= 0 &&
+        (item.quantity > 0 || (item.weightQuantity ?? 0) > 0))
+  );
 }
 
 function resolveCustomerDisplayNameFromRecord(
@@ -1308,8 +1424,12 @@ function createProductItemPayload(
     description: item.description ?? null,
     quantity: item.quantity,
     unit_quantity: usesWeight ? (item.weightQuantity ?? null) : null,
-    unit_price: truncateMoney(item.unitPrice),
-    base_price: truncateMoney(item.basePrice ?? item.unitPrice),
+    unit_price: normalizeSaleUnitPrice(item.unitPrice, item.unitOfMeasure),
+    base_price: normalizeSaleBasePrice(
+      item.basePrice,
+      item.unitPrice,
+      item.unitOfMeasure
+    ),
     discount_amount: discount,
     discount_percentage: item.discountPercentage ?? 0,
     subtotal,
@@ -1654,6 +1774,63 @@ export async function getSaleProducts(
       hasVariants: settings?.hasVariants ?? false,
       taxes: productTaxes.get(productId) ?? [],
     };
+  });
+}
+
+async function assertCanUsePreSalePrices(params: {
+  supabase: SupabaseServerClient;
+  orgSlug: string;
+  orgId: string;
+  customerId: string;
+  priceLevelId?: string | null;
+  saleId?: string;
+  items: Array<{
+    id?: string | null;
+    productId?: string | null;
+    unitPrice: number;
+    basePrice?: number | null;
+  }>;
+}): Promise<void> {
+  const storedItems = params.saleId
+    ? await params.supabase
+        .from("sales_order_items")
+        .select("id, product_id, unit_price, base_price")
+        .eq("organization_id", params.orgId)
+        .eq("sales_order_id", params.saleId)
+    : { data: [], error: null };
+  if (storedItems.error) {
+    throw new Error(
+      `No se pudieron verificar los precios: ${storedItems.error.message}`
+    );
+  }
+  const storedById = new Map(
+    (storedItems.data ?? []).map((item) => [item.id, item])
+  );
+  const hasNewProducts = params.items.some(
+    (item) =>
+      item.productId &&
+      storedById.get(item.id ?? "")?.product_id !== item.productId
+  );
+  const products = hasNewProducts ? await getSaleProducts(params.orgSlug) : [];
+  let prices = new Map<string, number>();
+  if (hasNewProducts) {
+    prices = params.saleId
+      ? new Map(products.map((product) => [product.id, product.price]))
+      : await getPreSaleReferencePrices({
+          supabase: params.supabase,
+          orgSlug: params.orgSlug,
+          organizationId: params.orgId,
+          customerId: params.customerId,
+          priceLevelId: params.priceLevelId,
+          products,
+        });
+  }
+  assertPreSaleItemPrices({
+    items: params.items,
+    products,
+    prices,
+    storedItems: storedItems.data ?? [],
+    mode: params.saleId ? "detail" : "creation",
   });
 }
 
@@ -2539,6 +2716,7 @@ export async function getSalesOrderById(
               unit_of_measure,
               tracks_stock_units,
               weight_per_unit,
+              units_per_box,
               category_id,
               accounting_account_code
             ),
@@ -2709,12 +2887,20 @@ export async function getSalesOrderById(
       sku: isAdjustment ? "AJUSTE" : (product.sku ?? ""),
       brand: isAdjustment ? null : (product.brand ?? null),
       quantity: item.quantity ?? 0,
+      unitQuantity: item.unit_quantity ?? null,
       weightQuantity,
-      unitPrice: truncateMoney(item.unit_price ?? 0),
-      basePrice: truncateMoney(item.base_price ?? item.unit_price ?? 0),
+      unitPrice:
+        unitOfMeasure === "CAJA"
+          ? Number(item.unit_price ?? 0)
+          : truncateMoney(item.unit_price ?? 0),
+      basePrice:
+        unitOfMeasure === "CAJA"
+          ? Number(item.base_price ?? item.unit_price ?? 0)
+          : truncateMoney(item.base_price ?? item.unit_price ?? 0),
       discountPercent: item.discount_percentage ?? 0,
       subtotal: truncateMoney(item.subtotal ?? 0),
       unitOfMeasure,
+      unitsPerBox: product.units_per_box ?? null,
       tracksStockUnits,
       accountingAccountCode: isAdjustment
         ? null
@@ -2817,9 +3003,7 @@ export async function createPreSaleOrder(
     throw new Error("La fecha de venta es requerida");
   }
 
-  const items = normalizeItems(input.items);
-
-  if (!items.length) {
+  if (!input.items.length) {
     throw new Error("Agrega al menos un ítem a la preventa");
   }
 
@@ -2832,8 +3016,10 @@ export async function createPreSaleOrder(
   }
 
   const supabase = trustedExecution?.supabase ?? (await createClient());
-  if (!trustedExecution) {
-    const accessContext = await resolveSalesAccessContext(supabase, orgSlug);
+  const accessContext = trustedExecution
+    ? null
+    : await resolveSalesAccessContext(supabase, orgSlug);
+  if (accessContext) {
     assertCanManageSales(accessContext);
     const resolvedSellerId = sellerId || (await getCurrentUserId(supabase));
     assertCanAssignSeller(accessContext, resolvedSellerId);
@@ -2841,6 +3027,24 @@ export async function createPreSaleOrder(
   const userId =
     trustedExecution?.actorId ?? (await getCurrentUserId(supabase));
   const resolvedSellerId = sellerId || userId;
+
+  const items = normalizeItems(
+    await resolveSaleUnits(supabase, org.id, input.items)
+  );
+  if (!items.length) {
+    throw new Error("Agrega al menos un ítem a la preventa");
+  }
+
+  if (accessContext && !accessContext.canEditUnitPrice) {
+    await assertCanUsePreSalePrices({
+      supabase,
+      orgSlug,
+      orgId: org.id,
+      customerId,
+      priceLevelId: input.priceLevelId,
+      items,
+    });
+  }
 
   const subTotalAmount = items.reduce((total, item) => {
     if (item.type === "adjustment") {
@@ -3081,6 +3285,15 @@ export async function createPreSaleOrder(
 
       throw error;
     }
+  }
+
+  try {
+    await capturePreSaleCreationSnapshot(supabase, org.id, saleOrderId);
+  } catch (snapshotError) {
+    console.warn(
+      "No se pudo conservar el original de la preventa",
+      snapshotError
+    );
   }
 
   return saleOrderId;
@@ -3343,6 +3556,14 @@ async function buildStockAdjustmentContext(params: {
 
     if (!product) {
       throw new Error("Producto no encontrado para descontar stock.");
+    }
+    if (
+      product.unitOfMeasure === "CAJA" &&
+      !Number.isSafeInteger(item.quantity)
+    ) {
+      throw new Error(
+        `La cantidad de ${product.name} debe expresarse en unidades enteras.`
+      );
     }
     if (product.hasVariants !== Boolean(item.productVariantId)) {
       throw new Error(
@@ -4088,7 +4309,7 @@ export async function validateStockBeforeSaleConfirmation(
   if (error || !sale) {
     throw new Error("Venta no encontrada");
   }
-  assertCanManageSale(accessContext, sale.user_id ?? null);
+  assertCanConfirmSale(accessContext, sale.user_id ?? null);
   if (sale.status !== "DRAFT" && sale.status !== "INCOMPLETE") {
     throw new Error(
       "Solo las preventas en borrador o incompletas pueden confirmarse"
@@ -4174,9 +4395,7 @@ export async function confirmSaleOrder(
     throw new Error("La fecha de venta es requerida");
   }
 
-  const items = normalizeConfirmItems(input.items);
-
-  if (!items.length) {
+  if (!input.items.length) {
     throw new Error("Agrega al menos un ítem para confirmar la venta");
   }
 
@@ -4210,7 +4429,23 @@ export async function confirmSaleOrder(
     throw new Error("Venta no encontrada");
   }
 
-  assertCanManageSale(accessContext, existingSale.user_id ?? null);
+  assertCanConfirmSale(accessContext, existingSale.user_id ?? null);
+  if (!accessContext.canEditUnitPrice) {
+    await assertCanUsePreSalePrices({
+      supabase,
+      orgSlug,
+      orgId: org.id,
+      customerId,
+      saleId,
+      items: input.items,
+    });
+  }
+  const items = normalizeConfirmItems(
+    await resolveSaleUnits(supabase, org.id, input.items)
+  );
+  if (!items.length) {
+    throw new Error("Agrega al menos un ítem para confirmar la venta");
+  }
   assertSaleRateUpdate(
     {
       currency: existingSale.currency,
@@ -4498,8 +4733,12 @@ export async function confirmSaleOrder(
         product_id: item.productId,
         quantity: item.quantity,
         unit_quantity: usesWeight ? (item.weightQuantity ?? null) : null,
-        unit_price: truncateMoney(item.unitPrice),
-        base_price: truncateMoney(item.basePrice ?? item.unitPrice),
+        unit_price: normalizeSaleUnitPrice(item.unitPrice, item.unitOfMeasure),
+        base_price: normalizeSaleBasePrice(
+          item.basePrice,
+          item.unitPrice,
+          item.unitOfMeasure
+        ),
         discount_amount: truncateMoney(totals.discount),
         discount_percentage: item.discountPercentage ?? 0,
         subtotal: truncateMoney(totals.subtotal),
@@ -6952,12 +7191,52 @@ async function assertEditedItemsIncludeExtras(
   }
 }
 
-export async function updateSaleOrder(
+async function resolveSaleUpdateUnits(
+  supabase: SupabaseServerClient,
+  orgId: string,
   input: UpdateSaleOrderInput
+): Promise<UpdateSaleOrderInput> {
+  return {
+    ...input,
+    items: input.items
+      ? await resolveSaleUnits(supabase, orgId, input.items)
+      : undefined,
+  };
+}
+
+async function assertCanUpdatePreSalePrices(params: {
+  supabase: SupabaseServerClient;
+  orgSlug: string;
+  orgId: string;
+  saleId: string;
+  input: UpdateSaleOrderInput;
+  accessContext: SalesAccessContext;
+  existingSale: Awaited<ReturnType<typeof validateSaleForUpdate>>;
+}): Promise<void> {
+  if (!params.input.items || params.accessContext.canEditUnitPrice) {
+    return;
+  }
+  const customerId = params.input.customerId ?? params.existingSale.customerId;
+  if (!customerId) {
+    throw new Error("El cliente es requerido para verificar los precios");
+  }
+  await assertCanUsePreSalePrices({
+    supabase: params.supabase,
+    orgSlug: params.orgSlug,
+    orgId: params.orgId,
+    customerId,
+    priceLevelId: params.input.priceLevelId,
+    saleId: params.saleId,
+    items: params.input.items,
+  });
+}
+
+export async function updateSaleOrder(
+  request: UpdateSaleOrderInput
 ): Promise<SalesOrder> {
-  const { orgSlug, saleId } = input;
-  assertExchangeRate(input.commercialExchangeRate, "comercial");
-  assertExchangeRate(input.fiscalExchangeRate, "fiscal");
+  const { orgSlug, saleId } = request;
+  assertExchangeRate(request.commercialExchangeRate, "comercial");
+  assertExchangeRate(request.fiscalExchangeRate, "fiscal");
 
   if (!saleId) {
     throw new Error("El ID de la venta es requerido");
@@ -6972,9 +7251,19 @@ export async function updateSaleOrder(
   const supabase = await createClient();
   const accessContext = await resolveSalesAccessContext(supabase, orgSlug);
   const actorUserId = await getCurrentUserId(supabase);
+  const input = await resolveSaleUpdateUnits(supabase, org.id, request);
 
   const existingSale = await validateSaleForUpdate(supabase, org.id, saleId);
   assertCanManageSale(accessContext, existingSale.userId);
+  await assertCanUpdatePreSalePrices({
+    supabase,
+    orgSlug,
+    orgId: org.id,
+    saleId,
+    input,
+    accessContext,
+    existingSale,
+  });
   assertSaleRateUpdate(existingSale, input);
   await applySaleWarehouseUpdate(orgSlug, existingSale, input);
   await assertEditedItemsIncludeExtras(supabase, org.id, saleId, input.items);

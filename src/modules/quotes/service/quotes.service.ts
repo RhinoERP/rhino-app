@@ -3,6 +3,7 @@ import { requireAuth } from "@/lib/supabase/auth";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { resolveWholesaleWarehouseId } from "@/modules/inventory/service/warehouse-stock.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
+import { capturePreSaleCreationSnapshot } from "@/modules/sales/service/pre-sale-creation-snapshot.service";
 import { toDateOnlyString } from "@/modules/sales/utils/date";
 import type {
   ItemTaxInput,
@@ -1292,6 +1293,20 @@ export async function convertQuoteToSalesOrder(
       );
     }
 
+    if ((initialStatus ?? "DRAFT") === "DRAFT") {
+      try {
+        await capturePreSaleCreationSnapshot(
+          supabase,
+          organization.id,
+          salesOrderId
+        );
+      } catch (snapshotError) {
+        console.warn(
+          "No se pudo conservar el original de la preventa desde presupuesto",
+          snapshotError
+        );
+      }
+    }
     return salesOrderId;
   } catch (error) {
     await rollbackSalesOrder(supabase, salesOrderId);
