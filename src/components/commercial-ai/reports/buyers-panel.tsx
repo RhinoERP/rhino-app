@@ -117,7 +117,10 @@ function CustomerTable({
             <th className="p-2 font-normal">Cliente</th>
             <th className="p-2 font-normal">Estado</th>
             {months.map((m) => (
-              <th className="p-2 text-right font-normal" key={m}>
+              <th
+                className="whitespace-nowrap p-2 text-right font-normal"
+                key={m}
+              >
                 {monthShort(m)}
               </th>
             ))}

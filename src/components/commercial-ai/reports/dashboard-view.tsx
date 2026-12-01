@@ -318,7 +318,7 @@ export function DashboardView() {
     <div className={cn("space-y-4", loading && "opacity-60")}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="font-semibold text-lg capitalize">
+          <h2 className="font-semibold text-lg first-letter:uppercase">
             {MONTH_LONG.format(new Date(`${data.month}-01T12:00:00Z`))}
           </h2>
           <p className="text-muted-foreground text-sm">
