@@ -1,5 +1,5 @@
 import {
-  formatCaseUnitQuantity,
+  formatCaseUnitQuantityCompact,
   type QuantitySummaryItem,
   summarizeCaseQuantities,
 } from "@/modules/inventory/utils/case-units";
@@ -37,7 +37,10 @@ export function CaseUnitQuantitySummary({
             className="tabular-nums"
             title={`${item.quantity} unidades individuales`}
           >
-            {formatCaseUnitQuantity(item.quantity, item.unitsPerBox ?? 0)}
+            {formatCaseUnitQuantityCompact(
+              item.quantity,
+              item.unitsPerBox ?? 0
+            )}
           </span>
         </div>
       ))}

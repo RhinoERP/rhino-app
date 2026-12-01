@@ -222,7 +222,11 @@ export async function confirmOrderRemittancesAction(
     if (!result.data.length) {
       throw new Error("No se devolvieron los remitos confirmados.");
     }
-    await recalcParentOrderStatus(payload.parentOrderId, org.id);
+    await recalcParentOrderStatus(payload.parentOrderId, org.id, {
+      deferSaleSyncUntilShipped: !input.childOrderIds.includes(
+        payload.parentOrderId
+      ),
+    });
     for (const path of [
       "despacho",
       "pedidos",

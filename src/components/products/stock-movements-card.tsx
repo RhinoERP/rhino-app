@@ -722,7 +722,11 @@ export function StockMovementsCard({
                               <Label>{quantityLabel}</Label>
                               <Input
                                 disabled={isPending}
-                                inputMode="decimal"
+                                inputMode={
+                                  product.unit_of_measure === "CAJA"
+                                    ? "numeric"
+                                    : "decimal"
+                                }
                                 maxLength={12}
                                 onChange={(event) =>
                                   setQuantity(
@@ -730,7 +734,11 @@ export function StockMovementsCard({
                                   )
                                 }
                                 onFocus={(event) => event.target.select()}
-                                step="0.01"
+                                step={
+                                  product.unit_of_measure === "CAJA"
+                                    ? "1"
+                                    : "0.01"
+                                }
                                 value={quantity}
                               />
                             </>

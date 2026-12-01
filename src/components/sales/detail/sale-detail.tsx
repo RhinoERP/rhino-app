@@ -24,6 +24,7 @@ import { AsientoModal } from "@/components/accounting/asiento-modal";
 import { FiscalExchangeRateInput } from "@/components/arca/fiscal-exchange-rate-input";
 import { CaseUnitQuantityFields } from "@/components/products/case-unit-quantity-fields";
 import { CaseUnitQuantitySummary } from "@/components/products/case-unit-quantity-summary";
+import { PreSaleCreationComparison } from "@/components/sales/detail/pre-sale-creation-comparison";
 import { SaleDispatchProgress } from "@/components/sales/detail/sale-dispatch-progress";
 import { SalesAdvanceCard } from "@/components/sales/detail/sales-advance-card";
 import { RemittanceMaskPrintModal } from "@/components/sales/remittance-mask-print-modal";
@@ -96,6 +97,7 @@ import { normalizeCustomerTaxCondition } from "@/modules/customers/tax-condition
 import type { Customer } from "@/modules/customers/types";
 import { sendSaleInvoiceEmailAction } from "@/modules/email/actions/send-sale-invoice-email.action";
 import {
+  formatCaseUnitQuantityCompact,
   getPricePerIndividualUnit,
   splitCaseUnitQuantity,
 } from "@/modules/inventory/utils/case-units";
@@ -118,6 +120,7 @@ import {
   isArcaSupportedInvoiceType,
 } from "@/modules/sales/invoice-type-utils";
 import { canIssueArcaInvoiceForPreventa } from "@/modules/sales/preventa-invoicing";
+import type { PreSaleCreationSnapshot } from "@/modules/sales/service/pre-sale-creation-snapshot.service";
 import type { SaleReturnSummary } from "@/modules/sales/service/sale-return.service";
 import type { SalesOrderDetail } from "@/modules/sales/service/sales.service";
 import type {
@@ -254,6 +257,7 @@ type SaleDetailProps = {
   saleReturns: SaleReturnSummary[];
   creditNotes: CreditNote[];
   isProductionEnabled: boolean;
+  preSaleCreationSnapshot?: PreSaleCreationSnapshot | null;
 };
 
 type SellerOption = Pick<OrganizationMember, "user_id" | "user">;
@@ -878,6 +882,7 @@ export function SaleDetail({
   saleReturns,
   creditNotes,
   isProductionEnabled,
+  preSaleCreationSnapshot,
 }: SaleDetailProps) {
   const router = useRouter();
   const [accountingPayload, setAccountingPayload] =
@@ -1730,6 +1735,7 @@ export function SaleDetail({
     );
   };
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Adds either base-unit or package quantities while preserving pricing and tax snapshots.
   const handleAddProduct = () => {
     if (!selectedProductId) {
       setError("Selecciona un producto para agregarlo");
@@ -1746,7 +1752,9 @@ export function SaleDetail({
     const isCaseProduct = product.unitOfMeasure === "CAJA";
     const invalidQuantity =
       selectedQuantity <= 0 ||
-      (isCaseProduct && !Number.isSafeInteger(selectedQuantity));
+      (isCaseProduct &&
+        (!Number.isSafeInteger(selectedQuantity) ||
+          (product.unitsPerBox ?? 0) <= 0));
     if (invalidQuantity) {
       setError("La cantidad debe ser mayor a 0");
       return;
@@ -1757,6 +1765,7 @@ export function SaleDetail({
     const appliedUnitPrice = isCaseProduct
       ? getPricePerIndividualUnit(listedUnitPrice, product.unitsPerBox ?? 0)
       : listedUnitPrice;
+    const appliedBasePrice = isCaseProduct ? appliedUnitPrice : product.price;
     const weightEstimate =
       product.tracksStockUnits && product.averageQuantityPerUnit
         ? product.averageQuantityPerUnit * quantity
@@ -1768,13 +1777,19 @@ export function SaleDetail({
       );
 
       if (exists) {
+        const existingUnitPrice = sale.access?.canEditUnitPrice
+          ? appliedUnitPrice
+          : exists.unitPrice;
+        const existingBasePrice = sale.access?.canEditUnitPrice
+          ? appliedBasePrice
+          : exists.basePrice;
         return prev.map((item) =>
           item.id === exists.id
             ? {
                 ...item,
                 quantity: item.quantity + quantity,
-                unitPrice: appliedUnitPrice,
-                basePrice: isCaseProduct ? appliedUnitPrice : product.price,
+                unitPrice: existingUnitPrice,
+                basePrice: existingBasePrice,
                 averageQuantityPerUnit: product.averageQuantityPerUnit,
                 weightQuantity: item.weightQuantity ?? weightEstimate,
                 unitOfMeasure: product.unitOfMeasure,
@@ -1799,7 +1814,7 @@ export function SaleDetail({
           quantity,
           weightQuantity: weightEstimate,
           unitPrice: appliedUnitPrice,
-          basePrice: isCaseProduct ? appliedUnitPrice : product.price,
+          basePrice: appliedBasePrice,
           discountPercent: 0,
           subtotal: 0,
           unitOfMeasure: product.unitOfMeasure,
@@ -1846,7 +1861,7 @@ export function SaleDetail({
   };
 
   const canConfirm =
-    canManageSale &&
+    (sale.access?.canConfirm ?? false) &&
     isDraftSale &&
     !relatedOrder &&
     !sale.advance_pending &&
@@ -2134,6 +2149,7 @@ export function SaleDetail({
       await updateSale.mutateAsync(buildSaleMutationPayload());
 
       setSuccessMessage(getDraftSuccessMessage(isDraftSale));
+      router.refresh();
     } catch (mutationError) {
       setError(getDraftErrorMessage(mutationError, isDraftSale));
       return false;
@@ -2434,7 +2450,7 @@ export function SaleDetail({
           {statusInfo.label}
         </Badge>
 
-        <div className="ml-auto flex gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
           {!relatedOrder && isDraftSale ? (
             <RemittancePreviewModal
               isGenerating={isGeneratingRemittancePdf}
@@ -3711,12 +3727,21 @@ export function SaleDetail({
                     </div>
 
                     {selectedProduct?.unitOfMeasure === "CAJA" ? (
-                      <CaseUnitQuantityFields
-                        key={selectedProductId}
-                        onChange={setSelectedQuantity}
-                        totalUnits={selectedQuantity}
-                        unitsPerBox={selectedProduct.unitsPerBox ?? 0}
-                      />
+                      <div>
+                        {(selectedProduct.unitsPerBox ?? 0) > 0 && (
+                          <CaseUnitQuantityFields
+                            key={selectedProductId}
+                            onChange={setSelectedQuantity}
+                            totalUnits={selectedQuantity}
+                            unitsPerBox={selectedProduct.unitsPerBox ?? 0}
+                          />
+                        )}
+                        {(selectedProduct.unitsPerBox ?? 0) <= 0 && (
+                          <p className="text-destructive text-sm">
+                            Este producto no tiene unidades por caja válidas.
+                          </p>
+                        )}
+                      </div>
                     ) : (
                       <div className="space-y-1.5">
                         <Label htmlFor="quantity">Cantidad</Label>
@@ -3747,7 +3772,13 @@ export function SaleDetail({
                     <div className="flex flex-col gap-2 md:items-end">
                       <Button
                         className="w-full md:w-auto"
+                        disabled={!sale.access?.canEditUnitPrice}
                         onClick={handleAddAdjustment}
+                        title={
+                          sale.access?.canEditUnitPrice
+                            ? undefined
+                            : "Se requiere permiso para editar precios"
+                        }
                         type="button"
                         variant="outline"
                       >
@@ -3848,7 +3879,12 @@ export function SaleDetail({
                               </span>
                               <Input
                                 className="h-8 w-full min-w-[96px]"
-                                disabled={!canEditFiscalFields}
+                                disabled={
+                                  !(
+                                    canEditFiscalFields &&
+                                    sale.access?.canEditUnitPrice
+                                  )
+                                }
                                 inputMode="decimal"
                                 onChange={(event) =>
                                   handleUnitPriceChange(
@@ -3857,6 +3893,11 @@ export function SaleDetail({
                                   )
                                 }
                                 step="0.01"
+                                title={
+                                  sale.access?.canEditUnitPrice
+                                    ? undefined
+                                    : "Se requiere permiso para editar precios"
+                                }
                                 type="number"
                                 value={unitPriceValue}
                               />
@@ -3938,18 +3979,26 @@ export function SaleDetail({
                                 </span>
                               )}
                               {caseQuantity && item.unitsPerBox ? (
-                                <CaseUnitQuantityFields
-                                  compact
-                                  disabled={!canEditFiscalFields}
-                                  onChange={(quantity) =>
-                                    handleQuantityChange(
-                                      item.id,
-                                      String(quantity)
-                                    )
-                                  }
-                                  totalUnits={item.quantity}
-                                  unitsPerBox={item.unitsPerBox}
-                                />
+                                <>
+                                  <CaseUnitQuantityFields
+                                    compact
+                                    disabled={!canEditFiscalFields}
+                                    onChange={(quantity) =>
+                                      handleQuantityChange(
+                                        item.id,
+                                        String(quantity)
+                                      )
+                                    }
+                                    totalUnits={item.quantity}
+                                    unitsPerBox={item.unitsPerBox}
+                                  />
+                                  <span className="text-muted-foreground text-xs">
+                                    {formatCaseUnitQuantityCompact(
+                                      item.quantity,
+                                      item.unitsPerBox
+                                    )}
+                                  </span>
+                                </>
                               ) : (
                                 <Input
                                   className="h-8 w-full min-w-[80px]"
@@ -3983,7 +4032,12 @@ export function SaleDetail({
                               </span>
                               <Input
                                 className="h-8 w-full min-w-[96px]"
-                                disabled={!canEditFiscalFields}
+                                disabled={
+                                  !(
+                                    canEditFiscalFields &&
+                                    sale.access?.canEditUnitPrice
+                                  )
+                                }
                                 inputMode="decimal"
                                 min={0}
                                 onChange={(event) =>
@@ -3993,6 +4047,11 @@ export function SaleDetail({
                                   )
                                 }
                                 step="0.01"
+                                title={
+                                  sale.access?.canEditUnitPrice
+                                    ? undefined
+                                    : "Se requiere permiso para editar precios"
+                                }
                                 type="number"
                                 value={unitPriceValue}
                               />
@@ -4352,7 +4411,38 @@ export function SaleDetail({
                     {saveDraftButtonLabel}
                   </Button>
                 ) : null}
-                {canManageSale ? (
+                {preSaleCreationSnapshot !== undefined &&
+                  ((isDraftSale && !relatedOrder) ||
+                    preSaleCreationSnapshot !== null) && (
+                    <PreSaleCreationComparison
+                      current={
+                        isDraftSale
+                          ? {
+                              sale_date: saleDateString,
+                              expiration_date: expirationDateString,
+                              credit_days: resolveCreditDays(
+                                normalizedExpirationDays,
+                                sale.credit_days ?? null
+                              ),
+                              items: items.map((item) => ({
+                                ...item,
+                                unitQuantity:
+                                  item.unitQuantity !== null ||
+                                  item.weightQuantity !==
+                                    sale.items.find(
+                                      (savedItem) => savedItem.id === item.id
+                                    )?.weightQuantity
+                                    ? item.weightQuantity
+                                    : null,
+                              })),
+                            }
+                          : sale
+                      }
+                      isDraft={isDraftSale}
+                      original={preSaleCreationSnapshot}
+                    />
+                  )}
+                {sale.access?.canConfirm ? (
                   <Button
                     className="w-full justify-between"
                     disabled={!canConfirm || isSaving || isProductionLocked}

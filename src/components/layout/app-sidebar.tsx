@@ -2,6 +2,7 @@
 
 import {
   BookOpenIcon,
+  ChartBarIcon,
   ChartLineUpIcon,
   ClipboardTextIcon,
   ClockCounterClockwiseIcon,
@@ -125,6 +126,29 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
       ],
     },
     {
+      title: "Análisis",
+      items: [
+        {
+          title: "Reportes",
+          url: `/org/${orgSlug}/reportes`,
+          icon: <ChartBarIcon weight="duotone" />,
+          requiredPermission: ["organization.admin", "reports.manage"],
+        },
+        {
+          title: "Progreso comercial",
+          url: `/org/${orgSlug}/mi-progreso`,
+          icon: <ChartLineUpIcon weight="duotone" />,
+          requiredPermission: [
+            "sales.read",
+            "sales.read.all",
+            "sales.manage",
+            "sales.manage.all",
+            "organization.admin",
+          ],
+        },
+      ],
+    },
+    {
       title: "Comisiones",
       items: [
         {
@@ -184,10 +208,30 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
           module: "route_sheets",
         },
         {
+          title: "Visitas",
+          url: `/org/${orgSlug}/visitas`,
+          icon: <MapPinIcon weight="duotone" />,
+          requiredPermission: [
+            "sales.manage",
+            "sales.manage.all",
+            "organization.admin",
+          ],
+        },
+        {
           title: "Clientes",
           url: `/org/${orgSlug}/clientes`,
           icon: <UsersIcon weight="duotone" />,
-          requiredPermission: ["customers.read", "customers.read.all"],
+          requiredPermission: [
+            "customers.read",
+            "customers.read.all",
+            "customers.manage",
+          ],
+        },
+        {
+          title: "Grupos de clientes",
+          url: `/org/${orgSlug}/grupos-de-clientes`,
+          icon: <UsersIcon weight="duotone" />,
+          requiredPermission: READ_PERMISSIONS.customers,
         },
         {
           title: "Notas de Crédito",
@@ -241,6 +285,23 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
       ],
     },
     {
+      title: "Cotizaciones",
+      items: [
+        {
+          title: "Mis cotizaciones",
+          url: `/org/${orgSlug}/solicitudes-venta`,
+          icon: <ClipboardTextIcon weight="duotone" />,
+          requiredPermission: ["sales.manage", "sales.manage.all"],
+        },
+        {
+          title: "Aprobación de cotizaciones",
+          url: `/org/${orgSlug}/solicitudes-venta/aprobacion`,
+          icon: <ClipboardTextIcon weight="duotone" />,
+          requiredPermission: "organization.admin",
+        },
+      ],
+    },
+    {
       title: "Venta directa",
       items: [
         {
@@ -250,6 +311,7 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
           requiredPermission: [
             "pos.read",
             "pos.read.all",
+            "pos.manage",
             "mercadolibre.access",
           ],
           module: "pos",
@@ -336,6 +398,7 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
           requiredPermission: [
             "inventory.read",
             "inventory.read.all",
+            "inventory.manage",
             "mercadolibre.access",
           ],
         },

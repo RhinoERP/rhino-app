@@ -16,6 +16,7 @@ type CaseUnitQuantityFieldsProps = {
   compact?: boolean;
   onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
   onBlur?: () => void;
+  showTotalUnitsInput?: boolean;
 };
 
 function buildDraft(totalUnits: number, unitsPerBox: number) {
@@ -36,6 +37,7 @@ export function CaseUnitQuantityFields({
   compact = false,
   onKeyDown,
   onBlur,
+  showTotalUnitsInput = false,
 }: CaseUnitQuantityFieldsProps) {
   const id = useId();
   const [draft, setDraft] = useState(() => buildDraft(totalUnits, unitsPerBox));
@@ -94,7 +96,7 @@ export function CaseUnitQuantityFields({
           className={compact ? "text-xs" : undefined}
           htmlFor={`${id}-units`}
         >
-          Unidades
+          Unidades sueltas
         </Label>
         <Input
           aria-label="Unidades sueltas"
@@ -112,6 +114,34 @@ export function CaseUnitQuantityFields({
           value={draft.units}
         />
       </div>
+      {showTotalUnitsInput && (
+        <div className="col-span-2 space-y-1">
+          <Label
+            className={compact ? "text-xs" : undefined}
+            htmlFor={`${id}-total-units`}
+          >
+            Unidades totales
+          </Label>
+          <Input
+            aria-label="Unidades totales"
+            className={inputClassName}
+            disabled={disabled}
+            id={`${id}-total-units`}
+            inputMode="numeric"
+            min={0}
+            onChange={(event) => {
+              const value = Number(event.target.value || 0);
+              if (Number.isSafeInteger(value) && value >= 0) {
+                onChange(value);
+              }
+            }}
+            placeholder="0"
+            step="1"
+            type="number"
+            value={totalUnits || ""}
+          />
+        </div>
+      )}
     </div>
   );
 }

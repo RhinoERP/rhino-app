@@ -13,6 +13,7 @@ import {
   createSellerOfflineSnapshot,
   SellerOfflineSnapshotError,
 } from "@/modules/offline/service/seller-offline-snapshot.service";
+import { capturePreSaleCreationSnapshot } from "@/modules/sales/service/pre-sale-creation-snapshot.service";
 
 type OfflineCommandErrorCode =
   | "AUTH_REQUIRED"
@@ -327,6 +328,21 @@ export async function executeOfflineCommand(
       retryable: true,
       status: 503,
     });
+  }
+
+  if (!result.duplicate) {
+    try {
+      await capturePreSaleCreationSnapshot(
+        adminSupabase,
+        command.organizationId,
+        result.sales_order_id
+      );
+    } catch (snapshotError) {
+      console.warn(
+        "No se pudo conservar el original de la preventa offline",
+        snapshotError
+      );
+    }
   }
 
   return {

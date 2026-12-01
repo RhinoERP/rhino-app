@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formatCaseUnitQuantity,
+  formatCaseUnitQuantityCompact,
   getBaseUnitPrice,
   getPricePerIndividualUnit,
   normalizeCaseUnitQuantity,
@@ -11,8 +12,8 @@ import {
 
 describe("case unit quantities", () => {
   it("represents CAM-001 sale and purchase quantities without changing canonical units", () => {
-    expect(formatCaseUnitQuantity(61, 8)).toBe("7 cajas + 5 unidades");
-    expect(formatCaseUnitQuantity(92, 8)).toBe("11 cajas + 4 unidades");
+    expect(formatCaseUnitQuantityCompact(61, 8)).toBe("7 cajas + 5 unidades");
+    expect(formatCaseUnitQuantityCompact(92, 8)).toBe("11 cajas + 4 unidades");
     expect(92 * getPricePerIndividualUnit(104_000, 8)).toBe(1_196_000);
   });
 
@@ -37,7 +38,7 @@ describe("case unit quantities", () => {
     ]);
     expect(
       summary.cases.map((entry) =>
-        formatCaseUnitQuantity(entry.quantity, entry.unitsPerBox ?? 0)
+        formatCaseUnitQuantityCompact(entry.quantity, entry.unitsPerBox ?? 0)
       )
     ).toEqual(["7 cajas + 5 unidades", "0 cajas + 1 unidad"]);
     expect(summary.otherUnits).toBe(3);
@@ -55,6 +56,10 @@ describe("case unit quantities", () => {
 
   it("displays a total stock quantity as boxes plus the remainder", () => {
     expect(splitCaseUnitQuantity(20, 6)).toEqual({ boxes: 3, units: 2 });
+    expect(formatCaseUnitQuantity(6, 6)).toBe("1 caja · 6 unidades totales");
+    expect(formatCaseUnitQuantity(8, 6)).toBe(
+      "1 caja y 2 unidades sueltas · 8 unidades totales"
+    );
   });
 
   it("calculates the proportional individual-unit price from a box price", () => {

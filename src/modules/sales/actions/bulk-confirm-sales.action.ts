@@ -97,7 +97,7 @@ export async function bulkConfirmSalesAction(
   orgSlug: string,
   saleIds: string[]
 ): Promise<BulkActionResult> {
-  await ensure("sales.manage", orgSlug);
+  await ensure("sales.confirm", orgSlug);
   if (saleIds.length === 0) {
     return {
       success: false,
