@@ -22,6 +22,7 @@ describe("open receivables for a selected customer", () => {
         total_amount: 20,
         currency: "ARS",
         due_date: "2026-11-19",
+        customer: { business_name: "Cliente elegido" },
         sale: { invoice_number: "F-1", sale_number: 7 },
       },
       { id: "paid", customer_id: "selected", pending_balance: 0 },
@@ -33,6 +34,7 @@ describe("open receivables for a selected customer", () => {
     expect(result).toEqual([
       {
         id: "one",
+        customerName: "Cliente elegido",
         invoiceNumber: "F-1",
         saleNumber: 7,
         saleDate: null,

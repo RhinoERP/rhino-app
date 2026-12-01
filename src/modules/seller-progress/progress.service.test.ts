@@ -22,7 +22,11 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: mocks.client,
 }));
 
-import { getSellerProgress, saveSellerProgressGoal } from "./progress.service";
+import {
+  getCurrentSellerBillingProgress,
+  getSellerProgress,
+  saveSellerProgressGoal,
+} from "./progress.service";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -171,6 +175,10 @@ function setup(
       },
       gte: () => query,
       lt: () => query,
+      or: (expression: string) => {
+        filters.push({ table, column: "or", value: expression });
+        return query;
+      },
       in: (column: string, values: unknown[]) => {
         conditions.push((row: Record<string, unknown>) =>
           values.includes(row[column])
@@ -264,6 +272,53 @@ describe("acceso al progreso", () => {
     ]) {
       expect(filters).toContainEqual({ table, column, value: USER });
     }
+  });
+
+  it("el inicio móvil consulta solo la facturación y meta propia, incluso para administradores", async () => {
+    const { filters, rows } = setup(true);
+    rows.seller_progress_goals.push({
+      id: "goal-ana",
+      organization_id: "org",
+      seller_id: USER,
+      period_month: "2026-11-01",
+      metric_targets: { billing: 200, units: 0, sellingSites: 0 },
+    });
+    rows.seller_progress_goals.push({
+      id: "goal-beto",
+      organization_id: "org",
+      seller_id: OTHER,
+      period_month: "2026-11-01",
+      metric_targets: { billing: 999, units: 0, sellingSites: 0 },
+    });
+    const result = await getCurrentSellerBillingProgress("org");
+    expect(result).toMatchObject({
+      month: "2026-11-01",
+      actual: 79,
+      target: 200,
+      goalsAvailable: true,
+    });
+    expect(filters).toContainEqual({
+      table: "sales_orders",
+      column: "user_id",
+      value: USER,
+    });
+    expect(filters).toContainEqual({
+      table: "seller_progress_goals",
+      column: "seller_id",
+      value: USER,
+    });
+    expect(filters.some((filter) => filter.table === "commercial_visits")).toBe(
+      false
+    );
+  });
+
+  it("mantiene la facturación visible si aún no hay metas disponibles", async () => {
+    setup(false, { code: "PGRST205", message: "missing goals" });
+    expect(await getCurrentSellerBillingProgress("org")).toMatchObject({
+      actual: 79,
+      target: 0,
+      goalsAvailable: false,
+    });
   });
 
   it("solo un administrador puede guardar metas", async () => {

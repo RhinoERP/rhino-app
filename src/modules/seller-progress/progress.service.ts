@@ -183,6 +183,97 @@ async function activeMembers(
 
 export class SellerProgressAccessError extends Error {}
 
+/**
+ * Vista liviana para el inicio móvil. Usa el mismo criterio de facturación y
+ * metas que Mi progreso, pero consulta solo las facturas del usuario y evita
+ * cargar visitas, artículos y el resto del equipo.
+ */
+export async function getCurrentSellerBillingProgress(
+  orgSlug: string
+): Promise<{
+  month: string;
+  actual: number;
+  target: number;
+  goalsAvailable: boolean;
+}> {
+  const access = await getSalesAccessContext(orgSlug);
+  if (
+    !(
+      access.userId &&
+      (access.canRead || access.canManage || access.isOrganizationAdmin)
+    )
+  ) {
+    throw new SellerProgressAccessError(
+      "Sin permiso para ver el progreso comercial."
+    );
+  }
+
+  const session = await createClient();
+  const organization = await getOrganizationBySlug(orgSlug, session);
+  if (!organization?.id) {
+    throw new Error("Organización no encontrada.");
+  }
+  const { data: membership, error: membershipError } = await session
+    .from("organization_members")
+    .select("user_id")
+    .eq("organization_id", organization.id)
+    .eq("user_id", access.userId)
+    .eq("is_active", true)
+    .is("disabled_at", null)
+    .maybeSingle();
+  if (membershipError || !membership) {
+    throw new SellerProgressAccessError("Sin membresía activa.");
+  }
+
+  const month = `${todayInArgentina().slice(0, 7)}-01`;
+  const until = nextMonthOf(month);
+  const db = createAdminClient() as unknown as SupabaseClient;
+  const [sales, goals] = await Promise.all([
+    pages((from, to) =>
+      db
+        .from("sales_orders")
+        .select(
+          "id, customer_id, user_id, sale_date, status, document_type, total_amount, total_tax_amount, sub_total, global_discount_amount, currency, exchange_rate, commercial_exchange_rate, arca_request_json, invoice_type, invoice_number, arca_status, arca_authorized_at"
+        )
+        .eq("organization_id", organization.id)
+        .eq("user_id", access.userId)
+        .lt("sale_date", until)
+        // Una factura de una venta anterior puede autorizarse este mes.
+        .or(`sale_date.gte.${month},arca_authorized_at.gte.${month}`)
+        .order("id")
+        .range(from, to)
+    ),
+    readGoals({
+      db,
+      organizationId: organization.id,
+      month,
+      userId: access.userId,
+      isAdmin: false,
+    }),
+  ]);
+  const invoices: SaleFact[] = sales.map((row) => ({
+    id: String(row.id),
+    sellerId: String(row.user_id),
+    customerId: row.customer_id ? String(row.customer_id) : null,
+    date: String(row.sale_date),
+    status: String(row.status),
+    documentType: String(row.document_type),
+    amount: netBilling(row),
+    invoiceType: row.invoice_type ? String(row.invoice_type) : null,
+    invoiceNumber: row.invoice_number ? String(row.invoice_number) : null,
+    arcaStatus: row.arca_status ? String(row.arca_status) : null,
+    authorizedAt: row.arca_authorized_at
+      ? String(row.arca_authorized_at)
+      : null,
+  }));
+  return {
+    month,
+    actual: monthlySellerKpis(invoices, month).get(access.userId)?.billing ?? 0,
+    target: goalMetrics(goals.rows[0]?.metric_targets).billing,
+    goalsAvailable: goals.available,
+  };
+}
+
 async function readGoals({
   db,
   organizationId,

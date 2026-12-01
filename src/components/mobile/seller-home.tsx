@@ -7,7 +7,7 @@ import {
   Package,
   Receipt,
 } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { NavigationFeedbackLink } from "@/components/layout/navigation-feedback-link";
 import { Card, CardContent } from "@/components/ui/card";
 
@@ -18,6 +18,7 @@ type SellerMobileHomeProps = {
   posEnabled: boolean;
   productionEnabled: boolean;
   canManageSales: boolean;
+  billingProgress?: ReactNode;
 };
 
 export function SellerMobileHome({
@@ -27,6 +28,7 @@ export function SellerMobileHome({
   posEnabled,
   productionEnabled,
   canManageSales,
+  billingProgress,
 }: SellerMobileHomeProps) {
   const [online, setOnline] = useState(true);
 
@@ -152,6 +154,29 @@ export function SellerMobileHome({
           <h1 className="font-bold text-3xl tracking-tight">{greeting}</h1>
           <p className="mt-2 text-muted-foreground">¿Qué deseas hacer hoy?</p>
         </div>
+
+        {canManageSales && billingProgress && (
+          <section aria-label="Cómo venís con tu facturación">
+            {online ? (
+              <NavigationFeedbackLink
+                aria-label="Ver mi progreso comercial"
+                className="group block rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                href={`/org/${orgSlug}/mi-progreso`}
+                pendingClassName="rounded-2xl"
+                pendingLabel="Abriendo Mi progreso…"
+              >
+                {billingProgress}
+              </NavigationFeedbackLink>
+            ) : (
+              <div aria-disabled="true" className="relative opacity-65">
+                {billingProgress}
+                <span className="absolute right-4 bottom-3 rounded-md bg-background px-2 py-1 text-muted-foreground text-xs shadow-sm">
+                  Disponible con conexión
+                </span>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Action Buttons */}
         <div className="flex flex-col gap-4">
