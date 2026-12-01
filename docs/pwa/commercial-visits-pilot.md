@@ -44,7 +44,7 @@ Se crearon dos sucursales identificadas `QA sucursal ...` y una Hoja de Ruta **P
 
 ### Consultas de solo lectura para verificar la instalación
 
-El repositorio no incluye las definiciones SQL de `create_sales_quote_request`, `review_sales_quote_request` ni `sales_quote_requests`: la sintaxis de la migración no confirma compatibilidad con esas funciones. **No volver a ejecutar el SQL de migración para averiguarlo.** Revisar el resultado de:
+Las definiciones SQL originales de `create_sales_quote_request`, `review_sales_quote_request` y `sales_quote_requests` se recuperaron de `feat/cotizador` en `supabase/migrations/`. Esto no confirma que estén aplicadas ni que coincidan con las funciones del entorno de destino. **No volver a ejecutar el SQL de migración para averiguarlo.** Revisar el resultado de:
 
 ```sql
 select p.oid::regprocedure as signature, pg_get_functiondef(p.oid) as definition

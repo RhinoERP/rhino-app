@@ -96,6 +96,41 @@ El merge incorpora migraciones de Remitos desde `main` que comparten las version
 **Bloqueo de despliegue:** la compilación y las pruebas del código no verifican el esquema remoto. Antes de cualquier PR que despliegue la app o ejecute migraciones, conciliar por entorno el historial, las versiones duplicadas y las dependencias de los archivos afectados. No usar `supabase db push`, `migration repair` ni desplegar en producción sin esa revisión.
 ## Cotizaciones comerciales para clientes
 
+### Base de cotizaciones recuperada de `feat/cotizador`
+
+La rama `feat/pwa-v2` tenía `20261110000000_sales_quote_request_idempotency.sql`
+sin los archivos que crean `public.sales_quote_requests` y
+`public.create_sales_quote_request(jsonb, jsonb)`. Se recuperaron los **ocho
+archivos SQL originales**, sin alterar su contenido ni su número de versión,
+desde `feat/cotizador`. Para un entorno donde aún no existen estos objetos,
+el orden de dependencia de la cadena es:
+
+1. `20261022000000_create_sales_quote_requests.sql`
+2. `20261023000000_sales_quote_request_creation.sql`
+3. `20261028000000_review_sales_quote_requests.sql`
+4. `20261029000000_sales_quote_request_seller_actions.sql`
+5. `20261030000000_edit_sales_quote_requests.sql`
+6. `20261031000000_sales_quote_request_cancellation_observation.sql`
+7. `20261101000000_sales_quote_request_pricing_method.sql`
+8. `20261104000000_sales_quote_request_approval_pre_sale_history.sql`
+9. `20261110000000_sales_quote_request_idempotency.sql`
+
+**Este listado no es una orden de ejecución inmediata en producción.** Antes de
+aplicar cada archivo, confirmar en el proyecto de destino sus tablas y funciones
+existentes, el historial de migraciones, los objetos que requiere (incluidos
+`product_variants`, `price_levels` y `sales_price_lists`), el respaldo y los
+efectos sobre funciones y permisos. En ensayo puede haber archivos ya aplicados:
+no repetirlos ni cambiarles la versión para forzar una nueva ejecución.
+
+La rama también contiene migraciones ajenas a cotizaciones con las versiones
+`20261029000000`, `20261030000000` y `20261104000000`. El historial por número
+**no permite identificar cuál archivo se ejecutó**; hasta conciliar esos
+conflictos por entorno, no usar `supabase db push` ni `migration repair`. Si se
+ejecuta un SQL manualmente en el SQL Editor, verificar antes las dependencias y
+registrar exactamente qué archivo se aplicó, además de conciliar luego el
+historial de CLI. Recuperar estos archivos en Git **no aplica ningún cambio a
+ninguna base de datos**.
+
 `supabase/migrations/20261127130000_sales_quote_client_drafts.sql` agrega los borradores
 de cotización compartibles entre dispositivos. El PDF se genera desde el
 documento HTML guardado en el borrador; convertirlo en petición de aprobación
