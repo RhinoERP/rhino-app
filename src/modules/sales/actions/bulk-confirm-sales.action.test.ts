@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 import { bulkConfirmSalesAction } from "./bulk-confirm-sales.action";
 
 const mocks = vi.hoisted(() => ({ client: vi.fn(), confirm: vi.fn() }));
@@ -88,6 +89,16 @@ describe("bulkConfirmSalesAction", () => {
         error: "La venta no tiene un cliente asociado.",
       }),
     ]);
+    expect(mocks.confirm).not.toHaveBeenCalled();
+  });
+
+  it("requires sales.confirm before loading drafts or confirming them", async () => {
+    vi.mocked(ensure).mockRejectedValueOnce(new Error("Sin permiso"));
+    await expect(bulkConfirmSalesAction("org", ["sale-org"])).rejects.toThrow(
+      "Sin permiso"
+    );
+    expect(ensure).toHaveBeenCalledWith("sales.confirm", "org");
+    expect(mocks.client).not.toHaveBeenCalled();
     expect(mocks.confirm).not.toHaveBeenCalled();
   });
 });

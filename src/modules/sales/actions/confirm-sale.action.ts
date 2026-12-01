@@ -13,7 +13,7 @@ export type ConfirmSaleActionResult = {
 export async function confirmSaleAction(
   input: ConfirmSaleOrderInput
 ): Promise<ConfirmSaleActionResult> {
-  await ensure("sales.manage", input.orgSlug);
+  await ensure("sales.confirm", input.orgSlug);
   try {
     const result = await confirmSaleOrder(input);
 

@@ -90,10 +90,6 @@ import {
 import type { WarehouseOption } from "@/modules/inventory/utils/warehouse-presentation";
 import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
 import type { OrganizationMember } from "@/modules/organizations/service/members.service";
-import {
-  calculateSalePrice,
-  type SalePriceAdjustment,
-} from "@/modules/price-levels/service/price-calculator";
 import type { PriceLevel } from "@/modules/price-levels/types";
 import { getPriceListItemsBatchAction } from "@/modules/price-lists/actions/get-price-list-items-batch.action";
 import type { PriceListItemBasic } from "@/modules/price-lists/service/price-lists.service";
@@ -105,6 +101,12 @@ import type {
   SaleItemType,
   SaleProduct,
 } from "@/modules/sales/types";
+import {
+  buildPriceLevelAssignment,
+  buildProductPriceMap,
+  type PriceLevelAssignment,
+  resolveAssignment,
+} from "@/modules/sales/utils/customer-pre-sale-pricing";
 import {
   addDays,
   computeDueDate,
@@ -118,7 +120,6 @@ import {
   type InputUnit,
 } from "@/modules/sales/utils/sale-calculations";
 import { useSalesPriceLists } from "@/modules/sales-price-lists/hooks/use-sales-price-lists";
-import type { SalesPriceList } from "@/modules/sales-price-lists/types";
 import {
   buildItemizedTaxPlan,
   type ItemTaxInput,
@@ -133,6 +134,7 @@ import {
 
 type PreSaleFormProps = {
   orgSlug: string;
+  canEditUnitPrice?: boolean;
   canReadCollections?: boolean;
   organization: {
     name: string;
@@ -474,93 +476,6 @@ const getModifierKey = (): string => {
   return "Ctrl";
 };
 
-type PriceLevelAssignment = {
-  level: PriceLevel | null;
-  adjustments: SalePriceAdjustment[];
-};
-
-function buildPriceLevelAssignment(
-  level: PriceLevel | null,
-  adjustment: SalesPriceList | null
-): PriceLevelAssignment {
-  return {
-    level,
-    adjustments: adjustment
-      ? [{ type: adjustment.type, value: adjustment.value }]
-      : [],
-  };
-}
-
-function resolveAssignment(
-  assignment: CustomerSupplierAssignment,
-  priceLevels: PriceLevel[],
-  salesPriceLists: SalesPriceList[]
-): PriceLevelAssignment {
-  const level = assignment.price_level_id
-    ? (priceLevels.find((pl) => pl.id === assignment.price_level_id) ?? null)
-    : null;
-  const adjustment = assignment.sales_price_list_id
-    ? (salesPriceLists.find((pl) => pl.id === assignment.sales_price_list_id) ??
-      null)
-    : null;
-  return buildPriceLevelAssignment(level, adjustment);
-}
-
-function buildProductPriceMap({
-  products,
-  supplierAssignmentMap,
-  supplierPriceListItems,
-  fallback,
-  overrideLevel,
-}: {
-  products: SaleProduct[];
-  supplierAssignmentMap: Map<string, PriceLevelAssignment>;
-  supplierPriceListItems: Map<string, Map<string, PriceListItemBasic>>;
-  fallback: PriceLevelAssignment;
-  overrideLevel?: PriceLevel | null;
-}): Map<string, number> {
-  const priceMap = new Map<string, number>();
-  for (const product of products) {
-    let costPrice = product.costPrice ?? null;
-    if (product.supplierId != null) {
-      const item = supplierPriceListItems
-        .get(product.supplierId)
-        ?.get(product.id);
-      if (item) {
-        costPrice = item.costPrice;
-      }
-    }
-
-    let assignment: PriceLevelAssignment;
-    if (overrideLevel) {
-      // Sale-level override: use the chosen level for all products, keeping the
-      // customer's adjustments (special lists) applied on top.
-      assignment = {
-        level: overrideLevel,
-        adjustments: fallback.adjustments,
-      };
-    } else if (
-      product.supplierId != null &&
-      supplierAssignmentMap.has(product.supplierId)
-    ) {
-      assignment = supplierAssignmentMap.get(
-        product.supplierId
-      ) as PriceLevelAssignment;
-    } else {
-      assignment = fallback;
-    }
-
-    const { price } = calculateSalePrice({
-      basePrice: product.price,
-      costPrice,
-      level: assignment.level,
-      adjustments: assignment.adjustments,
-    });
-
-    priceMap.set(product.id, price);
-  }
-  return priceMap;
-}
 function buildSellerLabel(member: OrganizationMember): string {
   if (member.user?.name) {
     return member.user.name;
@@ -615,6 +530,7 @@ const matchesProductSearch = (product: SaleProduct, searchTokens: string[]) => {
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: UI form composition requires several hooks and handlers
 export function PreSaleForm({
   orgSlug,
+  canEditUnitPrice = false,
   canReadCollections = false,
   organization,
   initialSellerId,
@@ -2531,6 +2447,7 @@ export function PreSaleForm({
           <PreSaleCustomerAccount
             canReadCollections={canReadCollections}
             customerId={customerId}
+            customerName={selectedCustomerLabel}
             orgSlug={orgSlug}
           />
 
@@ -2974,7 +2891,13 @@ export function PreSaleForm({
                   <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-shrink-0">
                     <Button
                       className="w-full whitespace-nowrap"
+                      disabled={!canEditUnitPrice}
                       onClick={handleAddAdjustment}
+                      title={
+                        canEditUnitPrice
+                          ? undefined
+                          : "Se requiere permiso para editar precios"
+                      }
                       type="button"
                       variant="outline"
                     >
@@ -3090,6 +3013,7 @@ export function PreSaleForm({
                               </span>
                               <Input
                                 className="h-8 w-full"
+                                disabled={!canEditUnitPrice}
                                 inputMode="decimal"
                                 onChange={(event) =>
                                   handleUnitPriceInputChange(
@@ -3099,6 +3023,11 @@ export function PreSaleForm({
                                 }
                                 placeholder="0"
                                 step="0.01"
+                                title={
+                                  canEditUnitPrice
+                                    ? undefined
+                                    : "Se requiere permiso para editar precios"
+                                }
                                 type="number"
                                 value={
                                   !item.unitPrice ||
@@ -3298,6 +3227,7 @@ export function PreSaleForm({
                               </span>
                               <Input
                                 className="h-8 w-full"
+                                disabled={!canEditUnitPrice}
                                 inputMode="decimal"
                                 min={0}
                                 onChange={(event) =>
@@ -3308,6 +3238,11 @@ export function PreSaleForm({
                                 }
                                 placeholder="0"
                                 step="0.01"
+                                title={
+                                  canEditUnitPrice
+                                    ? undefined
+                                    : "Se requiere permiso para editar precios"
+                                }
                                 type="number"
                                 value={unitPriceValue}
                               />

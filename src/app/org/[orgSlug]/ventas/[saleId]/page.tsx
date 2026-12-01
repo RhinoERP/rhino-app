@@ -11,6 +11,7 @@ import { getOrderIdBySaleId } from "@/modules/orders/service/orders.service";
 import { getRemittanceSettings } from "@/modules/organizations/actions/get-remittance-settings.action";
 import { getOrganizationSalesMembersBySlug } from "@/modules/organizations/service/members.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
+import { getPreSaleCreationSnapshot } from "@/modules/sales/service/pre-sale-creation-snapshot.service";
 import { getSaleReturnsSummary } from "@/modules/sales/service/sale-return.service";
 import {
   getSaleProducts,
@@ -92,6 +93,15 @@ export default async function SaleDetailPage({
     notFound();
   }
 
+  const originalSnapshot = accessContext.isOrganizationAdmin
+    ? await getPreSaleCreationSnapshot(organization.id, saleId)
+    : null;
+  const preSaleCreationSnapshot =
+    accessContext.isOrganizationAdmin &&
+    (sale.status === "DRAFT" || originalSnapshot)
+      ? originalSnapshot
+      : undefined;
+
   return (
     <div className="space-y-6">
       <SaleDetail
@@ -103,6 +113,7 @@ export default async function SaleDetailPage({
         isProductionEnabled={organization.production_enabled === true}
         organizationName={organization.name}
         orgSlug={orgSlug}
+        preSaleCreationSnapshot={preSaleCreationSnapshot}
         products={products}
         relatedOrder={relatedOrder}
         remittanceSettings={remittanceSettingsResult.data ?? null}
