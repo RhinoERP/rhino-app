@@ -515,6 +515,7 @@ function ReportHeader({
   onExplain,
   onSave,
   onPdf,
+  onPrint,
 }: {
   aiEnabled: boolean;
   dataset: Dataset;
@@ -525,6 +526,7 @@ function ReportHeader({
   onExplain: () => void;
   onSave: () => void;
   onPdf: () => void;
+  onPrint: () => void;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -583,7 +585,7 @@ function ReportHeader({
               <ReceiptIcon />
               CSV
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => window.print()}>
+            <DropdownMenuItem onClick={onPrint}>
               <PrinterIcon />
               Imprimir
             </DropdownMenuItem>
@@ -757,6 +759,15 @@ function ReportsBuilder() {
     return true;
   };
 
+  const exportPdf = (print: boolean) => {
+    if (!report) {
+      return;
+    }
+    downloadPdf(report, { orgName: snapshot.orgName, insight, print }).catch(
+      () => toast.error("No pude armar el PDF.")
+    );
+  };
+
   const remove = async (saved: SavedReport) => {
     const result = await deleteReportAction(orgSlug, saved.id);
     if (result.success) {
@@ -819,14 +830,8 @@ function ReportsBuilder() {
               setInsight(null);
             }}
             onExplain={explain}
-            onPdf={() => {
-              if (!report) {
-                return;
-              }
-              downloadPdf(report, { orgName: snapshot.orgName, insight }).catch(
-                () => toast.error("No pude armar el PDF.")
-              );
-            }}
+            onPdf={() => exportPdf(false)}
+            onPrint={() => exportPdf(true)}
             onSave={() => setSaveOpen(true)}
             report={report}
             spec={spec}

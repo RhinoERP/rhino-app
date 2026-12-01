@@ -49,6 +49,8 @@ type Column = {
 export type PdfOptions = {
   orgName: string;
   insight: string | null;
+  /** Abrirlo listo para imprimir en vez de descargarlo. */
+  print?: boolean;
 };
 
 const fill = (doc: JsPdf, c: Rgb) => doc.setFillColor(c[0], c[1], c[2]);
@@ -592,5 +594,10 @@ export async function downloadPdf(
   drawTable(page, report);
   drawNotes(page, report);
   drawFooters(page, report.title);
+  if (options.print) {
+    doc.autoPrint();
+    window.open(doc.output("bloburl"), "_blank");
+    return;
+  }
   doc.save(fileName(report.title));
 }
