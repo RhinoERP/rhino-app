@@ -59,6 +59,11 @@ import {
   type InputUnit,
 } from "@/modules/purchases/utils/purchase-calculations";
 import {
+  getPurchaseDiscountDetails,
+  type PurchaseDiscountDetails,
+  recalculateHabitualPurchaseLine,
+} from "@/modules/purchases/utils/purchase-discounts";
+import {
   quantityAfterVariantChange,
   sumPurchaseVariantStocks,
 } from "@/modules/purchases/utils/purchase-item-variants";
@@ -69,9 +74,10 @@ import {
 } from "@/modules/taxes/item-tax-calculations";
 import type { Tax } from "@/modules/taxes/types";
 import { PurchaseItemTaxPicker } from "../shared/purchase-item-tax-picker";
+import { PurchaseLineDiscounts } from "../shared/purchase-line-discounts";
 import { VariantBreakdown } from "../shared/variant-breakdown";
 
-export type PurchaseDetailItem = {
+export type PurchaseDetailItem = PurchaseDiscountDetails & {
   id?: string;
   product_id: string;
   product_name: string;
@@ -115,6 +121,8 @@ function withUpdatedPurchaseUnitCost(
 }
 
 type PurchaseDetailItemsProps = {
+  discountsEnabled?: boolean;
+  postInvoiceIncludeTaxes?: boolean;
   items: PurchaseDetailItem[];
   products: ProductWithPrice[];
   supplierId: string;
@@ -134,6 +142,8 @@ type PurchaseDetailItemsProps = {
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Component handles multiple unit types, conversions, and complex state management
 export function PurchaseDetailItems({
+  discountsEnabled = false,
+  postInvoiceIncludeTaxes = false,
   items,
   products,
   supplierId,
@@ -296,13 +306,13 @@ export function PurchaseDetailItems({
     );
     const subtotal = Math.max(0, gross - discount);
 
-    return {
+    return recalculateHabitualPurchaseLine({
       ...item,
       quantity: validatedQuantity,
       unit_quantity: unitQuantity,
       total_weight_kg: totalWeight ?? undefined,
       subtotal,
-    };
+    });
   };
 
   const handleQuantityChange = (id: string | undefined, value: string) => {
@@ -489,7 +499,8 @@ export function PurchaseDetailItems({
     }
     const subtotal = gross;
 
-    return {
+    return recalculateHabitualPurchaseLine({
+      ...getPurchaseDiscountDetails(product.purchase_discounts),
       id: crypto.randomUUID(),
       product_id: product.id,
       product_name: product.name,
@@ -505,7 +516,7 @@ export function PurchaseDetailItems({
       discount_percent: 0,
       has_variants: product.has_variants,
       variant_stocks: product.has_variants ? {} : null,
-    };
+    });
   };
 
   const handleDiscountChange = (id: string | undefined, value: string) => {
@@ -537,11 +548,11 @@ export function PurchaseDetailItems({
           Math.max(0, gross)
         );
         const subtotal = Math.max(0, gross - discount);
-        return {
+        return recalculateHabitualPurchaseLine({
           ...item,
           discount_percent: discountPercent,
           subtotal,
-        };
+        });
       })
     );
   };
@@ -969,6 +980,10 @@ export function PurchaseDetailItems({
                   };
                   const unitLabel =
                     unitOfMeasureLabels[unitOfMeasure] || unitOfMeasure;
+                  const hasItemizedDiscounts =
+                    discountsEnabled || item.list_unit_cost != null;
+                  const showDiscount =
+                    !hasItemizedDiscounts || (item.discount_percent ?? 0) > 0;
 
                   const itemIsWeightOrVolume =
                     item.unit_of_measure === "KG" ||
@@ -999,9 +1014,16 @@ export function PurchaseDetailItems({
                     <div
                       className={cn(
                         "grid gap-3 px-4 py-3",
-                        isCaseProduct
-                          ? "grid-cols-2 items-end sm:grid-cols-3 xl:grid-cols-[minmax(160px,1.4fr)_minmax(110px,1fr)_minmax(80px,0.7fr)_minmax(120px,1fr)_auto]"
-                          : "sm:grid-cols-[minmax(0,2fr)_80px_100px_100px_80px_120px_auto] sm:items-center"
+                        isCaseProduct && "grid-cols-2 items-end sm:grid-cols-3",
+                        isCaseProduct &&
+                          (showDiscount
+                            ? "xl:grid-cols-[minmax(160px,1.4fr)_minmax(110px,1fr)_minmax(80px,0.7fr)_minmax(120px,1fr)_auto]"
+                            : "xl:grid-cols-[minmax(160px,1.4fr)_minmax(110px,1fr)_minmax(120px,1fr)_auto]"),
+                        !isCaseProduct && "sm:items-center",
+                        !isCaseProduct &&
+                          (showDiscount
+                            ? "sm:grid-cols-[minmax(0,2fr)_80px_100px_100px_80px_120px_auto]"
+                            : "sm:grid-cols-[minmax(0,2fr)_80px_100px_100px_120px_auto]")
                       )}
                       key={item.id ?? item.product_id}
                     >
@@ -1009,7 +1031,9 @@ export function PurchaseDetailItems({
                         className={cn(
                           "min-w-0",
                           isCaseProduct &&
-                            "col-span-2 sm:col-span-3 xl:col-span-5"
+                            (showDiscount
+                              ? "col-span-2 sm:col-span-3 xl:col-span-5"
+                              : "col-span-2 sm:col-span-3 xl:col-span-4")
                         )}
                       >
                         <div className="flex flex-wrap items-center gap-2">
@@ -1152,7 +1176,7 @@ export function PurchaseDetailItems({
                         </span>
                         {/* biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The price editor handles box, weight and standard unit prices in one row. */}
                         {(() => {
-                          if (isEditingDetails) {
+                          if (isEditingDetails && item.list_unit_cost == null) {
                             if (itemIsWeightOrVolume && item.weight_per_unit) {
                               return (
                                 <div className="flex items-center gap-1">
@@ -1238,36 +1262,44 @@ export function PurchaseDetailItems({
                         })()}
                       </div>
 
-                      <div className="flex flex-col gap-1">
-                        <span className="text-muted-foreground text-xs">
-                          Descuento %
-                        </span>
-                        {isEditingDetails ? (
-                          <Input
-                            className="h-8 w-full"
-                            inputMode="decimal"
-                            max={100}
-                            min={0}
-                            onChange={(event) => {
-                              handleDiscountChange(item.id, event.target.value);
-                            }}
-                            step="0.01"
-                            type="number"
-                            value={
-                              Number.isNaN(item.discount_percent) ||
-                              item.discount_percent === 0
-                                ? ""
-                                : item.discount_percent
-                            }
-                          />
-                        ) : (
-                          <p className="text-sm">
-                            {item.discount_percent && item.discount_percent > 0
-                              ? `${item.discount_percent}%`
-                              : "-"}
-                          </p>
-                        )}
-                      </div>
+                      {showDiscount && (
+                        <div className="flex flex-col gap-1">
+                          <span className="text-muted-foreground text-xs">
+                            {hasItemizedDiscounts
+                              ? "Descuento adicional"
+                              : "Descuento %"}
+                          </span>
+                          {isEditingDetails && !hasItemizedDiscounts ? (
+                            <Input
+                              className="h-8 w-full"
+                              inputMode="decimal"
+                              max={100}
+                              min={0}
+                              onChange={(event) => {
+                                handleDiscountChange(
+                                  item.id,
+                                  event.target.value
+                                );
+                              }}
+                              step="0.01"
+                              type="number"
+                              value={
+                                Number.isNaN(item.discount_percent) ||
+                                item.discount_percent === 0
+                                  ? ""
+                                  : item.discount_percent
+                              }
+                            />
+                          ) : (
+                            <p className="text-sm">
+                              {item.discount_percent &&
+                              item.discount_percent > 0
+                                ? `${item.discount_percent}%`
+                                : "-"}
+                            </p>
+                          )}
+                        </div>
+                      )}
 
                       <div className="flex flex-col items-start gap-1 sm:items-end">
                         <span className="text-muted-foreground text-xs">
@@ -1328,6 +1360,46 @@ export function PurchaseDetailItems({
                               {item.quantity} unidades.
                             </output>
                           )}
+                        </div>
+                      )}
+                      {(discountsEnabled ||
+                        Object.keys(getPurchaseDiscountDetails(item)).length >
+                          0) && (
+                        <div className="col-span-full">
+                          <PurchaseLineDiscounts
+                            currency={currency}
+                            editable={isEditingDetails && discountsEnabled}
+                            item={item}
+                            netAmount={
+                              isEditingDetails
+                                ? (taxPlan.lineBases.get(item.id ?? "") ??
+                                  item.subtotal)
+                                : (item.persistedTaxes?.[0]?.baseAmount ??
+                                  taxPlan.lineBases.get(item.id ?? "") ??
+                                  item.subtotal)
+                            }
+                            onChange={(details) =>
+                              onItemsChange(
+                                items.map((current) =>
+                                  current === item
+                                    ? {
+                                        ...item,
+                                        post_invoice_discounts_include_taxes:
+                                          item.post_invoice_discounts_include_taxes ??
+                                          postInvoiceIncludeTaxes,
+                                        ...details,
+                                      }
+                                    : current
+                                )
+                              )
+                            }
+                            taxAmount={(isEditingDetails
+                              ? taxPlan.itemTaxes.filter(
+                                  (tax) => tax.lineId === item.id
+                                )
+                              : (item.persistedTaxes ?? [])
+                            ).reduce((sum, tax) => sum + tax.taxAmount, 0)}
+                          />
                         </div>
                       )}
                       {(isEditingDetails || hasItemTaxSnapshots) && (
