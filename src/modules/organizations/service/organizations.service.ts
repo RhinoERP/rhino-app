@@ -556,6 +556,12 @@ export async function resolveUserRedirect(): Promise<string> {
     .eq("is_active", true);
 
   if (membershipsError) {
+    console.error("[auth.redirect] Membership lookup failed", {
+      code: membershipsError.code,
+      message: membershipsError.message,
+      details: membershipsError.details,
+      hint: membershipsError.hint,
+    });
     throw new Error(
       `Error fetching user organizations: ${membershipsError.message}`
     );

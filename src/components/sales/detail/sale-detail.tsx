@@ -23,6 +23,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AsientoModal } from "@/components/accounting/asiento-modal";
 import { FiscalExchangeRateInput } from "@/components/arca/fiscal-exchange-rate-input";
 import { CaseUnitQuantityFields } from "@/components/products/case-unit-quantity-fields";
+import { CaseUnitQuantitySummary } from "@/components/products/case-unit-quantity-summary";
 import { PreSaleCreationComparison } from "@/components/sales/detail/pre-sale-creation-comparison";
 import { SaleDispatchProgress } from "@/components/sales/detail/sale-dispatch-progress";
 import { SalesAdvanceCard } from "@/components/sales/detail/sales-advance-card";
@@ -96,10 +97,9 @@ import { normalizeCustomerTaxCondition } from "@/modules/customers/tax-condition
 import type { Customer } from "@/modules/customers/types";
 import { sendSaleInvoiceEmailAction } from "@/modules/email/actions/send-sale-invoice-email.action";
 import {
-  formatCaseUnitQuantity,
+  formatCaseUnitQuantityCompact,
   getPricePerIndividualUnit,
   splitCaseUnitQuantity,
-  tryNormalizeCaseUnitQuantity,
 } from "@/modules/inventory/utils/case-units";
 import type { WarehouseOption } from "@/modules/inventory/utils/warehouse-presentation";
 import { generateRemittanceNumber } from "@/modules/organizations/actions/generate-remittance-number.action";
@@ -289,8 +289,15 @@ const formatAveragePerUnit = (
 
 const formatPriceByMeasure = (
   price: number,
-  unitOfMeasure: ItemState["unitOfMeasure"]
-): string => `${formatCurrency(price)} x ${unitOfMeasureLabels[unitOfMeasure]}`;
+  unitOfMeasure: ItemState["unitOfMeasure"],
+  unitsPerBox: number | null = null
+): string => {
+  if (unitOfMeasure === "CAJA" && unitsPerBox && unitsPerBox > 0) {
+    return `${formatCurrency(getPricePerIndividualUnit(price, unitsPerBox))} x unidad`;
+  }
+
+  return `${formatCurrency(price)} x ${unitOfMeasureLabels[unitOfMeasure]}`;
+};
 
 const resolveAppliedUnitPrice = (product: SaleProduct): number => {
   const average = product.averageQuantityPerUnit;
@@ -1023,9 +1030,6 @@ export function SaleDetail({
   );
   const [selectedProductId, setSelectedProductId] = useState<string>("");
   const [selectedQuantity, setSelectedQuantity] = useState<number>(0);
-  const [selectedCaseQuantity, setSelectedCaseQuantity] = useState("");
-  const [selectedLooseUnitQuantity, setSelectedLooseUnitQuantity] =
-    useState("");
   const [isProductPickerOpen, setIsProductPickerOpen] = useState(false);
   const [supplierFilter, setSupplierFilter] = useState<string>("");
   const [brandFilter, setBrandFilter] = useState<string>("");
@@ -1746,32 +1750,17 @@ export function SaleDetail({
     }
 
     const isCaseProduct = product.unitOfMeasure === "CAJA";
-    const caseBoxes = Number(selectedCaseQuantity);
-    const looseUnits = Number(selectedLooseUnitQuantity);
-    const invalidCaseQuantity =
-      !Number.isInteger(caseBoxes) ||
-      caseBoxes < 0 ||
-      !Number.isInteger(looseUnits) ||
-      looseUnits < 0 ||
-      caseBoxes + looseUnits <= 0;
-    const invalidQuantity = isCaseProduct
-      ? invalidCaseQuantity
-      : !selectedQuantity || selectedQuantity <= 0;
+    const invalidQuantity =
+      selectedQuantity <= 0 ||
+      (isCaseProduct &&
+        (!Number.isSafeInteger(selectedQuantity) ||
+          (product.unitsPerBox ?? 0) <= 0));
     if (invalidQuantity) {
       setError("La cantidad debe ser mayor a 0");
       return;
     }
 
-    const quantity = isCaseProduct
-      ? tryNormalizeCaseUnitQuantity(
-          { boxes: caseBoxes, units: looseUnits },
-          product.unitsPerBox ?? 0
-        )
-      : selectedQuantity;
-    if (quantity === null) {
-      setError("Ingresá una cantidad válida en cajas y unidades");
-      return;
-    }
+    const quantity = selectedQuantity;
     const listedUnitPrice = resolveAppliedUnitPrice(product);
     const appliedUnitPrice = isCaseProduct
       ? getPricePerIndividualUnit(listedUnitPrice, product.unitsPerBox ?? 0)
@@ -1839,8 +1828,6 @@ export function SaleDetail({
 
     setSelectedProductId("");
     setSelectedQuantity(0);
-    setSelectedCaseQuantity("");
-    setSelectedLooseUnitQuantity("");
     setError(null);
   };
 
@@ -3634,7 +3621,8 @@ export function SaleDetail({
                                   {selectedProduct.sku} ·{" "}
                                   {formatPriceByMeasure(
                                     selectedProduct.price,
-                                    selectedProduct.unitOfMeasure
+                                    selectedProduct.unitOfMeasure,
+                                    selectedProduct.unitsPerBox
                                   )}
                                 </span>
                               </div>
@@ -3684,6 +3672,7 @@ export function SaleDetail({
                                       ]}
                                       onSelect={() => {
                                         setSelectedProductId(product.id);
+                                        setSelectedQuantity(0);
                                         setIsProductPickerOpen(false);
                                       }}
                                       value={product.id}
@@ -3705,7 +3694,8 @@ export function SaleDetail({
                                             {product.sku} ·{" "}
                                             {formatPriceByMeasure(
                                               product.price,
-                                              product.unitOfMeasure
+                                              product.unitOfMeasure,
+                                              product.unitsPerBox
                                             )}
                                           </p>
                                           {averageLabel ? (
@@ -3737,37 +3727,20 @@ export function SaleDetail({
                     </div>
 
                     {selectedProduct?.unitOfMeasure === "CAJA" ? (
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1.5">
-                          <Label htmlFor="case-quantity">Cajas</Label>
-                          <Input
-                            id="case-quantity"
-                            inputMode="numeric"
-                            min={0}
-                            onChange={(event) =>
-                              setSelectedCaseQuantity(event.target.value)
-                            }
-                            placeholder="0"
-                            step="1"
-                            type="number"
-                            value={selectedCaseQuantity}
+                      <div>
+                        {(selectedProduct.unitsPerBox ?? 0) > 0 && (
+                          <CaseUnitQuantityFields
+                            key={selectedProductId}
+                            onChange={setSelectedQuantity}
+                            totalUnits={selectedQuantity}
+                            unitsPerBox={selectedProduct.unitsPerBox ?? 0}
                           />
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label htmlFor="loose-unit-quantity">Unidades</Label>
-                          <Input
-                            id="loose-unit-quantity"
-                            inputMode="numeric"
-                            min={0}
-                            onChange={(event) =>
-                              setSelectedLooseUnitQuantity(event.target.value)
-                            }
-                            placeholder="0"
-                            step="1"
-                            type="number"
-                            value={selectedLooseUnitQuantity}
-                          />
-                        </div>
+                        )}
+                        {(selectedProduct.unitsPerBox ?? 0) <= 0 && (
+                          <p className="text-destructive text-sm">
+                            Este producto no tiene unidades por caja válidas.
+                          </p>
+                        )}
                       </div>
                     ) : (
                       <div className="space-y-1.5">
@@ -3856,7 +3829,7 @@ export function SaleDetail({
                       } else {
                         const displayedUnitPrice =
                           item.unitOfMeasure === "CAJA" && item.unitsPerBox
-                            ? item.unitPrice * item.unitsPerBox
+                            ? truncateMoney(item.unitPrice * item.unitsPerBox)
                             : item.unitPrice;
                         unitPriceValue =
                           !displayedUnitPrice ||
@@ -3979,13 +3952,32 @@ export function SaleDetail({
                               ) : null}
                             </div>
                             <ItemExtrasList extras={item.extras} />
+                            {caseQuantity && (
+                              <p className="text-muted-foreground text-xs">
+                                {item.unitsPerBox} unidades por caja
+                              </p>
+                            )}
                           </div>
 
-                          <div className="grid min-w-0 gap-3 sm:col-span-2 sm:grid-cols-[minmax(88px,_1fr)_minmax(96px,_1fr)_minmax(88px,_1fr)_minmax(96px,_1fr)_minmax(148px,_max-content)_auto] sm:items-end">
-                            <div className="flex flex-col gap-1">
-                              <span className="text-muted-foreground text-xs">
-                                {caseQuantity ? "Cantidad" : "Cantidad (uds)"}
-                              </span>
+                          <div
+                            className={cn(
+                              "grid min-w-0 gap-3 sm:col-span-2",
+                              caseQuantity
+                                ? "grid-cols-2 items-end sm:grid-cols-3 xl:grid-cols-[minmax(160px,1.4fr)_minmax(110px,1fr)_minmax(80px,0.7fr)_minmax(120px,1fr)_auto]"
+                                : "sm:grid-cols-[minmax(88px,_1fr)_minmax(96px,_1fr)_minmax(88px,_1fr)_minmax(96px,_1fr)_minmax(148px,_max-content)_auto] sm:items-end"
+                            )}
+                          >
+                            <div
+                              className={cn(
+                                "flex flex-col gap-1",
+                                caseQuantity && "col-span-2 sm:col-span-1"
+                              )}
+                            >
+                              {!caseQuantity && (
+                                <span className="text-muted-foreground text-xs">
+                                  Cantidad (uds)
+                                </span>
+                              )}
                               {caseQuantity && item.unitsPerBox ? (
                                 <>
                                   <CaseUnitQuantityFields
@@ -4001,7 +3993,7 @@ export function SaleDetail({
                                     unitsPerBox={item.unitsPerBox}
                                   />
                                   <span className="text-muted-foreground text-xs">
-                                    {formatCaseUnitQuantity(
+                                    {formatCaseUnitQuantityCompact(
                                       item.quantity,
                                       item.unitsPerBox
                                     )}
@@ -4065,46 +4057,47 @@ export function SaleDetail({
                               />
                             </div>
 
-                            {showWeightInput ? (
-                              <div className="flex flex-col gap-1">
-                                <span className="text-muted-foreground text-xs">
-                                  {`Peso (${unitOfMeasureLabels[item.unitOfMeasure]})`}
-                                </span>
-                                <Input
-                                  className="h-8 w-full min-w-[80px]"
-                                  disabled={!canEditFiscalFields}
-                                  inputMode="decimal"
-                                  min={0}
-                                  onChange={(event) =>
-                                    handleWeightChange(
-                                      item.id,
-                                      event.target.value
-                                    )
-                                  }
-                                  placeholder="0"
-                                  step="0.01"
-                                  type="number"
-                                  value={
-                                    !item.weightQuantity ||
-                                    item.weightQuantity === null ||
-                                    Number.isNaN(item.weightQuantity)
-                                      ? ""
-                                      : item.weightQuantity
-                                  }
-                                />
-                              </div>
-                            ) : (
-                              <div className="flex flex-col gap-1">
-                                <span className="text-muted-foreground text-xs">
-                                  Peso
-                                </span>
-                                <Input
-                                  className="h-8 w-full"
-                                  disabled
-                                  value="No aplica"
-                                />
-                              </div>
-                            )}
+                            {!caseQuantity &&
+                              (showWeightInput ? (
+                                <div className="flex flex-col gap-1">
+                                  <span className="text-muted-foreground text-xs">
+                                    {`Peso (${unitOfMeasureLabels[item.unitOfMeasure]})`}
+                                  </span>
+                                  <Input
+                                    className="h-8 w-full min-w-[80px]"
+                                    disabled={!canEditFiscalFields}
+                                    inputMode="decimal"
+                                    min={0}
+                                    onChange={(event) =>
+                                      handleWeightChange(
+                                        item.id,
+                                        event.target.value
+                                      )
+                                    }
+                                    placeholder="0"
+                                    step="0.01"
+                                    type="number"
+                                    value={
+                                      !item.weightQuantity ||
+                                      item.weightQuantity === null ||
+                                      Number.isNaN(item.weightQuantity)
+                                        ? ""
+                                        : item.weightQuantity
+                                    }
+                                  />
+                                </div>
+                              ) : (
+                                <div className="flex flex-col gap-1">
+                                  <span className="text-muted-foreground text-xs">
+                                    Peso
+                                  </span>
+                                  <Input
+                                    className="h-8 w-full"
+                                    disabled
+                                    value="No aplica"
+                                  />
+                                </div>
+                              ))}
 
                             <div className="flex flex-col gap-1">
                               <span className="text-muted-foreground text-xs">
@@ -4284,12 +4277,17 @@ export function SaleDetail({
                     </span>
                     <span>{items.length}</span>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">
-                      Unidades totales
-                    </span>
-                    <span>{totals.totalUnits}</span>
-                  </div>
+                  <CaseUnitQuantitySummary
+                    items={items
+                      .filter((item) => item.type === "product")
+                      .map((item) => ({
+                        productId: item.productId ?? item.id,
+                        name: item.name,
+                        quantity: item.quantity,
+                        unitOfMeasure: item.unitOfMeasure,
+                        unitsPerBox: item.unitsPerBox,
+                      }))}
+                  />
                   <div className="flex items-center justify-between">
                     <span className="text-muted-foreground">Peso estimado</span>
                     <span>

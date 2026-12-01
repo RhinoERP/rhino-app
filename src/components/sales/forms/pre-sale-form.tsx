@@ -19,6 +19,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PreSaleCustomerAccount } from "@/components/collections/pre-sale-customer-account";
 import { CaseUnitQuantityFields } from "@/components/products/case-unit-quantity-fields";
+import { CaseUnitQuantitySummary } from "@/components/products/case-unit-quantity-summary";
 import { OperationalWarehouseField } from "@/components/stock/operational-warehouse-field";
 import {
   AlertDialog,
@@ -83,7 +84,7 @@ import { getAssignmentsByCustomerAction } from "@/modules/customer-supplier-assi
 import type { CustomerSupplierAssignment } from "@/modules/customer-supplier-assignments/types";
 import type { Customer } from "@/modules/customers/types";
 import {
-  formatCaseUnitQuantity,
+  formatCaseUnitQuantityCompact,
   getPricePerIndividualUnit,
   splitCaseUnitQuantity,
 } from "@/modules/inventory/utils/case-units";
@@ -112,6 +113,7 @@ import {
   computeDueDate,
   toDateOnlyString,
 } from "@/modules/sales/utils/date";
+import { repriceSaleItem } from "@/modules/sales/utils/reprice-sale-item";
 import {
   convertToBaseUnits,
   getAvailableUnits,
@@ -250,7 +252,10 @@ const updateItemUnitPrice = (item: ItemState, unitPrice: number): ItemState => {
   return {
     ...item,
     unitPrice,
-    basePrice: isWeightOrVolume ? unitPrice : item.basePrice,
+    basePrice:
+      isWeightOrVolume || item.unitOfMeasure === "CAJA"
+        ? unitPrice
+        : item.basePrice,
     pricePerKg: isWeightOrVolume ? unitPrice : item.pricePerKg,
   };
 };
@@ -444,8 +449,15 @@ const unitOfMeasureLabels: Record<SaleProduct["unitOfMeasure"], string> = {
 
 const formatPriceByMeasure = (
   price: number,
-  unitOfMeasure: SaleProduct["unitOfMeasure"]
-): string => `${formatCurrency(price)} x ${unitOfMeasureLabels[unitOfMeasure]}`;
+  unitOfMeasure: SaleProduct["unitOfMeasure"],
+  unitsPerBox: number | null = null
+): string => {
+  if (unitOfMeasure === "CAJA" && unitsPerBox && unitsPerBox > 0) {
+    return `${formatCurrency(getPricePerIndividualUnit(price, unitsPerBox))} x unidad`;
+  }
+
+  return `${formatCurrency(price)} x ${unitOfMeasureLabels[unitOfMeasure]}`;
+};
 
 const formatStockQuantity = (value: number): string =>
   value.toLocaleString("es-AR", {
@@ -863,12 +875,7 @@ export function PreSaleForm({
           return item;
         }
 
-        // Only update if price actually changed
-        if (Math.abs(item.unitPrice - adjustedPrice) > 0.01) {
-          return updateItemUnitPrice(item, adjustedPrice);
-        }
-
-        return item;
+        return repriceSaleItem(item, adjustedPrice);
       })
     );
   }, [productPrices, items.length]);
@@ -1225,10 +1232,6 @@ export function PreSaleForm({
     const baseQuantity = isCaseProduct
       ? selectedCaseTotalUnits
       : convertToBaseUnits(selectedQuantity, inputUnit, product);
-    if (baseQuantity === null) {
-      setError("Ingresá una cantidad válida en cajas y unidades");
-      return;
-    }
     const adjustedPrice = isCaseProduct
       ? getPricePerIndividualUnit(listedPrice, product.unitsPerBox ?? 0)
       : listedPrice;
@@ -2719,7 +2722,8 @@ export function PreSaleForm({
                               {formatPriceByMeasure(
                                 productPrices.get(selectedProduct.id) ??
                                   selectedProduct.price,
-                                selectedProduct.unitOfMeasure
+                                selectedProduct.unitOfMeasure,
+                                selectedProduct.unitsPerBox
                               )}
                             </span>
                             <span className="truncate text-muted-foreground text-xs">
@@ -2763,6 +2767,7 @@ export function PreSaleForm({
                                     keywords={[product.name, product.sku]}
                                     onSelect={() => {
                                       setSelectedProductId(product.id);
+                                      setSelectedQuantity(0);
                                       setSelectedCaseTotalUnits(0);
                                       setIsProductPickerOpen(false);
                                     }}
@@ -2785,7 +2790,8 @@ export function PreSaleForm({
                                           SKU {product.sku} ·{" "}
                                           {formatPriceByMeasure(
                                             adjustedPrice,
-                                            product.unitOfMeasure
+                                            product.unitOfMeasure,
+                                            product.unitsPerBox
                                           )}
                                         </p>
                                         <p className="text-muted-foreground text-xs">
@@ -2849,7 +2855,7 @@ export function PreSaleForm({
                             unitsPerBox={selectedProduct.unitsPerBox}
                           />
                           <p className="text-muted-foreground text-xs">
-                            {formatCaseUnitQuantity(
+                            {formatCaseUnitQuantityCompact(
                               selectedCaseTotalUnits,
                               selectedProduct.unitsPerBox
                             )}
@@ -2976,7 +2982,7 @@ export function PreSaleForm({
                       );
                       const displayedUnitPrice =
                         item.unitOfMeasure === "CAJA" && item.unitsPerBox
-                          ? item.unitPrice * item.unitsPerBox
+                          ? truncateMoney(item.unitPrice * item.unitsPerBox)
                           : item.unitPrice;
                       const unitPriceValue =
                         displayedUnitPrice && !Number.isNaN(displayedUnitPrice)
@@ -3093,7 +3099,7 @@ export function PreSaleForm({
                                 {item.unitOfMeasure === "CAJA" &&
                                   item.unitsPerBox && (
                                     <span className="block text-muted-foreground text-xs">
-                                      {formatCaseUnitQuantity(
+                                      {formatCaseUnitQuantityCompact(
                                         item.quantity,
                                         item.unitsPerBox
                                       )}
@@ -3182,7 +3188,7 @@ export function PreSaleForm({
                               )}
                               {caseQuantity && item.unitsPerBox && (
                                 <span className="text-muted-foreground text-xs">
-                                  {formatCaseUnitQuantity(
+                                  {formatCaseUnitQuantityCompact(
                                     item.quantity,
                                     item.unitsPerBox
                                   )}
@@ -3431,12 +3437,17 @@ export function PreSaleForm({
                     </span>
                     <span>{totals.totalItems}</span>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">
-                      Unidades totales
-                    </span>
-                    <span>{totals.totalUnits}</span>
-                  </div>
+                  <CaseUnitQuantitySummary
+                    items={items
+                      .filter((item) => item.type === "product")
+                      .map((item) => ({
+                        productId: item.productId ?? item.id,
+                        name: item.name,
+                        quantity: item.quantity,
+                        unitOfMeasure: item.unitOfMeasure,
+                        unitsPerBox: item.unitsPerBox,
+                      }))}
+                  />
                   <Separator />
                   <div className="flex items-center justify-between">
                     <span className="text-muted-foreground">Subtotal</span>

@@ -17,6 +17,7 @@ import {
 } from "@/hooks/use-purchase-form";
 import { useVariantLoader } from "@/hooks/use-variant-loader";
 import type { Category } from "@/modules/categories/types";
+import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
 import type { ProductWithPrice } from "@/modules/purchases/service/purchases.service";
 import type { ItemTaxInput } from "@/modules/taxes/item-tax-calculations";
 import type { Tax } from "@/modules/taxes/types";
@@ -55,6 +56,7 @@ export function PurchaseItemsList({
   taxes,
   globalDiscountPercent,
 }: PurchaseItemsListProps) {
+  const { data: settings } = useOrgSettings(orgSlug);
   const { variantMetaMap } = useVariantLoader(orgSlug, items);
 
   const {
@@ -73,10 +75,6 @@ export function PurchaseItemsList({
     setSelectedProductId,
     quantity,
     setQuantity,
-    caseQuantity,
-    setCaseQuantity,
-    looseUnitQuantity,
-    setLooseUnitQuantity,
     inputUnit,
     setInputUnit,
     openProduct,
@@ -95,16 +93,12 @@ export function PurchaseItemsList({
   const { handleAddItem, handleQuantityKeyDown } = useAddItemHandler({
     selectedProduct,
     quantity,
-    caseQuantity,
-    looseUnitQuantity,
     inputUnit,
     availableUnits,
     onAddItem,
     setSelectedProductId,
     setOpenProduct,
     setQuantity,
-    setCaseQuantity,
-    setLooseUnitQuantity,
     setInputUnit,
   });
 
@@ -152,15 +146,11 @@ export function PurchaseItemsList({
             <ProductSection
               availableProducts={availableProducts}
               availableUnits={availableUnits}
-              caseQuantity={caseQuantity}
               inputUnit={inputUnit}
               isAddDisabled={isAddDisabled}
               isLoadingProducts={isLoadingProducts}
               isOpen={openProduct}
-              looseUnitQuantity={looseUnitQuantity}
               onAddItem={handleAddItem}
-              onCaseQuantityChange={setCaseQuantity}
-              onLooseUnitQuantityChange={setLooseUnitQuantity}
               onOpenChange={setOpenProduct}
               onQuantityChange={setQuantity}
               onQuantityKeyDown={handleQuantityKeyDown}
@@ -174,6 +164,7 @@ export function PurchaseItemsList({
           </div>
           <ItemsView
             currency={currency}
+            discountsEnabled={settings?.purchase_discounts_enabled === true}
             fallbackTaxes={fallbackTaxes}
             globalDiscountPercent={globalDiscountPercent}
             handleUpdateDiscount={handleItemUpdate("discount")}
