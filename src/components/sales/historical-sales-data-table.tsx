@@ -100,6 +100,7 @@ export function HistoricalSalesDataTable({
     () => [
       {
         accessorKey: "document_date",
+        meta: { label: "Fecha" },
         header: ({ column }) => (
           <DataTableColumnHeader column={column} label="Fecha" />
         ),
@@ -107,6 +108,7 @@ export function HistoricalSalesDataTable({
       },
       {
         accessorKey: "document_number",
+        meta: { label: "Comprobante" },
         header: ({ column }) => (
           <DataTableColumnHeader column={column} label="Comprobante" />
         ),
@@ -130,18 +132,21 @@ export function HistoricalSalesDataTable({
       },
       {
         id: "customer",
+        meta: { label: "Cliente" },
         accessorFn: customerName,
         header: "Cliente",
         enableSorting: false,
       },
       {
         id: "classification",
+        meta: { label: "Clasificación" },
         accessorFn: documentClassLabel,
         header: "Clasificación",
         enableSorting: false,
       },
       {
         id: "signed_amount",
+        meta: { label: "Importe" },
         accessorFn: (document) =>
           Number(document.total_amount) * document.revenue_sign,
         header: "Importe",
@@ -153,6 +158,7 @@ export function HistoricalSalesDataTable({
       },
       {
         id: "settlement_status",
+        meta: { label: "Estado de cuenta" },
         accessorFn: settlementLabel,
         header: "Estado de cuenta",
         enableSorting: false,

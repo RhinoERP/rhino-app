@@ -138,7 +138,7 @@ export default async function HistoricalSalesDetailPage({
     ["Exento", document.exempt_amount],
     ["IVA 1", document.vat_1_amount],
     ["IVA 1 fiscal", document.vat_1_fiscal_amount],
-    ["IVA 2", document.vat_2_amount],
+    ["Percepción 5329", document.vat_2_amount],
     ["Percepción 2,12", document.perception_212_amount],
     ["Percepción 3,337", document.perception_3337_amount],
     ["Percepción IIBB", document.perception_iibb_amount],
@@ -147,7 +147,7 @@ export default async function HistoricalSalesDetailPage({
   ] as const;
 
   return (
-    <main className="space-y-6">
+    <main className="min-w-0 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-muted-foreground text-sm">
@@ -267,12 +267,17 @@ export default async function HistoricalSalesDetailPage({
             {items.length} líneas
           </span>
         </div>
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full min-w-[800px] text-left text-sm">
-            <thead className="bg-muted/50 text-muted-foreground">
+        <section
+          aria-label="Artículos del comprobante de venta"
+          className="max-h-[70dvh] overflow-auto rounded-lg border"
+        >
+          <table className="w-full min-w-[1800px] text-left text-sm [&_td]:align-top [&_th]:whitespace-nowrap">
+            <thead className="sticky top-0 z-10 bg-muted text-muted-foreground">
               <tr>
                 <th className="px-4 py-3 font-medium">Código</th>
-                <th className="px-4 py-3 font-medium">Artículo</th>
+                <th className="w-80 min-w-80 px-4 py-3 font-medium">
+                  Artículo
+                </th>
                 <th className="px-4 py-3 text-right font-medium">Bultos</th>
                 <th className="px-4 py-3 text-right font-medium">
                   Unidades sueltas
@@ -292,7 +297,9 @@ export default async function HistoricalSalesDetailPage({
                   Neto gravado
                 </th>
                 <th className="px-4 py-3 text-right font-medium">IVA 1</th>
-                <th className="px-4 py-3 text-right font-medium">IVA 2</th>
+                <th className="px-4 py-3 text-right font-medium">
+                  Percepción 5329
+                </th>
                 <th className="px-4 py-3 text-right font-medium">Importe</th>
               </tr>
             </thead>
@@ -302,7 +309,7 @@ export default async function HistoricalSalesDetailPage({
                   <td className="px-4 py-3 tabular-nums">
                     {item.product_chess_code || "—"}
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="w-80 min-w-80 px-4 py-3">
                     <p>
                       {item.description ||
                         item.product?.name ||
@@ -390,7 +397,10 @@ export default async function HistoricalSalesDetailPage({
                     {formatOptionalAmount(item.gross_amount)}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
-                    {formatAmount(Number(item.discount_percentage))}%
+                    {Number(item.discount_percentage).toLocaleString("es-AR", {
+                      maximumFractionDigits: 2,
+                    })}
+                    %
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     {formatAmount(Number(item.discount_amount))}
@@ -423,7 +433,7 @@ export default async function HistoricalSalesDetailPage({
               ) : null}
             </tbody>
           </table>
-        </div>
+        </section>
         {document.cancelled ? (
           <p className="text-amber-700 text-sm">
             El comprobante figura anulado en CHESS.
