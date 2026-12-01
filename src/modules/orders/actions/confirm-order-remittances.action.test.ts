@@ -220,7 +220,9 @@ describe("confirmOrderRemittancesAction", () => {
     expect(mocks.rpc.mock.calls[1][1]).toEqual(firstArgs);
     expect(mocks.prepare).toHaveBeenCalledTimes(1);
     expect(mocks.recalc).toHaveBeenCalledTimes(2);
-    expect(mocks.recalc).toHaveBeenCalledWith("parent", "org");
+    expect(mocks.recalc).toHaveBeenCalledWith("parent", "org", {
+      deferSaleSyncUntilShipped: true,
+    });
   });
 
   it("retries legacy synchronization after a committed dispatch without issuing again", async () => {
@@ -286,6 +288,8 @@ describe("confirmOrderRemittancesAction", () => {
         ]),
       })
     );
-    expect(mocks.recalc).toHaveBeenCalledWith(child, "org");
+    expect(mocks.recalc).toHaveBeenCalledWith(child, "org", {
+      deferSaleSyncUntilShipped: false,
+    });
   });
 });
