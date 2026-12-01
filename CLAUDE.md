@@ -94,6 +94,23 @@ Se puede abrir una sección o ficha por URL: `?seccion=reportes|rhino|…`,
     `WHATSAPP_REPORT_TEMPLATE` ({{1}} nombre, {{2}} reporte, botón "Ver
     reporte") y el texto queda en `whatsapp_pending_text` hasta que toca el
     botón. El gerente también puede cargar su propio celular en Configuración.
+  - **Tablero comercial** (primera vista de Reportes; idea tomada de la
+    reunión con Souverain 30/11): `dashboard.ts` (puro, testeado),
+    `dashboard.service.ts`, `dashboard-text.ts`, `dashboard-delivery.service.ts`,
+    UI `dashboard-view.tsx` + `dashboard-parts.tsx` + `buyers-panel.tsx` +
+    `dashboard-goals-dialog.tsx`. Usa "ventas por producto" de los últimos 4
+    meses: avance de unidades / puntos de venta / facturación neta contra
+    objetivo, tendencia y ritmo diario (días hábiles lun-vie, sin feriados),
+    evolución, categorías con top 5, proveedores clave con marcas, comprador /
+    no comprador (dejó de comprar = 2 meses sin compra; no compró este mes; en
+    baja; nuevo o reactivado; activo) y resumen por zona (vendedor).
+    Objetivos en `commercial_ai_kpi_goals` (el de pesos sigue en
+    `commercial_ai_goals`). Clientes volumétricos en
+    `commercial_ai_customer_flags` (tilde en la ficha del cliente de IA
+    Comercial): suman a facturación, no a unidades ni puntos de venta. Envío
+    diario por WhatsApp (config `tablero_whatsapp` en `commercial_ai_settings`,
+    lun-vie, solo si hay objetivo) desde el mismo cron; fuera de 24 h queda en
+    `commercial_ai_whatsapp_pending` hasta "Ver reporte".
   - UI interactiva (`components/commercial-ai/reports/*`): opciones plegadas
     (`builder-panel`), los números eligen la métrica del gráfico, tocar barra/
     porción/punto/fila abre la ficha y permite profundizar (`explore.ts`:

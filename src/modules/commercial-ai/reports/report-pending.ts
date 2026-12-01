@@ -2,6 +2,8 @@ import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin-client";
 
+const SEPARATOR = "\n\n— — —\n\n";
+
 /**
  * Reportes que quedaron esperando a que el vendedor toque "Ver reporte" en la
  * plantilla de WhatsApp. Los devuelve (y los marca como entregados).
@@ -22,8 +24,9 @@ export async function takePendingReports(
     id: string;
     whatsapp_pending_text: string;
   }[];
+  const texts = await takePendingMessages(organizationId, userId);
   if (!rows.length) {
-    return null;
+    return texts.length ? texts.join(SEPARATOR) : null;
   }
   await admin
     .from("commercial_ai_saved_reports" as never)
@@ -35,5 +38,33 @@ export async function takePendingReports(
       "id",
       rows.map((r) => r.id)
     );
-  return rows.map((r) => r.whatsapp_pending_text).join("\n\n— — —\n\n");
+  return [...texts, ...rows.map((r) => r.whatsapp_pending_text)].join(
+    SEPARATOR
+  );
+}
+
+/** Tableros y resúmenes que esperan el botón (y se borran al entregarlos). */
+async function takePendingMessages(
+  organizationId: string,
+  userId: string
+): Promise<string[]> {
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from("commercial_ai_whatsapp_pending" as never)
+    .select("id, text")
+    .eq("organization_id", organizationId)
+    .eq("user_id", userId)
+    .order("created_at", { ascending: true });
+  const rows = (data ?? []) as unknown as { id: string; text: string }[];
+  if (!rows.length) {
+    return [];
+  }
+  await admin
+    .from("commercial_ai_whatsapp_pending" as never)
+    .delete()
+    .in(
+      "id",
+      rows.map((r) => r.id)
+    );
+  return rows.map((r) => r.text);
 }

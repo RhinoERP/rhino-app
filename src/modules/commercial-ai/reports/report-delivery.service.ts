@@ -131,7 +131,8 @@ export async function sellerTargetFor(
 
 const TRAILING_SLASH = /\/$/;
 
-function reportLink(slug: string, reportId: string): string | null {
+/** Link a IA Comercial (con lo que se le agregue: sección, reporte…). */
+export function appLink(slug: string, query: string): string | null {
   // En una rama de prueba, el link va a esa misma versión (no a producción).
   const branchUrl =
     process.env.VERCEL_ENV === "preview" && process.env.VERCEL_BRANCH_URL
@@ -142,8 +143,48 @@ function reportLink(slug: string, reportId: string): string | null {
     process.env.NEXT_PUBLIC_APP_URL ??
     (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null);
   return base
-    ? `${base.replace(TRAILING_SLASH, "")}/org/${slug}/ia-comercial?seccion=reportes&reporte=${reportId}`
+    ? `${base.replace(TRAILING_SLASH, "")}/org/${slug}/ia-comercial?${query}`
     : null;
+}
+
+function reportLink(slug: string, reportId: string): string | null {
+  return appLink(slug, `seccion=reportes&reporte=${reportId}`);
+}
+
+/** Fuera de las 24 h: la plantilla aprobada con el botón "Ver reporte". */
+function sendReportTemplate(
+  target: SellerTarget,
+  userName: string,
+  title: string
+): Promise<boolean> {
+  const template = process.env.WHATSAPP_REPORT_TEMPLATE ?? "";
+  const firstName = userName.split(" ")[0] ?? "";
+  return sendSellerTemplate(target, template, [firstName, title]);
+}
+
+/**
+ * Manda un texto armado (tablero, resumen): directo si está dentro de las 24 h;
+ * si no, la plantilla y el texto queda esperando que toque "Ver reporte".
+ */
+export async function deliverText(
+  admin: SupabaseClient,
+  target: SellerTarget,
+  message: { userName: string; title: string; text: string }
+): Promise<DeliveryOutcome> {
+  const { userName, title, text } = message;
+  if (await sellerInWindow(admin, target)) {
+    await sendSellerText(target, text);
+    return "texto";
+  }
+  if (!(await sendReportTemplate(target, userName, title))) {
+    return "sin_plantilla";
+  }
+  await admin.from("commercial_ai_whatsapp_pending" as never).insert({
+    organization_id: target.organizationId,
+    user_id: target.userId,
+    text,
+  } as never);
+  return "plantilla";
 }
 
 /** Arma el reporte con los permisos de su dueño y se lo manda por WhatsApp. */
@@ -178,13 +219,7 @@ export async function deliverSavedReport(
       .eq("id", row.id);
     return "texto";
   }
-  const template = process.env.WHATSAPP_REPORT_TEMPLATE ?? "";
-  const firstName = access.userName.split(" ")[0] ?? "";
-  const sent = await sendSellerTemplate(target, template, [
-    firstName,
-    row.name,
-  ]);
-  if (!sent) {
+  if (!(await sendReportTemplate(target, access.userName, row.name))) {
     return "sin_plantilla";
   }
   await admin

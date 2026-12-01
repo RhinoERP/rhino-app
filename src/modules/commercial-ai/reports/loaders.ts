@@ -88,6 +88,7 @@ class Lookups {
   private suppliers?: Promise<Map<string, string>>;
   private members?: Promise<Map<string, string>>;
   private warehouses?: Promise<Map<string, string>>;
+  private volumetric?: Promise<Set<string>>;
 
   private readonly ctx: LoaderContext;
 
@@ -113,6 +114,25 @@ class Lookups {
   warehouseMap() {
     this.warehouses ??= this.simpleMap("warehouses", "name");
     return this.warehouses;
+  }
+
+  /** Clientes volumétricos (subdistribuidores) marcados en IA Comercial. */
+  volumetricSet() {
+    this.volumetric ??= this.loadVolumetric();
+    return this.volumetric;
+  }
+
+  private async loadVolumetric() {
+    const { data } = await this.ctx.db
+      .from("commercial_ai_customer_flags" as never)
+      .select("customer_id")
+      .eq("organization_id", this.ctx.organizationId)
+      .eq("volumetric", true);
+    return new Set(
+      ((data ?? []) as unknown as { customer_id: string }[]).map(
+        (r) => r.customer_id
+      )
+    );
   }
 
   memberMap() {
@@ -263,6 +283,7 @@ function customerFields(
   return {
     cliente_id: customerId,
     cliente: info?.name ?? null,
+    vendedor_id: info?.sellerId ?? null,
     vendedor: info?.sellerId
       ? (members.get(info.sellerId) ?? "Sin asignar")
       : "Sin asignar",
@@ -389,25 +410,27 @@ const loadVentas: Loader = async (ctx, lookups, range) => {
 };
 
 const loadVentasProductos: Loader = async (ctx, lookups, range) => {
-  const [items, customers, products, members, warehouses] = await Promise.all([
-    fetchAll<Record<string, unknown>>((from, to) =>
-      ctx.db
-        .from("sales_order_items")
-        .select(
-          "id, sales_order_id, product_id, quantity, unit_quantity, subtotal, discount_amount, is_adjustment, sales_orders!inner(sale_date, customer_id, user_id, status, currency, exchange_rate, warehouse_id)"
-        )
-        .eq("organization_id", ctx.organizationId)
-        .in("sales_orders.status", SOLD_STATUSES)
-        .gte("sales_orders.sale_date", range.from)
-        .lte("sales_orders.sale_date", `${range.to}T23:59:59`)
-        .order("id")
-        .range(from, to)
-    ),
-    lookups.customerMap(),
-    lookups.productMap(),
-    lookups.memberMap(),
-    lookups.warehouseMap(),
-  ]);
+  const [items, customers, products, members, warehouses, volumetric] =
+    await Promise.all([
+      fetchAll<Record<string, unknown>>((from, to) =>
+        ctx.db
+          .from("sales_order_items")
+          .select(
+            "id, sales_order_id, product_id, quantity, unit_quantity, subtotal, discount_amount, is_adjustment, sales_orders!inner(sale_date, customer_id, user_id, status, currency, exchange_rate, warehouse_id)"
+          )
+          .eq("organization_id", ctx.organizationId)
+          .in("sales_orders.status", SOLD_STATUSES)
+          .gte("sales_orders.sale_date", range.from)
+          .lte("sales_orders.sale_date", `${range.to}T23:59:59`)
+          .order("id")
+          .range(from, to)
+      ),
+      lookups.customerMap(),
+      lookups.productMap(),
+      lookups.memberMap(),
+      lookups.warehouseMap(),
+      lookups.volumetricSet(),
+    ]);
   const rows: FactRow[] = [];
   for (const item of items.rows) {
     if (item.is_adjustment) {
@@ -431,6 +454,7 @@ const loadVentasProductos: Loader = async (ctx, lookups, range) => {
       unidades: Number(item.quantity) || 0,
       kilos: byMeasure ? Number(item.unit_quantity ?? item.quantity) || 0 : 0,
       descuento: toArs(item.discount_amount, currency, order.exchange_rate),
+      volumetrico: volumetric.has(String(order.customer_id)) ? 1 : 0,
     });
   }
   return { rows, truncated: items.truncated, notes: [] };

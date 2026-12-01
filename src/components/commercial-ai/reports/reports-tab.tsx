@@ -79,6 +79,7 @@ import { RhinoAvatar } from "../rhino/rhino-avatar";
 import { useCommercialAi } from "../shared";
 import { BuilderPanel } from "./builder-panel";
 import { ChartGlyph, GROUP_COLORS } from "./chart-glyph";
+import { DashboardView } from "./dashboard-view";
 import { ReportBody } from "./report-body";
 import { downloadCsv, downloadExcel } from "./report-format";
 import { WhatsappScheduleDialog } from "./whatsapp-schedule-dialog";
@@ -590,7 +591,7 @@ function backLabelOf(trail: ReportSpec[]): string | null {
   return last ? (last.title ?? "el reporte anterior") : null;
 }
 
-export function ReportsTab() {
+function ReportsBuilder() {
   const { snapshot, isManager } = useCommercialAi();
   const orgSlug = snapshot.orgSlug;
   const [home, setHome] = useState<ReportsHome | null>(null);
@@ -885,6 +886,48 @@ export function ReportsTab() {
         onSave={save}
         open={saveOpen}
       />
+    </div>
+  );
+}
+
+type ReportsView = "tablero" | "reportes";
+
+const VIEWS: { key: ReportsView; label: string }[] = [
+  { key: "tablero", label: "Tablero comercial" },
+  { key: "reportes", label: "Reportes a medida" },
+];
+
+/** Reportes: el tablero del mes y el generador de reportes. */
+export function ReportsTab() {
+  const [view, setView] = useState<ReportsView>("tablero");
+
+  // El link de un reporte guardado (?reporte=ID) abre el generador.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("reporte")) {
+      setView("reportes");
+    }
+  }, []);
+
+  return (
+    <div className="space-y-4">
+      <div className="inline-flex rounded-lg bg-muted p-1 print:hidden">
+        {VIEWS.map((v) => (
+          <button
+            className={cn(
+              "rounded-md px-3 py-1.5 text-sm transition-colors",
+              view === v.key
+                ? "bg-background font-medium shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+            key={v.key}
+            onClick={() => setView(v.key)}
+            type="button"
+          >
+            {v.label}
+          </button>
+        ))}
+      </div>
+      {view === "tablero" ? <DashboardView /> : <ReportsBuilder />}
     </div>
   );
 }
