@@ -85,7 +85,9 @@ Se puede abrir una sección o ficha por URL: `?seccion=reportes|rhino|…`,
   - `aggregate.ts`/`periods.ts` puros y testeados; `templates.ts` 27 reportes
     listos; `ai-report.ts` pedido en palabras → spec y "Conclusiones de RHINO".
   - Reportes guardados: tabla `commercial_ai_saved_reports` (propios o
-    compartidos). Export Excel/CSV/imprimir.
+    compartidos). Export PDF (`report-pdf.ts`, jsPDF en vectores: encabezado,
+    totales con variación, gráfico, conclusiones de RHINO, tabla paginada),
+    Excel con formato (título, filtros, números, totales), CSV e imprimir.
   - **Reportes por WhatsApp** (`whatsapp-report.ts`, `report-delivery.service.ts`):
     cada reporte guardado propio se programa (diario / semanal / mensual, hora
     argentina) con el botón de WhatsApp de su tarjeta. Cron cada hora

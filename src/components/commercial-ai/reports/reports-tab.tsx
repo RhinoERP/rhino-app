@@ -5,6 +5,7 @@ import {
   BookmarkSimpleIcon,
   CoinsIcon,
   DownloadSimpleIcon,
+  FilePdfIcon,
   type Icon,
   PackageIcon,
   PrinterIcon,
@@ -82,6 +83,7 @@ import { ChartGlyph, GROUP_COLORS } from "./chart-glyph";
 import { DashboardView } from "./dashboard-view";
 import { ReportBody } from "./report-body";
 import { downloadCsv, downloadExcel } from "./report-format";
+import { downloadPdf } from "./report-pdf";
 import { WhatsappScheduleDialog } from "./whatsapp-schedule-dialog";
 
 const GROUP_ICONS: Record<DatasetGroup, Icon> = {
@@ -512,6 +514,7 @@ function ReportHeader({
   onBack,
   onExplain,
   onSave,
+  onPdf,
 }: {
   aiEnabled: boolean;
   dataset: Dataset;
@@ -521,6 +524,7 @@ function ReportHeader({
   onBack: () => void;
   onExplain: () => void;
   onSave: () => void;
+  onPdf: () => void;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -567,6 +571,10 @@ function ReportHeader({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={onPdf}>
+              <FilePdfIcon />
+              PDF
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={() => report && downloadExcel(report)}>
               <ReceiptIcon />
               Excel (.xlsx)
@@ -577,7 +585,7 @@ function ReportHeader({
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => window.print()}>
               <PrinterIcon />
-              Imprimir / PDF
+              Imprimir
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -811,6 +819,14 @@ function ReportsBuilder() {
               setInsight(null);
             }}
             onExplain={explain}
+            onPdf={() => {
+              if (!report) {
+                return;
+              }
+              downloadPdf(report, { orgName: snapshot.orgName, insight }).catch(
+                () => toast.error("No pude armar el PDF.")
+              );
+            }}
             onSave={() => setSaveOpen(true)}
             report={report}
             spec={spec}
