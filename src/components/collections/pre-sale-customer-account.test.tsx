@@ -46,6 +46,7 @@ function render(canReadCollections: boolean) {
       canReadCollections={canReadCollections}
       compact
       customerId="customer-a"
+      customerName="Cliente de prueba"
       orgSlug="org-qa"
     />
   );

@@ -25,12 +25,14 @@ import {
 export function CustomerOpenReceivablesSection({
   orgSlug,
   customerId,
+  customerName,
   canReadCollections,
   compact = false,
   groupMode = false,
 }: {
   orgSlug: string;
   customerId: string;
+  customerName: string;
   canReadCollections: boolean;
   compact?: boolean;
   groupMode?: boolean;
@@ -155,6 +157,7 @@ export function CustomerOpenReceivablesSection({
           ))}
         </ul>
         <Button
+          aria-label={`Exportar facturas pendientes de ${groupMode ? (data?.group?.name ?? customerName) : customerName} en PDF`}
           disabled={exporting}
           onClick={downloadPendingInvoices}
           type="button"
@@ -187,10 +190,12 @@ export function CustomerOpenReceivablesSection({
 export function PreSaleCustomerAccount({
   orgSlug,
   customerId,
+  customerName,
   canReadCollections,
 }: {
   orgSlug: string;
   customerId: string;
+  customerName: string;
   canReadCollections: boolean;
 }) {
   if (!customerId) {
@@ -211,6 +216,7 @@ export function PreSaleCustomerAccount({
           <CustomerOpenReceivablesSection
             canReadCollections={canReadCollections}
             customerId={customerId}
+            customerName={customerName}
             orgSlug={orgSlug}
           />
         </CardContent>
@@ -269,6 +275,7 @@ function GroupPreSaleAccount({
         <CustomerOpenReceivablesSection
           canReadCollections={canReadCollections}
           customerId={customerId}
+          customerName={data.group.name}
           groupMode
           orgSlug={orgSlug}
         />

@@ -211,6 +211,7 @@ export function CustomerInfoCard({
             canReadCollections={canReadCollections}
             compact
             customerId={customer.id}
+            customerName={customer.fantasy_name || customer.business_name}
             orgSlug={orgSlug}
           />
         </section>
