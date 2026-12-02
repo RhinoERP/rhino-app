@@ -13,10 +13,12 @@ export function PurchaseDiscountsSettings({
   orgSlug,
   enabled,
   includeTaxes,
+  trackLotCosts,
 }: {
   orgSlug: string;
   enabled: boolean;
   includeTaxes: boolean;
+  trackLotCosts: boolean;
 }) {
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -24,6 +26,7 @@ export function PurchaseDiscountsSettings({
   const save = (patch: {
     purchase_discounts_enabled?: boolean;
     post_invoice_discounts_include_taxes?: boolean;
+    lot_cost_tracking_enabled?: boolean;
   }) => {
     startTransition(async () => {
       const result = await updateOrgSettingsAction(orgSlug, patch);
@@ -87,6 +90,25 @@ export function PurchaseDiscountsSettings({
             />
           </div>
         )}
+        <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
+          <div className="space-y-1">
+            <Label htmlFor="lot-cost-tracking-enabled">
+              Consolidado de costos por lote
+            </Label>
+            <p className="text-muted-foreground text-sm">
+              Guarda el costo histórico de los nuevos ingresos de productos sin
+              variantes y habilita el consolidado en el menú de precios.
+            </p>
+          </div>
+          <Switch
+            checked={trackLotCosts}
+            disabled={pending}
+            id="lot-cost-tracking-enabled"
+            onCheckedChange={(value) =>
+              save({ lot_cost_tracking_enabled: value })
+            }
+          />
+        </div>
       </CardContent>
     </Card>
   );

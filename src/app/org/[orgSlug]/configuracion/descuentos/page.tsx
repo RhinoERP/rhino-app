@@ -26,6 +26,7 @@ export default async function DiscountsSettingsPage({
         enabled={settings.purchase_discounts_enabled}
         includeTaxes={settings.post_invoice_discounts_include_taxes}
         orgSlug={orgSlug}
+        trackLotCosts={settings.lot_cost_tracking_enabled}
       />
     </div>
   );
