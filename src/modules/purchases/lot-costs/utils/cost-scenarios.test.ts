@@ -24,6 +24,7 @@ const stock: LotCostSnapshot & { invoice: InvoiceCost } = {
   receipt: null,
   invoice: {
     confirmed_at: "2026-12-01T12:00:00Z",
+    supplier_invoice_id: "00000000-0000-4000-8000-000000000042",
     invoice_date: "2026-12-01",
     invoice_line_reference: "1",
     invoice_reference: "A-0001-00000042",

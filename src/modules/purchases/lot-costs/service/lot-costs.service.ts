@@ -18,7 +18,7 @@ const lotSelect = `id, product_id, lot_number, quantity_available,
       goods_discount_percentage, prompt_payment_discount_percentage,
       post_invoice_discounts_include_taxes,
       receipt:purchase_receipt_items(purchase_order_id),
-      invoice:lot_purchase_invoice_costs(confirmed_at, currency, invoice_date, invoice_reference,
+      invoice:lot_purchase_invoice_costs(confirmed_at, supplier_invoice_id, currency, invoice_date, invoice_reference,
         invoice_line_reference, net_amount, vat_amount, internal_tax_amount)
     )
   )`;

@@ -1,11 +1,21 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import type { z } from "zod";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { truncateMoney } from "@/lib/decimal";
@@ -23,31 +33,72 @@ const amountFields = [
   { name: "internalTax", label: "Impuestos internos" },
 ] as const;
 
-export function LotInvoiceCostForm({
-  cost,
-  invoices,
-  lotId,
-  orgSlug,
-}: {
+type LotInvoiceCostProps = {
   cost: LotCostSnapshot;
   invoices: SupplierInvoiceOption[];
   lotId: string;
   orgSlug: string;
-}) {
+};
+
+export function LotInvoiceCostDialog(props: LotInvoiceCostProps) {
+  const [open, setOpen] = useState(false);
+  const title = props.cost.invoice
+    ? "Corregir costo facturado"
+    : "Cargar costo facturado";
+
+  return (
+    <Dialog onOpenChange={setOpen} open={open}>
+      <DialogTrigger asChild>
+        <Button size="sm" variant={props.cost.invoice ? "outline" : "default"}>
+          {title}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>
+            {props.cost.invoice
+              ? "Cambiá los datos que necesites y explicá el motivo. Se conserva el costo anterior."
+              : "Confirmá el costo de este ingreso a partir de la factura vinculada."}
+          </DialogDescription>
+        </DialogHeader>
+        {open && (
+          <LotInvoiceCostForm {...props} onSaved={() => setOpen(false)} />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function LotInvoiceCostForm({
+  cost,
+  invoices,
+  lotId,
+  onSaved,
+  orgSlug,
+}: LotInvoiceCostProps & { onSaved: () => void }) {
   const router = useRouter();
+  const confirmedId = cost.invoice?.supplier_invoice_id;
+  const currentInvoice = invoices.some(({ id }) => id === confirmedId)
+    ? cost.invoice
+    : null;
   const {
     register,
     handleSubmit,
     setError,
+    resetField,
     watch,
     formState: { errors, isSubmitting },
   } = useForm<z.infer<typeof invoiceCostFieldsSchema>>({
     resolver: zodResolver(invoiceCostFieldsSchema),
     defaultValues: {
-      invoiceId: invoices.length === 1 ? invoices[0].id : "",
-      net: "",
-      vat: "",
-      internalTax: "",
+      invoiceId:
+        currentInvoice?.supplier_invoice_id ??
+        (invoices.length === 1 ? invoices[0].id : ""),
+      lineReference: currentInvoice?.invoice_line_reference ?? "",
+      net: currentInvoice?.net_amount.toFixed(2) ?? "",
+      vat: currentInvoice?.vat_amount.toFixed(2) ?? "",
+      internalTax: currentInvoice?.internal_tax_amount.toFixed(2) ?? "",
       reason: "",
       reviewed: false,
     },
@@ -56,8 +107,14 @@ export function LotInvoiceCostForm({
   if (!invoices.length) {
     return (
       <p className="text-muted-foreground text-sm">
-        Registrá y vinculá una factura a la compra de este ingreso para
-        confirmar su costo.
+        Registrá y vinculá una{" "}
+        <Link
+          className="underline"
+          href={`/org/${orgSlug}/compras/facturas-proveedor`}
+        >
+          factura de proveedor
+        </Link>{" "}
+        a la compra de este ingreso para confirmar su costo.
       </p>
     );
   }
@@ -83,6 +140,7 @@ export function LotInvoiceCostForm({
           ? "Costo facturado corregido"
           : "Costo facturado confirmado"
       );
+      onSaved();
       router.refresh();
     } catch {
       setError("root", {
@@ -92,7 +150,9 @@ export function LotInvoiceCostForm({
     }
   });
 
-  const selectedInvoice = invoices.find(({ id }) => id === watch("invoiceId"));
+  const selectedId = watch("invoiceId");
+  const selectedInvoice = invoices.find(({ id }) => id === selectedId);
+  const invoiceField = register("invoiceId");
   return (
     <form className="space-y-4" onSubmit={submit}>
       <p className="text-muted-foreground text-sm">
@@ -117,7 +177,17 @@ export function LotInvoiceCostForm({
           <select
             className="h-9 w-full rounded-md border bg-background px-3 text-sm"
             id="lot-supplier-invoice"
-            {...register("invoiceId")}
+            {...invoiceField}
+            onChange={(event) => {
+              if (event.target.value !== selectedId) {
+                resetField("lineReference", { defaultValue: "" });
+                for (const { name } of amountFields) {
+                  resetField(name, { defaultValue: "" });
+                }
+                resetField("reviewed", { defaultValue: false });
+              }
+              return invoiceField.onChange(event);
+            }}
           >
             <option value="">Seleccionar factura</option>
             {invoices.map((invoice) => (

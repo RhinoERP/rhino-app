@@ -1,7 +1,7 @@
 "use client";
 
 import { DownloadSimpleIcon } from "@phosphor-icons/react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -40,6 +40,28 @@ function costPer(
   return truncateMoney((scenario[basis] * factor) / quantity);
 }
 
+function canCompareLot(
+  cost: ConfirmedCost,
+  other: CostLot["cost"],
+  presentation: "unit" | "box"
+) {
+  return (
+    other?.invoice?.currency === cost.invoice.currency &&
+    other.stock_unit === cost.stock_unit &&
+    (presentation === "unit" || other.units_per_box === cost.units_per_box)
+  );
+}
+
+function resolveComparisonPrice(
+  isAutomatic: boolean,
+  suggested: number | null,
+  manual: string
+) {
+  return isAutomatic
+    ? { price: suggested, priceInput: suggested?.toFixed(2) ?? "" }
+    : { price: parseNonnegativeDecimal(manual), priceInput: manual };
+}
+
 function populateReport(
   scenarios: Scenario[],
   options: {
@@ -58,6 +80,7 @@ function populateReport(
       options.factor
     );
     return {
+      id: scenario.id,
       scenario: scenario.label,
       unitCost: costPer(scenario, options.basis, options.quantity),
       boxCost: options.unitsPerBox
@@ -72,6 +95,72 @@ function populateReport(
       ...compareSellingPrice(cost, options.price),
     };
   });
+}
+
+function ScenarioTable({
+  rows,
+  reference,
+  unit,
+  priceUnit,
+  unitsPerBox,
+  currency,
+}: {
+  rows: ReturnType<typeof populateReport>;
+  reference: Scenario["id"];
+  unit: string;
+  priceUnit: string;
+  unitsPerBox: number | null;
+  currency: string;
+}) {
+  return (
+    <div className="overflow-x-auto rounded-lg border">
+      <table className="w-full whitespace-nowrap text-left text-sm">
+        <thead className="bg-muted/40">
+          <tr>
+            {[
+              "Escenario",
+              `Costo/${unit}`,
+              ...(unitsPerBox ? ["Costo/caja"] : []),
+              `Ganancia/${priceUnit}`,
+              "Margen",
+            ].map((header) => (
+              <th className="px-3 py-2" key={header} scope="col">
+                {header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr
+              className="border-t tabular-nums data-[reference=true]:bg-muted/40"
+              data-reference={row.id === reference}
+              key={row.id}
+            >
+              <th className="px-3 py-2 font-medium" scope="row">
+                {row.scenario}
+                {row.id === reference && (
+                  <span className="sr-only"> (escenario para el markup)</span>
+                )}
+              </th>
+              <td className="px-3 py-2">
+                {formatCurrency(row.unitCost, currency)}
+              </td>
+              {unitsPerBox && (
+                <td className="px-3 py-2">
+                  {formatCurrency(row.boxCost, currency)}
+                </td>
+              )}
+              <td className="px-3 py-2">
+                {formatCurrency(row.profit, currency)}
+              </td>
+              <td className="px-3 py-2">{formatPercentage(row.margin)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function CostComparison({
@@ -158,6 +247,7 @@ function CostComparison({
 }
 
 export function LotCostSimulator({
+  action,
   cost,
   comparableLots,
   lot,
@@ -165,6 +255,7 @@ export function LotCostSimulator({
   sku,
   unit,
 }: {
+  action?: ReactNode;
   cost: ConfirmedCost;
   comparableLots: CostLot[];
   lot: { id: string; number: string };
@@ -177,12 +268,12 @@ export function LotCostSimulator({
   const [reference, setReference] = useState<string>("all");
   const [markup, setMarkup] = useState("");
   const [prices, setPrices] = useState<Record<string, string>>({});
+  const [priceMode, setPriceMode] = useState<"manual" | "suggested">("manual");
   const { invoice, quantity, units_per_box: unitsPerBox } = cost;
   const factor = presentation === "box" ? (unitsPerBox ?? 1) : 1;
   const priceUnit = presentation === "box" ? "caja" : unit;
   const priceKey = `${basis}:${presentation}`;
-  const priceInput = prices[priceKey] ?? "";
-  const price = parseNonnegativeDecimal(priceInput);
+  const manualPrice = prices[priceKey] ?? "";
   const parsedMarkup = parseNonnegativeDecimal(markup);
   const scenarios = calculateCostScenarios(cost);
   const chosen = scenarios.find(({ id }) => id === reference) ?? scenarios[0];
@@ -191,8 +282,16 @@ export function LotCostSimulator({
     parsedMarkup === null
       ? null
       : calculateSuggestedPrice(referenceCost, parsedMarkup);
-  const setPrice = (value: string) =>
+  const isAutomatic = priceMode === "suggested";
+  const { price, priceInput } = resolveComparisonPrice(
+    isAutomatic,
+    suggested,
+    manualPrice
+  );
+  const setManualPrice = (value: string) => {
+    setPriceMode("manual");
     setPrices((current) => ({ ...current, [priceKey]: value }));
+  };
   const rows = populateReport(scenarios, {
     basis,
     quantity,
@@ -200,11 +299,8 @@ export function LotCostSimulator({
     unitsPerBox,
     price,
   });
-  const comparisonLots = comparableLots.filter(
-    ({ cost: other }) =>
-      other?.invoice?.currency === invoice.currency &&
-      other.stock_unit === cost.stock_unit &&
-      (presentation === "unit" || other.units_per_box === unitsPerBox)
+  const comparisonLots = comparableLots.filter(({ cost: other }) =>
+    canCompareLot(cost, other, presentation)
   );
   const money = (value: number | null) =>
     formatCurrency(value, invoice.currency);
@@ -229,12 +325,17 @@ export function LotCostSimulator({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Simulador de costos</CardTitle>
-        <p className="text-muted-foreground text-sm">
-          Factura {invoice.invoice_reference} · Renglón{" "}
-          {invoice.invoice_line_reference} ·{" "}
-          {formatDateOnly(invoice.invoice_date)} · {invoice.currency}
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <CardTitle>Simulador de costos</CardTitle>
+            <p className="text-muted-foreground text-sm">
+              Factura {invoice.invoice_reference} · Renglón{" "}
+              {invoice.invoice_line_reference} ·{" "}
+              {formatDateOnly(invoice.invoice_date)} · {invoice.currency}
+            </p>
+          </div>
+          {action}
+        </div>
       </CardHeader>
       <CardContent className="space-y-6">
         <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -342,16 +443,25 @@ export function LotCostSimulator({
           </div>
           <div className="space-y-2">
             <Label htmlFor="lot-cost-price">
-              Precio fijo por {priceUnit} ({invoice.currency})
+              Precio de comparación por {priceUnit} ({invoice.currency})
             </Label>
             <Input
+              aria-describedby="lot-cost-price-mode"
               id="lot-cost-price"
               inputMode="decimal"
-              onChange={(event) => setPrice(event.target.value)}
+              onChange={(event) => setManualPrice(event.target.value)}
               placeholder={basisLabels[basis]}
               value={priceInput}
             />
-            {priceInput && price === null && (
+            <p
+              className="text-muted-foreground text-xs"
+              id="lot-cost-price-mode"
+            >
+              {isAutomatic
+                ? "Automático: sigue el precio sugerido. Si editás el importe, pasa a manual."
+                : "Manual: el mismo precio se usa en todas las filas."}
+            </p>
+            {!isAutomatic && manualPrice && price === null && (
               <p className="text-destructive text-xs">
                 Ingresá un precio no negativo sin separador de miles.
               </p>
@@ -363,54 +473,25 @@ export function LotCostSimulator({
               {suggested !== null && `/${priceUnit}`}
             </span>
             <Button
+              aria-pressed={isAutomatic}
               disabled={suggested === null}
-              onClick={() => {
-                if (suggested !== null) {
-                  setPrice(String(suggested));
-                }
-              }}
+              onClick={() => setPriceMode("suggested")}
               size="sm"
               type="button"
-              variant="outline"
+              variant={isAutomatic ? "secondary" : "outline"}
             >
               Usar precio sugerido
             </Button>
           </div>
         </div>
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full whitespace-nowrap text-left text-sm">
-            <thead className="bg-muted/40">
-              <tr>
-                {[
-                  "Escenario",
-                  `Costo/${unit}`,
-                  ...(unitsPerBox ? ["Costo/caja"] : []),
-                  `Ganancia/${priceUnit}`,
-                  "Margen",
-                ].map((header) => (
-                  <th className="px-3 py-2" key={header} scope="col">
-                    {header}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr className="border-t tabular-nums" key={row.scenario}>
-                  <th className="px-3 py-2 font-medium" scope="row">
-                    {row.scenario}
-                  </th>
-                  <td className="px-3 py-2">{money(row.unitCost)}</td>
-                  {unitsPerBox && (
-                    <td className="px-3 py-2">{money(row.boxCost)}</td>
-                  )}
-                  <td className="px-3 py-2">{money(row.profit)}</td>
-                  <td className="px-3 py-2">{formatPercentage(row.margin)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ScenarioTable
+          currency={invoice.currency}
+          priceUnit={priceUnit}
+          reference={chosen.id}
+          rows={rows}
+          unit={unit}
+          unitsPerBox={unitsPerBox}
+        />
         <CostComparison
           lots={comparisonLots}
           options={{

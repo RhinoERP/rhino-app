@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { LotCostSimulator } from "@/components/purchases/lot-costs/lot-cost-simulator";
-import { LotInvoiceCostForm } from "@/components/purchases/lot-costs/lot-invoice-cost-form";
+import { LotInvoiceCostDialog } from "@/components/purchases/lot-costs/lot-invoice-cost-form";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCurrency, formatDate, formatDateOnly } from "@/lib/format";
@@ -181,6 +181,15 @@ export default async function LotCostPage({
   const unit = getPurchaseUnitShortLabel(
     cost.stock_unit === "CAJA" ? "UN" : cost.stock_unit
   );
+  const invoiceAction = canConfirm ? (
+    <LotInvoiceCostDialog
+      cost={cost}
+      invoices={invoices}
+      key={cost.invoice?.confirmed_at ?? cost.id}
+      lotId={lotId}
+      orgSlug={orgSlug}
+    />
+  ) : null;
 
   return (
     <div className="space-y-6">
@@ -207,6 +216,7 @@ export default async function LotCostPage({
       </div>
       {cost.invoice ? (
         <LotCostSimulator
+          action={invoiceAction}
           comparableLots={productLots}
           cost={{ ...cost, invoice: cost.invoice }}
           lot={{ id: lot.id, number: lot.lot_number }}
@@ -214,26 +224,13 @@ export default async function LotCostPage({
           sku={lot.product.sku}
           unit={unit}
         />
-      ) : null}
-      {(!cost.invoice || canConfirm) && (
+      ) : (
         <Card>
           <CardHeader>
-            <CardTitle>
-              {cost.invoice
-                ? "Corregir costo facturado"
-                : "Pendiente de costo facturado"}
-            </CardTitle>
+            <CardTitle>Pendiente de costo facturado</CardTitle>
           </CardHeader>
           <CardContent>
-            {canConfirm ? (
-              <LotInvoiceCostForm
-                cost={cost}
-                invoices={invoices}
-                key={cost.invoice?.confirmed_at ?? cost.id}
-                lotId={lotId}
-                orgSlug={orgSlug}
-              />
-            ) : (
+            {invoiceAction ?? (
               <p className="text-muted-foreground text-sm">
                 El simulador estará disponible cuando se confirme el costo
                 facturado de este ingreso.

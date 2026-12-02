@@ -9,6 +9,7 @@ export type InvoiceCost = Pick<
   | "invoice_line_reference"
   | "invoice_reference"
   | "net_amount"
+  | "supplier_invoice_id"
   | "vat_amount"
 >;
 
