@@ -2,6 +2,7 @@ import { CaseUnitsSettings } from "@/components/configuration/case-units-setting
 import { ConfigurationMetrics } from "@/components/configuration/configuration-metrics";
 import { ConfigurationQuickLinks } from "@/components/configuration/configuration-quick-links";
 import { OrganizationInfo } from "@/components/configuration/organization-info";
+import { SellerReportsSettings } from "@/components/configuration/seller-reports-settings";
 import { getCategoriesByOrgSlug } from "@/modules/categories/service/categories.service";
 import { getActiveInvitationsBySlug } from "@/modules/organizations/service/invitations.service";
 import { getOrganizationMembersBySlug } from "@/modules/organizations/service/members.service";
@@ -61,6 +62,10 @@ export default async function ConfigurationPage({
 
       <CaseUnitsSettings
         caseUnitsEnabled={orgSettings.case_units_enabled}
+        orgSlug={orgSlug}
+      />
+      <SellerReportsSettings
+        enabled={orgSettings.seller_reports_enabled}
         orgSlug={orgSlug}
       />
 

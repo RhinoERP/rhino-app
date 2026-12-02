@@ -26,7 +26,7 @@ export type Measure = {
   format: MeasureFormat;
   agg: Aggregation;
   hint?: string;
-  /** Dato general de la empresa: solo para quien gestiona IA Comercial. */
+  /** Dato general de la empresa: solo para la administración. */
   managerOnly?: boolean;
 };
 

@@ -263,6 +263,7 @@ function customerFields(
   return {
     cliente_id: customerId,
     cliente: info?.name ?? null,
+    vendedor_id: info?.sellerId ?? null,
     vendedor: info?.sellerId
       ? (members.get(info.sellerId) ?? "Sin asignar")
       : "Sin asignar",
@@ -279,6 +280,7 @@ function productFields(
   return {
     producto_id: productId,
     producto: info?.name ?? null,
+    unidad_medida: info?.unit ?? null,
     marca: info?.brand ?? null,
     categoria: info?.category ?? null,
     proveedor: info?.supplier ?? null,

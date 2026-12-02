@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin-client";
 import { createClient } from "@/lib/supabase/server";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
+import { organizationSettingsSchema } from "@/modules/organizations/types/organization-settings";
 import {
   aggregate,
   applyFilters,
@@ -27,7 +28,7 @@ import {
   previousRange,
   resolveRange,
 } from "./periods";
-import { canReadAllReportRows, canUseReports } from "./scope";
+import { canUseReports, shouldScopeReportRows } from "./scope";
 
 export type ReportColumn = {
   key: string;
@@ -66,6 +67,7 @@ export type ReportAccess = {
   userName: string;
   isManager: boolean;
   permissions: string[];
+  sellerReportsEnabled: boolean;
 };
 
 export async function resolveReportAccess(
@@ -94,8 +96,19 @@ export async function resolveReportAccess(
     throw new ReportError("No tenés acceso a los reportes.");
   }
   const permissions = (permissionResult.data ?? []) as string[];
-  if (!canUseReports(permissions)) {
-    throw new ReportError("No tenés permiso para administrar reportes.");
+  const { data: settingsRow, error: settingsError } = await createAdminClient()
+    .from("organization_settings")
+    .select("settings")
+    .eq("organization_id", organization.id)
+    .maybeSingle();
+  if (settingsError) {
+    throw new ReportError("No se pudo comprobar el acceso a los reportes.");
+  }
+  const sellerReportsEnabled =
+    organizationSettingsSchema.safeParse(settingsRow?.settings ?? {}).data
+      ?.seller_reports_enabled === true;
+  if (!canUseReports(permissions, sellerReportsEnabled)) {
+    throw new ReportError("No tenés permiso para ver reportes.");
   }
   return {
     orgSlug,
@@ -107,12 +120,13 @@ export async function resolveReportAccess(
       "Usuario",
     isManager: permissions.includes("organization.admin"),
     permissions,
+    sellerReportsEnabled,
   };
 }
 
 /** Fuentes que este usuario puede usar. */
 export function availableDatasets(access: ReportAccess): Dataset[] {
-  return canUseReports(access.permissions)
+  return canUseReports(access.permissions, access.sellerReportsEnabled)
     ? datasetsFor(access.permissions, access.isManager)
     : [];
 }
@@ -234,9 +248,12 @@ export async function runReport(
 ): Promise<ReportResult> {
   const { spec, dataset } = checkedSpec(access, input);
   const today = todayInArgentina();
-  const scoped =
-    dataset.sellerScoped &&
-    !canReadAllReportRows(dataset.id, access.permissions);
+  const scoped = shouldScopeReportRows(
+    dataset.id,
+    dataset.sellerScoped,
+    access.permissions,
+    access.sellerReportsEnabled
+  );
   const read = createDatasetReader({
     // Lectura con la clave de servicio: el permiso a la fuente ya se chequeó
     // arriba y cada consulta filtra por organización (y cartera si es vendedor).
