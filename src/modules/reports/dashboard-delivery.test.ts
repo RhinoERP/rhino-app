@@ -53,7 +53,13 @@ function adminFor(
         eq: () => query,
         not: () => query,
         limit: () => query,
-        maybeSingle: async () => ({ data: rows[table] ?? null, error: null }),
+        maybeSingle: async () => ({
+          data:
+            table === "roles"
+              ? (rows[table] ?? { key: "vendedor" })
+              : (rows[table] ?? null),
+          error: null,
+        }),
         // biome-ignore lint/suspicious/noThenProperty: simula un query builder de Supabase
         then: (resolve: (value: unknown) => void) =>
           resolve({
@@ -149,6 +155,47 @@ describe("envío del tablero", () => {
       sellerReportsEnabled: true,
       permissions: ["sales.read"],
     });
+  });
+
+  it("no envía un resumen general a un vendedor con permisos amplios", async () => {
+    const rows = {
+      organization_members: {
+        role_id: "role-1",
+        is_active: true,
+        disabled_at: null,
+      },
+      organizations: { slug: "demo" },
+      organization_settings: { settings: { seller_reports_enabled: true } },
+    };
+    const permissions = [
+      "sales.read.all",
+      "reports.manage",
+      "organization.admin",
+    ];
+    const authorized = await reportAccessForUser(
+      adminFor(rows, permissions) as never,
+      "org-1",
+      "seller-1"
+    );
+    expect(authorized).toMatchObject({
+      isSeller: true,
+      isManager: false,
+      userId: "seller-1",
+    });
+    const disabled = await reportAccessForUser(
+      adminFor(
+        {
+          ...rows,
+          organization_settings: {
+            settings: { seller_reports_enabled: false },
+          },
+        },
+        permissions
+      ) as never,
+      "org-1",
+      "seller-1"
+    );
+    expect(disabled).toBeNull();
   });
 
   it("no entrega texto libre fuera de la ventana de 24 horas sin plantilla", async () => {

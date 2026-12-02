@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin-client";
+import { organizationSettingsSchema } from "@/modules/organizations/types/organization-settings";
 import { KPI_GOAL_KINDS } from "./dashboard";
 import { type DashboardData, loadDashboard } from "./dashboard.service";
 import {
@@ -11,6 +12,7 @@ import {
   isMissingDashboardDeliveryTable,
   readDashboardSchedule,
 } from "./dashboard-delivery.service";
+import type { DashboardWidgetKey } from "./dashboard-layout";
 import { ReportError, resolveReportAccess } from "./run-report";
 
 type Failure = { success: false; error: string };
@@ -38,23 +40,206 @@ const filtersSchema = z.object({
 export async function getDashboardAction(
   orgSlug: string,
   input: z.infer<typeof filtersSchema>
-): Promise<{ success: true; data: DashboardData } | Failure> {
+): Promise<
+  | {
+      success: true;
+      data: DashboardData;
+      hiddenWidgets: DashboardWidgetKey[];
+      sellerView: boolean;
+    }
+  | Failure
+> {
   try {
     const filters = filtersSchema.parse(input);
     const access = await resolveReportAccess(orgSlug);
-    return { success: true, data: await loadDashboard(access, filters) };
+    const admin = createAdminClient();
+    const [membership, settings] = await Promise.all([
+      admin
+        .from("organization_members")
+        .select("role_id")
+        .eq("organization_id", access.organizationId)
+        .eq("user_id", access.userId)
+        .eq("is_active", true)
+        .is("disabled_at", null)
+        .maybeSingle(),
+      admin
+        .from("organization_settings")
+        .select("settings")
+        .eq("organization_id", access.organizationId)
+        .maybeSingle(),
+    ]);
+    if (membership.error || !membership.data || settings.error) {
+      throw new ReportError("No se pudo comprobar la vista del tablero.");
+    }
+    if (!membership.data.role_id) {
+      throw new ReportError("No se pudo comprobar el rol del usuario.");
+    }
+    const { data: role, error: roleError } = await admin
+      .from("roles")
+      .select("key")
+      .eq("id", membership.data.role_id)
+      .eq("organization_id", access.organizationId)
+      .maybeSingle();
+    if (roleError || !role) {
+      throw new ReportError("No se pudo comprobar el rol del usuario.");
+    }
+    const sellerView = role.key === "vendedor";
+    // El rol vendedor siempre usa su cartera, aunque tenga un permiso elevado.
+    const dashboard = await loadDashboard(
+      sellerView ? { ...access, isManager: false } : access,
+      sellerView ? { ...filters, sellerId: null, supplier: null } : filters
+    );
+    const parsedSettings = organizationSettingsSchema.safeParse(
+      settings.data?.settings ?? {}
+    );
+    if (!parsedSettings.success) {
+      throw new ReportError("No se pudo leer el diseño del tablero.");
+    }
+    const data: DashboardData = sellerView
+      ? {
+          ...dashboard,
+          categories: [],
+          suppliers: [],
+          breakdown: { categoria: [], producto: [], proveedor: [] },
+          buyers: {
+            months: [],
+            counts: {
+              dejo_de_comprar: 0,
+              no_compro_mes: 0,
+              en_baja: 0,
+              nuevo: 0,
+              en_alza: 0,
+            },
+            volumetric: 0,
+            customers: [],
+            topUp: [],
+            topDown: [],
+          },
+          options: { suppliers: [], categories: [], brandsBySupplier: {} },
+          goals: dashboard.goals.filter(
+            (goal) =>
+              goal.kind === "unidades" ||
+              goal.kind === "puntos_venta" ||
+              goal.kind === "kilos" ||
+              goal.kind === "cajas"
+          ),
+          zones: null,
+        }
+      : dashboard;
+    return {
+      success: true,
+      data,
+      hiddenWidgets: parsedSettings.data.report_dashboard_hidden_widgets,
+      sellerView,
+    };
   } catch (error) {
     return failure(error);
   }
 }
 
-const goalSchema = z.object({
-  sellerId: z.uuid().nullable(),
-  kind: z.enum(KPI_GOAL_KINDS),
-  supplier: z.string().trim().max(200).default(""),
-  ref: z.string().trim().max(200).default(""),
-  target: z.number().finite().min(0).max(1e12),
-});
+const goalSchema = z
+  .object({
+    sellerId: z.uuid().nullable(),
+    kind: z.enum(KPI_GOAL_KINDS),
+    supplier: z.string().trim().max(200).default(""),
+    ref: z.string().trim().max(200).default(""),
+    target: z.number().finite().min(0).max(1e12),
+  })
+  .refine(
+    (goal) => goal.kind !== "cajas" || Number.isSafeInteger(goal.target),
+    { message: "El objetivo de cajas debe ser un número entero." }
+  );
+
+type GoalIdentity = {
+  seller_id: string | null;
+  kind: string;
+  supplier: string;
+  ref: string;
+};
+
+function goalKey(row: GoalIdentity): string {
+  return JSON.stringify([row.seller_id, row.kind, row.supplier, row.ref]);
+}
+
+async function persistKpiGoals(
+  admin: ReturnType<typeof createAdminClient>,
+  {
+    organizationId,
+    userId,
+    periodMonth,
+    goals,
+  }: {
+    organizationId: string;
+    userId: string;
+    periodMonth: string;
+    goals: z.infer<typeof goalSchema>[];
+  }
+): Promise<void> {
+  const rows = goals
+    .filter((goal) => goal.target > 0)
+    .map((goal) => ({
+      organization_id: organizationId,
+      period_month: periodMonth,
+      seller_id: goal.sellerId,
+      kind: goal.kind,
+      supplier: goal.supplier,
+      ref: goal.ref,
+      target: goal.target,
+      updated_by: userId,
+    }));
+  const { data: existing, error: readError } = await admin
+    .from("report_dashboard_kpi_goals" as never)
+    .select("id, seller_id, kind, supplier, ref")
+    .eq("organization_id", organizationId)
+    .eq("period_month", periodMonth);
+  if (readError) {
+    throw new ReportError(readError.message);
+  }
+  if (rows.length) {
+    const { error } = await admin
+      .from("report_dashboard_kpi_goals" as never)
+      .upsert(rows as never, {
+        onConflict: "organization_id,period_month,seller_id,kind,supplier,ref",
+      });
+    if (error) {
+      if (
+        error.code === "23514" &&
+        rows.some((row) => row.kind === "kilos" || row.kind === "cajas")
+      ) {
+        throw new ReportError(
+          "Para guardar objetivos de Kilos y Cajas/bultos hay que aplicar la migración 20261202030000_reports_dashboard_weight_boxes_goals.sql."
+        );
+      }
+      throw new ReportError(error.message);
+    }
+  }
+  const wanted = new Set(
+    rows.map((row) =>
+      goalKey({
+        seller_id: row.seller_id,
+        kind: row.kind,
+        supplier: row.supplier,
+        ref: row.ref,
+      })
+    )
+  );
+  const staleIds = (
+    (existing ?? []) as unknown as (GoalIdentity & { id: string })[]
+  )
+    .filter((row) => !wanted.has(goalKey(row)))
+    .map((row) => row.id);
+  if (staleIds.length) {
+    const { error: deleteError } = await admin
+      .from("report_dashboard_kpi_goals" as never)
+      .delete()
+      .eq("organization_id", organizationId)
+      .eq("period_month", periodMonth)
+      .in("id", staleIds);
+    if (deleteError) {
+      throw new ReportError(deleteError.message);
+    }
+  }
+}
 
 export async function saveKpiGoalsAction(
   orgSlug: string,
@@ -93,37 +278,12 @@ export async function saveKpiGoalsAction(
         );
       }
     }
-    const { error: deleteError } = await admin
-      .from("report_dashboard_kpi_goals" as never)
-      .delete()
-      .eq("organization_id", access.organizationId)
-      .eq("period_month", periodMonth);
-    if (deleteError) {
-      throw new ReportError(deleteError.message);
-    }
-    const rows = goals
-      .filter((goal) => goal.target > 0)
-      .map((goal) => ({
-        organization_id: access.organizationId,
-        period_month: periodMonth,
-        seller_id: goal.sellerId,
-        kind: goal.kind,
-        supplier: goal.supplier,
-        ref: goal.ref,
-        target: goal.target,
-        updated_by: access.userId,
-      }));
-    if (rows.length) {
-      const { error } = await admin
-        .from("report_dashboard_kpi_goals" as never)
-        .upsert(rows as never, {
-          onConflict:
-            "organization_id,period_month,seller_id,kind,supplier,ref",
-        });
-      if (error) {
-        throw new ReportError(error.message);
-      }
-    }
+    await persistKpiGoals(admin, {
+      organizationId: access.organizationId,
+      userId: access.userId,
+      periodMonth,
+      goals,
+    });
     return { success: true };
   } catch (error) {
     return failure(error);

@@ -2,6 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { agingBucket, type FactRow } from "./aggregate";
+import { salesLineMeasures } from "./dashboard-measures";
 import type { DateRange } from "./periods";
 
 /**
@@ -79,6 +80,7 @@ type ProductInfo = {
   category: string | null;
   supplier: string | null;
   unit: string | null;
+  unitsPerBox: number | null;
   sku: string | null;
 };
 
@@ -177,12 +179,13 @@ class Lookups {
         category_id: string | null;
         supplier_id: string | null;
         unit_of_measure: string | null;
+        units_per_box: number | null;
         sku: string | null;
       }>((from, to) =>
         this.ctx.db
           .from("products")
           .select(
-            "id, name, brand, category_id, supplier_id, unit_of_measure, sku"
+            "id, name, brand, category_id, supplier_id, unit_of_measure, units_per_box, sku"
           )
           .eq("organization_id", this.ctx.organizationId)
           .order("id")
@@ -204,6 +207,8 @@ class Lookups {
             ? (suppliers.get(p.supplier_id) ?? null)
             : null,
           unit: p.unit_of_measure,
+          unitsPerBox:
+            p.units_per_box === null ? null : Number(p.units_per_box),
           sku: p.sku,
         },
       ])
@@ -419,6 +424,14 @@ const loadVentasProductos: Loader = async (ctx, lookups, range) => {
     const customer = customers.get(String(order.customer_id));
     const product = products.get(String(item.product_id));
     const byMeasure = product?.unit === "KG" || product?.unit === "LT";
+    const quantity = Number(item.quantity) || 0;
+    const measures = salesLineMeasures({
+      unit: product?.unit,
+      quantity,
+      unitQuantity:
+        item.unit_quantity == null ? null : Number(item.unit_quantity),
+      unitsPerBox: product?.unitsPerBox ?? null,
+    });
     const currency = order.currency as string;
     rows.push({
       fecha: String(order.sale_date).slice(0, DAY),
@@ -427,8 +440,10 @@ const loadVentasProductos: Loader = async (ctx, lookups, range) => {
       ...customerFields(customer, members, order.customer_id as string),
       deposito: warehouses.get(String(order.warehouse_id)) ?? null,
       importe: toArs(item.subtotal, currency, order.exchange_rate),
-      unidades: Number(item.quantity) || 0,
+      unidades: quantity,
       kilos: byMeasure ? Number(item.unit_quantity ?? item.quantity) || 0 : 0,
+      kilos_kg: measures.kilos,
+      cajas: measures.cajas,
       descuento: toArs(item.discount_amount, currency, order.exchange_rate),
     });
   }

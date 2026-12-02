@@ -7,6 +7,7 @@ import {
   goalTarget,
   type KpiGoal,
   monthKeys,
+  monthlyBreakdown,
   progress,
   workCalendar,
   zoneSummary,
@@ -54,6 +55,38 @@ describe("calendario", () => {
       "2027-01",
       "2027-02",
     ]);
+  });
+});
+
+describe("desglose mensual", () => {
+  it("muestra categoría, producto y proveedor en los cuatro meses, aun sin ventas este mes", () => {
+    const rows = [
+      line("2026-09-02", "a", 10, { importe: 100 }),
+      line("2026-10-02", "a", 4, { importe: 50 }),
+      line("2026-10-03", "b", 2, { importe: 30 }),
+      line("2026-11-02", "b", 3, { importe: 60, volumetrico: 1 }),
+    ];
+    const breakdown = monthlyBreakdown(rows, monthKeys(TODAY));
+    for (const kind of ["categoria", "producto", "proveedor"] as const) {
+      expect(breakdown[kind]).toHaveLength(1);
+      expect(breakdown[kind][0]?.months).toEqual([
+        { units: 10, revenue: 100, outlets: 1 },
+        { units: 6, revenue: 80, outlets: 2 },
+        { units: 0, revenue: 60, outlets: 0 },
+        { units: 0, revenue: 0, outlets: 0 },
+      ]);
+    }
+  });
+
+  it("separa productos por ID sin perder nombres repetidos", () => {
+    const breakdown = monthlyBreakdown(
+      [
+        line("2026-12-02", "a", 2, { producto_id: "p1", producto: "Botella" }),
+        line("2026-12-03", "b", 3, { producto_id: "p2", producto: "Botella" }),
+      ],
+      monthKeys(TODAY)
+    );
+    expect(breakdown.producto.map((row) => row.key)).toEqual(["p2", "p1"]);
   });
 });
 
@@ -185,6 +218,36 @@ describe("tablero", () => {
     expect(data.categories[0]?.goal?.target).toBe(23);
     expect(data.suppliers[0]?.customers.actual).toBe(2);
     expect(data.suppliers[0]?.brands[0]?.units.actual).toBe(6);
+  });
+
+  it("suma kilos y cajas del mes sin modificar las unidades, y respeta objetivos", () => {
+    const data = buildDashboard({
+      rows: [
+        line("2026-12-01", "a", 0, { kilos_kg: 12.75, cajas: 0 }),
+        line("2026-12-02", "a", 12, { kilos_kg: 0, cajas: 2 }),
+        line("2026-12-03", "v", 6, {
+          kilos_kg: 100,
+          cajas: 1,
+          volumetrico: 1,
+        }),
+        line("2026-11-15", "a", 0, { kilos_kg: 9, cajas: 4 }),
+      ],
+      today: TODAY,
+      goals: [
+        { sellerId: "v1", kind: "kilos", supplier: "", ref: "", target: 25.5 },
+        { sellerId: "v1", kind: "cajas", supplier: "", ref: "", target: 4 },
+      ],
+      revenueTarget: null,
+      sellerIds: ["v1"],
+      supplier: null,
+    });
+    expect(data.units.actual).toBe(12);
+    expect(data.kilos.actual).toBe(12.75);
+    expect(data.kilos.target).toBe(25.5);
+    expect(data.kilos.pct).toBe(50);
+    expect(data.boxes.actual).toBe(2);
+    expect(data.boxes.target).toBe(4);
+    expect(data.boxes.pct).toBe(50);
   });
 
   it("resume el avance por zona", () => {

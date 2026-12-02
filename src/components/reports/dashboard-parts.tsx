@@ -1,7 +1,16 @@
 "use client";
 
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type {
+  BreakdownRow,
   CategoryView,
   MonthPoint,
   Progress,
@@ -15,6 +24,20 @@ import { formatShort, formatValue } from "./report-format";
 
 export const fmtUnits = (n: number) => formatValue(n, "number");
 export const fmtMoney = (n: number) => formatShort(n, "money");
+const EXACT_MONEY = new Intl.NumberFormat("es-AR", {
+  style: "currency",
+  currency: "ARS",
+});
+const LONG_MONTH = new Intl.DateTimeFormat("es-AR", {
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const EVOLUTION_LABELS = {
+  units: "Unidades vendidas",
+  outlets: "Puntos de venta con compra",
+  revenue: "Facturación neta",
+} as const;
 const pct = (n: number | null) => (n === null ? "—" : `${Math.round(n)}%`);
 
 /** Verde si llega, ámbar si está cerca, rojo si no. */
@@ -151,41 +174,68 @@ export function KpiCard({
 export function EvolutionChart({
   points,
   measure,
+  fillHeight = false,
 }: {
   points: MonthPoint[];
   measure: "units" | "revenue" | "outlets";
+  fillHeight?: boolean;
 }) {
   const format = measure === "revenue" ? fmtMoney : fmtUnits;
   const max = Math.max(1, ...points.map((p) => p[measure]));
   return (
-    <div className="flex h-44 items-end gap-3 px-1">
+    <div
+      className={cn(
+        "flex h-44 w-full items-end gap-3 px-1",
+        fillHeight && "h-full min-h-72 flex-1"
+      )}
+    >
       {points.map((p, i) => {
         const current = i === points.length - 1;
+        const month = LONG_MONTH.format(new Date(`${p.month}-01T12:00:00Z`));
+        const value =
+          measure === "revenue"
+            ? EXACT_MONEY.format(p.revenue)
+            : fmtUnits(p[measure]);
+        const label = EVOLUTION_LABELS[measure];
         return (
-          <div
-            className="flex h-full flex-1 flex-col items-center justify-end gap-1"
-            key={p.month}
-          >
-            <span className="font-medium text-xs tabular-nums">
-              {format(p[measure])}
-            </span>
-            <div
-              className={cn(
-                "w-full max-w-16 rounded-t-md",
-                current ? "bg-primary" : "bg-primary/30"
-              )}
-              style={{ height: `${Math.max(2, (p[measure] / max) * 100)}%` }}
-            />
-            <span
-              className={cn(
-                "text-xs",
-                current ? "font-medium" : "text-muted-foreground"
-              )}
-            >
-              {p.label}
-              {current ? " (en curso)" : ""}
-            </span>
-          </div>
+          <Tooltip key={p.month}>
+            <TooltipTrigger asChild>
+              <button
+                aria-label={`${month}: ${label}: ${value}${current ? ". Mes en curso." : ""}`}
+                className="flex h-full min-w-0 flex-1 cursor-help flex-col items-center justify-end gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-primary"
+                type="button"
+              >
+                <span className="font-medium text-xs tabular-nums">
+                  {format(p[measure])}
+                </span>
+                <span
+                  className={cn(
+                    "w-full max-w-16 rounded-t-md",
+                    current ? "bg-primary" : "bg-primary/30"
+                  )}
+                  style={{
+                    height: `${Math.max(2, (p[measure] / max) * 100)}%`,
+                  }}
+                />
+                <span
+                  className={cn(
+                    "text-xs",
+                    current ? "font-medium" : "text-muted-foreground"
+                  )}
+                >
+                  {p.label}
+                  {current ? " (en curso)" : ""}
+                </span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="top">
+              <p className="font-medium capitalize">{month}</p>
+              <p>
+                {label}: {value}
+              </p>
+              {current ? <p>Mes en curso</p> : null}
+            </TooltipContent>
+          </Tooltip>
         );
       })}
     </div>
@@ -281,6 +331,127 @@ export function CategoryList({
       <p className="pt-2 text-muted-foreground text-xs">
         Tocá una categoría para ver su top 5 de productos.
       </p>
+    </div>
+  );
+}
+
+type BreakdownMeasure = "units" | "outlets" | "revenue";
+const MONTH_OPACITY = [0.3, 0.5, 0.7, 1];
+
+function BreakdownBars({
+  row,
+  months,
+  measure,
+  max,
+}: {
+  row: BreakdownRow;
+  months: MonthPoint[];
+  measure: BreakdownMeasure;
+  max: number;
+}) {
+  const format = measure === "revenue" ? fmtMoney : fmtUnits;
+  return (
+    <div className="rounded-lg border p-3">
+      <h4 className="truncate font-medium text-sm" title={row.name}>
+        {row.name}
+      </h4>
+      <ul className="mt-2 space-y-1.5">
+        {row.months.map((month, index) => {
+          const value = month[measure];
+          return (
+            <li
+              className="flex items-center gap-2"
+              key={months[index]?.month}
+              title={`${row.name} · ${months[index]?.label}: ${fmtUnits(month.units)} u. · ${fmtUnits(month.outlets)} PDV · ${EXACT_MONEY.format(month.revenue)} netos`}
+            >
+              <span className="w-12 shrink-0 text-muted-foreground text-xs">
+                {months[index]?.label}
+              </span>
+              <div className="h-3 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-primary"
+                  style={{
+                    width: `${(value / max) * 100}%`,
+                    opacity: MONTH_OPACITY[index] ?? 1,
+                  }}
+                />
+              </div>
+              <span className="w-16 shrink-0 text-right font-medium text-xs tabular-nums">
+                {format(value)}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** Barras con escala compartida para comparar los cuatro meses sin leer una tabla. */
+export function MonthlyBreakdownChart({
+  months,
+  rows,
+  measure,
+}: {
+  months: MonthPoint[];
+  rows: BreakdownRow[];
+  measure: BreakdownMeasure;
+}) {
+  const [query, setQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  if (!rows.length) {
+    return (
+      <p className="py-4 text-muted-foreground text-sm">
+        No hay ventas en estos meses.
+      </p>
+    );
+  }
+  const filtered = rows
+    .filter((row) =>
+      row.name
+        .toLocaleLowerCase("es")
+        .includes(query.trim().toLocaleLowerCase("es"))
+    )
+    .sort(
+      (a, b) =>
+        b.months.reduce((sum, month) => sum + month[measure], 0) -
+          a.months.reduce((sum, month) => sum + month[measure], 0) ||
+        a.name.localeCompare(b.name, "es")
+    );
+  const visible = showAll ? filtered : filtered.slice(0, 10);
+  const max = Math.max(
+    1,
+    ...visible.flatMap((row) => row.months.map((month) => month[measure]))
+  );
+  return (
+    <div className="space-y-3">
+      {rows.length > 10 ? (
+        <Input
+          aria-label="Buscar en el desglose"
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Buscar..."
+          value={query}
+        />
+      ) : null}
+      <div className="max-h-[440px] space-y-3 overflow-y-auto pr-1">
+        {visible.map((row) => (
+          <BreakdownBars
+            key={row.key}
+            max={max}
+            measure={measure}
+            months={months}
+            row={row}
+          />
+        ))}
+      </div>
+      {visible.length ? null : (
+        <p className="text-muted-foreground text-sm">No hay coincidencias.</p>
+      )}
+      {!showAll && filtered.length > visible.length ? (
+        <Button onClick={() => setShowAll(true)} size="sm" variant="outline">
+          Ver los {filtered.length - visible.length} restantes
+        </Button>
+      ) : null}
     </div>
   );
 }

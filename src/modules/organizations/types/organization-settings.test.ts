@@ -5,6 +5,40 @@ import {
   organizationSettingsSchema,
 } from "./organization-settings";
 
+describe("diseño del tablero comercial", () => {
+  it("muestra todos los bloques por defecto y conserva las preferencias al actualizar otros ajustes", () => {
+    expect(
+      organizationSettingsSchema.parse({}).report_dashboard_hidden_widgets
+    ).toEqual([]);
+    expect(
+      ORGANIZATION_SETTINGS_DEFAULTS.report_dashboard_hidden_widgets
+    ).toEqual([]);
+    const settings = organizationSettingsSchema.parse({
+      report_dashboard_hidden_widgets: ["buyer_volumetricos", "zones"],
+    });
+    expect(
+      organizationSettingsSchema.parse({ ...settings, due_days_enabled: true })
+        .report_dashboard_hidden_widgets
+    ).toEqual(["buyer_volumetricos", "zones"]);
+  });
+
+  it("rechaza claves desconocidas", () => {
+    expect(
+      organizationSettingsSchema.safeParse({
+        report_dashboard_hidden_widgets: ["acceso_a_clientes"],
+      }).success
+    ).toBe(false);
+  });
+
+  it("permite ocultar kilos y cajas por organización", () => {
+    expect(
+      organizationSettingsSchema.parse({
+        report_dashboard_hidden_widgets: ["kilos", "boxes"],
+      }).report_dashboard_hidden_widgets
+    ).toEqual(["kilos", "boxes"]);
+  });
+});
+
 describe("invoice-backed debt setting", () => {
   it("keeps both settings readers disabled for existing organizations", () => {
     expect(

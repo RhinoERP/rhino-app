@@ -126,4 +126,56 @@ describe("Tablero comercial acotado al vendedor", () => {
     expect(data.zones).toBeNull();
     expect(data.sellers).toEqual([{ id: "seller-1", name: "Ana" }]);
   });
+
+  it("muestra kilos y cajas únicamente de las ventas alcanzadas del vendedor", async () => {
+    mocks.reader.mockResolvedValue({
+      rows: [
+        {
+          fecha: "2026-12-02",
+          vendedor_id: "seller-1",
+          cliente_id: "customer-1",
+          unidad_medida: "KG",
+          unidades: 2,
+          kilos_kg: 7.5,
+          cajas: 0,
+          importe: 100,
+        },
+        {
+          fecha: "2026-12-03",
+          vendedor_id: "seller-1",
+          cliente_id: "customer-1",
+          unidad_medida: "CAJA",
+          unidades: 12,
+          kilos_kg: 0,
+          cajas: 2,
+          importe: 200,
+        },
+      ],
+      truncated: false,
+      notes: [],
+    });
+    const data = await loadDashboard(access, { withoutSession: true });
+    expect(data.kilos.actual).toBe(7.5);
+    expect(data.boxes.actual).toBe(2);
+    expect(data.units.actual).toBe(12);
+    expect(mocks.createReader).toHaveBeenCalledWith(
+      expect.objectContaining({ restrictToUserId: "seller-1" })
+    );
+  });
+
+  it("no entrega objetivos ni zonas ajenas aunque un vendedor conserve permiso admin", async () => {
+    const data = await loadDashboard(
+      { ...access, isManager: true, isSeller: true },
+      { withoutSession: true, sellerId: "seller-2" }
+    );
+    expect(mocks.createReader).toHaveBeenCalledWith(
+      expect.objectContaining({ restrictToUserId: "seller-1" })
+    );
+    expect(data.isManager).toBe(false);
+    expect(data.sellerId).toBe("seller-1");
+    expect(data.sellers).toEqual([{ id: "seller-1", name: "Ana" }]);
+    expect(data.goals).toHaveLength(1);
+    expect(data.revenueGoals).toEqual({ "seller-1": 1000 });
+    expect(data.zones).toBeNull();
+  });
 });

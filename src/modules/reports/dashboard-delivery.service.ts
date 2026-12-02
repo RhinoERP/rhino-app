@@ -10,8 +10,7 @@ import {
   progressText,
   zonesToWhatsApp,
 } from "./dashboard-text";
-import { type ReportAccess, ReportError } from "./run-report";
-import { canUseReports } from "./scope";
+import { type ReportAccess, ReportError, reportCanEnter } from "./run-report";
 
 export type DashboardSchedule = { active: boolean; hour: number };
 export const DEFAULT_DASHBOARD_SCHEDULE: DashboardSchedule = {
@@ -117,17 +116,27 @@ export async function reportAccessForUser(
   if (
     !(member && orgResult.data && authResult.data.user) ||
     member.is_active === false ||
-    member.disabled_at
+    member.disabled_at ||
+    !member.role_id
   ) {
     return null;
   }
-  const { data: rolePermissions, error } = await admin
-    .from("role_permissions")
-    .select("permissions(key)")
-    .eq("role_id", member.role_id);
-  if (error) {
+  const [rolesResult, rolePermissionsResult] = await Promise.all([
+    admin
+      .from("roles")
+      .select("key")
+      .eq("id", member.role_id)
+      .eq("organization_id", organizationId)
+      .maybeSingle(),
+    admin
+      .from("role_permissions")
+      .select("permissions(key)")
+      .eq("role_id", member.role_id),
+  ]);
+  if (rolesResult.error || !rolesResult.data || rolePermissionsResult.error) {
     throw new Error("No se pudieron comprobar los permisos del vendedor.");
   }
+  const rolePermissions = rolePermissionsResult.data;
   const permissions = (
     (rolePermissions ?? []) as unknown as {
       permissions: { key: string } | null;
@@ -141,7 +150,8 @@ export async function reportAccessForUser(
   const sellerReportsEnabled =
     organizationSettingsSchema.safeParse(settingsResult.data?.settings ?? {})
       .data?.seller_reports_enabled === true;
-  if (!canUseReports(permissions, sellerReportsEnabled)) {
+  const isSeller = rolesResult.data.key === "vendedor";
+  if (!reportCanEnter(permissions, sellerReportsEnabled, isSeller)) {
     return null;
   }
   const user = authResult.data.user;
@@ -150,9 +160,10 @@ export async function reportAccessForUser(
     organizationId,
     userId,
     userName: String(user.user_metadata?.full_name ?? user.email ?? "Usuario"),
-    isManager: permissions.includes("organization.admin"),
+    isManager: !isSeller && permissions.includes("organization.admin"),
     permissions,
     sellerReportsEnabled,
+    isSeller,
   };
 }
 

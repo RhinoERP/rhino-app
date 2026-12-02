@@ -15,6 +15,8 @@ import type { FactRow } from "./aggregate";
 export const KPI_GOAL_KINDS = [
   "unidades",
   "puntos_venta",
+  "kilos",
+  "cajas",
   "categoria",
   "proveedor_clientes",
   "marca_clientes",
@@ -533,15 +535,102 @@ export type MonthPoint = {
   outlets: number;
 };
 
+export type BreakdownKind = "categoria" | "producto" | "proveedor";
+export type BreakdownMonth = {
+  units: number;
+  revenue: number;
+  outlets: number;
+};
+export type BreakdownRow = {
+  key: string;
+  name: string;
+  months: BreakdownMonth[];
+};
+export type MonthlyBreakdown = Record<BreakdownKind, BreakdownRow[]>;
+
+type BreakdownBucket = BreakdownMonth & { customers: Set<string> };
+const BREAKDOWN_FALLBACK: Record<BreakdownKind, string> = {
+  categoria: "Sin categoría",
+  producto: "Sin producto",
+  proveedor: "Sin proveedor",
+};
+
+function breakdownFor(
+  rows: FactRow[],
+  months: string[],
+  kind: BreakdownKind
+): BreakdownRow[] {
+  const groups = new Map<
+    string,
+    { name: string; buckets: BreakdownBucket[] }
+  >();
+  const monthIndex = new Map(months.map((month, index) => [month, index]));
+  for (const row of rows) {
+    const index = monthIndex.get(monthOf(row));
+    if (index === undefined) {
+      continue;
+    }
+    const name = text(row, kind) || BREAKDOWN_FALLBACK[kind];
+    const key = kind === "producto" ? text(row, "producto_id") || name : name;
+    const entry = groups.get(key) ?? {
+      name,
+      buckets: months.map(() => ({
+        units: 0,
+        revenue: 0,
+        outlets: 0,
+        customers: new Set<string>(),
+      })),
+    };
+    const bucket = entry.buckets[index];
+    bucket.revenue += num(row, "importe");
+    if (!isVolumetric(row)) {
+      bucket.units += num(row, "unidades");
+      bucket.customers.add(text(row, "cliente_id"));
+    }
+    groups.set(key, entry);
+  }
+  return [...groups]
+    .map(([key, entry]) => ({
+      key,
+      name: entry.name,
+      months: entry.buckets.map((bucket) => ({
+        units: bucket.units,
+        revenue: bucket.revenue,
+        outlets: bucket.customers.size,
+      })),
+    }))
+    .sort(
+      (a, b) =>
+        b.months.reduce((sum, month) => sum + month.revenue, 0) -
+          a.months.reduce((sum, month) => sum + month.revenue, 0) ||
+        a.name.localeCompare(b.name, "es")
+    );
+}
+
+/** Cuatro meses por cada fuente, con el mismo alcance y criterios que Evolución. */
+export function monthlyBreakdown(
+  rows: FactRow[],
+  months: string[]
+): MonthlyBreakdown {
+  return {
+    categoria: breakdownFor(rows, months, "categoria"),
+    producto: breakdownFor(rows, months, "producto"),
+    proveedor: breakdownFor(rows, months, "proveedor"),
+  };
+}
+
 export type DashboardResult = {
   month: string;
   today: string;
   calendar: WorkCalendar;
   units: Progress;
+  kilos: Progress;
+  boxes: Progress;
   outlets: Progress;
   revenue: Progress;
   avgPrice: number;
   evolution: MonthPoint[];
+  breakdown: MonthlyBreakdown;
   categories: CategoryView[];
   suppliers: SupplierView[];
   buyers: BuyerAnalysis;
@@ -573,6 +662,7 @@ export function buildDashboard(input: DashboardInput): DashboardResult {
   };
   const target = (kind: KpiGoalKind) =>
     goalTarget(goals, sellerIds, (g) => g.kind === kind);
+  const regularRows = monthRows.filter((row) => !isVolumetric(row));
   const buyerRows = input.supplier
     ? rows.filter((r) => matchesSupplier(r, input.supplier ?? ""))
     : rows;
@@ -582,6 +672,16 @@ export function buildDashboard(input: DashboardInput): DashboardResult {
     today,
     calendar,
     units: progress(current.units, target("unidades"), calendar),
+    kilos: progress(
+      regularRows.reduce((sum, row) => sum + num(row, "kilos_kg"), 0),
+      target("kilos"),
+      calendar
+    ),
+    boxes: progress(
+      regularRows.reduce((sum, row) => sum + num(row, "cajas"), 0),
+      target("cajas"),
+      calendar
+    ),
     outlets: progress(
       current.outlets.size,
       target("puntos_venta"),
@@ -600,6 +700,7 @@ export function buildDashboard(input: DashboardInput): DashboardResult {
         outlets: t?.outlets.size ?? 0,
       };
     }),
+    breakdown: monthlyBreakdown(rows, months),
     categories: categoryViews(monthRows, goals, sellerIds, calendar),
     suppliers: supplierViews(monthRows, goals, sellerIds, calendar),
     buyers: buyerAnalysis(buyerRows, today),

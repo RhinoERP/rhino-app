@@ -88,11 +88,13 @@ function NumberField({
   value,
   onChange,
   suffix,
+  step = 1,
 }: {
   label: string;
   value: number;
   onChange: (n: number) => void;
   suffix?: string;
+  step?: number;
 }) {
   return (
     <div className="space-y-1">
@@ -104,6 +106,7 @@ function NumberField({
           inputMode="numeric"
           min={0}
           onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))}
+          step={step}
           type="number"
           value={value || ""}
         />
@@ -268,6 +271,19 @@ export function DashboardGoalsDialog({
                 label="Puntos de venta (clientes distintos con compra)"
                 onChange={set("puntos_venta")}
                 value={get("puntos_venta")}
+              />
+              <NumberField
+                label="Kilos del mes"
+                onChange={set("kilos")}
+                step={0.01}
+                suffix="kg"
+                value={get("kilos")}
+              />
+              <NumberField
+                label="Cajas/bultos del mes"
+                onChange={set("cajas")}
+                suffix="cajas"
+                value={get("cajas")}
               />
             </section>
 

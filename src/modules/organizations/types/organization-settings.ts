@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DASHBOARD_WIDGETS } from "@/modules/reports/dashboard-layout";
 
 /**
  * Schema for organization_settings.settings JSONB column.
@@ -34,6 +35,9 @@ export const organizationSettingsSchema = z.object({
   configurable_price_lists_enabled: z.boolean().default(false),
   case_units_enabled: z.boolean().default(false),
   seller_reports_enabled: z.boolean().default(false),
+  report_dashboard_hidden_widgets: z
+    .array(z.enum(DASHBOARD_WIDGETS))
+    .default([]),
   seller_offline_snapshot_enabled: z.boolean().default(false),
   seller_offline_snapshot_ttl_hours: z.number().int().min(1).default(12),
   seller_offline_purge_after_hours: z.number().int().min(1).default(72),
@@ -129,6 +133,7 @@ export const ORGANIZATION_SETTINGS_DEFAULTS: OrganizationSettingsData = {
   configurable_price_lists_enabled: false,
   case_units_enabled: false,
   seller_reports_enabled: false,
+  report_dashboard_hidden_widgets: [],
   seller_offline_snapshot_enabled: false,
   seller_offline_snapshot_ttl_hours: 12,
   seller_offline_purge_after_hours: 72,

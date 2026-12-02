@@ -68,7 +68,29 @@ export type ReportAccess = {
   isManager: boolean;
   permissions: string[];
   sellerReportsEnabled: boolean;
+  /** El rol vendedor conserva su cartera aunque tenga permisos adicionales. */
+  isSeller?: boolean;
 };
+
+export function reportCanEnter(
+  permissions: string[],
+  sellerReportsEnabled: boolean,
+  isSeller: boolean
+): boolean {
+  if (!isSeller) {
+    return canUseReports(permissions, sellerReportsEnabled);
+  }
+  return (
+    sellerReportsEnabled &&
+    canUseReports(
+      permissions.filter(
+        (permission) =>
+          permission !== "organization.admin" && permission !== "reports.manage"
+      ),
+      true
+    )
+  );
+}
 
 export async function resolveReportAccess(
   orgSlug: string
@@ -86,7 +108,7 @@ export async function resolveReportAccess(
   }
   const { data: membership, error: membershipError } = await supabase
     .from("organization_members")
-    .select("user_id")
+    .select("user_id, role_id")
     .eq("organization_id", organization.id)
     .eq("user_id", auth.user.id)
     .eq("is_active", true)
@@ -95,6 +117,19 @@ export async function resolveReportAccess(
   if (membershipError || !membership) {
     throw new ReportError("No tenés acceso a los reportes.");
   }
+  if (!membership.role_id) {
+    throw new ReportError("No se pudo comprobar tu rol en la organización.");
+  }
+  const { data: role, error: roleError } = await createAdminClient()
+    .from("roles")
+    .select("key")
+    .eq("id", membership.role_id)
+    .eq("organization_id", organization.id)
+    .maybeSingle();
+  if (roleError || !role?.key) {
+    throw new ReportError("No se pudo comprobar tu rol en la organización.");
+  }
+  const isSeller = role.key === "vendedor";
   const permissions = (permissionResult.data ?? []) as string[];
   const { data: settingsRow, error: settingsError } = await createAdminClient()
     .from("organization_settings")
@@ -107,7 +142,7 @@ export async function resolveReportAccess(
   const sellerReportsEnabled =
     organizationSettingsSchema.safeParse(settingsRow?.settings ?? {}).data
       ?.seller_reports_enabled === true;
-  if (!canUseReports(permissions, sellerReportsEnabled)) {
+  if (!reportCanEnter(permissions, sellerReportsEnabled, isSeller)) {
     throw new ReportError("No tenés permiso para ver reportes.");
   }
   return {
@@ -118,16 +153,29 @@ export async function resolveReportAccess(
       (auth.user.user_metadata?.full_name as string | undefined) ??
       auth.user.email ??
       "Usuario",
-    isManager: permissions.includes("organization.admin"),
+    isManager: !isSeller && permissions.includes("organization.admin"),
     permissions,
     sellerReportsEnabled,
+    isSeller,
   };
 }
 
 /** Fuentes que este usuario puede usar. */
 export function availableDatasets(access: ReportAccess): Dataset[] {
-  return canUseReports(access.permissions, access.sellerReportsEnabled)
-    ? datasetsFor(access.permissions, access.isManager)
+  const permissions = access.isSeller
+    ? access.permissions.filter(
+        (permission) =>
+          permission !== "organization.admin" && permission !== "reports.manage"
+      )
+    : access.permissions;
+  return reportCanEnter(
+    access.permissions,
+    access.sellerReportsEnabled,
+    access.isSeller === true
+  )
+    ? datasetsFor(permissions, access.isManager && !access.isSeller).filter(
+        (dataset) => !access.isSeller || dataset.sellerScoped
+      )
     : [];
 }
 
@@ -248,12 +296,14 @@ export async function runReport(
 ): Promise<ReportResult> {
   const { spec, dataset } = checkedSpec(access, input);
   const today = todayInArgentina();
-  const scoped = shouldScopeReportRows(
-    dataset.id,
-    dataset.sellerScoped,
-    access.permissions,
-    access.sellerReportsEnabled
-  );
+  const scoped =
+    (access.isSeller && dataset.sellerScoped) ||
+    shouldScopeReportRows(
+      dataset.id,
+      dataset.sellerScoped,
+      access.permissions,
+      access.sellerReportsEnabled
+    );
   const read = createDatasetReader({
     // Lectura con la clave de servicio: el permiso a la fuente ya se chequeó
     // arriba y cada consulta filtra por organización (y cartera si es vendedor).

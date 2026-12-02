@@ -13,13 +13,15 @@ import {
   type BuyerStatus,
   monthShort,
 } from "@/modules/reports/dashboard";
+import type { DashboardWidgetKey } from "@/modules/reports/dashboard-layout";
 import { fmtUnits } from "./dashboard-parts";
+import { DashboardWidget } from "./dashboard-widget";
 
 /* Comprador / no comprador: los 5 estados, los que más crecen y caen, y la
  * lista de clientes con lo que compraron mes a mes. */
 
 const STATUS_STYLE: Record<BuyerStatus, string> = {
-  dejo_de_comprar: "bg-rose-600 text-white",
+  dejo_de_comprar: "bg-destructive text-destructive-foreground",
   no_compro_mes:
     "bg-rose-100 text-rose-900 dark:bg-rose-950 dark:text-rose-200",
   en_baja: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
@@ -160,7 +162,7 @@ function CustomerTable({
               </td>
               <td className="p-2">
                 {r.volumetric ? (
-                  <Badge className="bg-violet-600 text-white">
+                  <Badge className="bg-primary text-primary-foreground">
                     Volumétrico
                   </Badge>
                 ) : (
@@ -208,11 +210,17 @@ export function BuyersPanel({
   onOpenCustomer,
   onVolumetric,
   volumetricPending,
+  editing = false,
+  hiddenWidgets = [],
+  onToggle,
 }: {
   buyers: BuyerAnalysis;
   onOpenCustomer: (id: string) => void;
   onVolumetric?: (id: string, value: boolean) => void;
   volumetricPending?: boolean;
+  editing?: boolean;
+  hiddenWidgets?: DashboardWidgetKey[];
+  onToggle?: (key: DashboardWidgetKey) => void;
 }) {
   const [filter, setFilter] = useState<Filter>(null);
   const rows = buyers.customers.filter((c) => {
@@ -222,85 +230,152 @@ export function BuyersPanel({
     return filter ? !c.volumetric && c.status === filter : true;
   });
   const toggle = (next: Filter) => setFilter(filter === next ? null : next);
+  const toggleWidget = (key: DashboardWidgetKey) => {
+    if (
+      key === `buyer_${filter}` ||
+      (key === "buyer_volumetricos" && filter === "volumetricos")
+    ) {
+      setFilter(null);
+    }
+    onToggle?.(key);
+  };
+  const hidden = (key: DashboardWidgetKey) => hiddenWidgets.includes(key);
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+      <div
+        className="grid gap-2"
+        style={{
+          gridTemplateColumns:
+            "repeat(auto-fit, minmax(min(100%, 10rem), 1fr))",
+        }}
+      >
         {BUYER_STATUSES.map((s) => (
+          <DashboardWidget
+            editing={editing}
+            hidden={hidden(`buyer_${s}`)}
+            id={`buyer_${s}`}
+            key={s}
+            label={BUYER_STATUS_LABELS[s]}
+            onToggle={toggleWidget}
+          >
+            <button
+              className={cn(
+                "h-full w-full rounded-xl border p-3 text-left transition-colors hover:bg-muted/50",
+                filter === s && "ring-2 ring-primary"
+              )}
+              onClick={() => toggle(s)}
+              title={STATUS_HELP[s]}
+              type="button"
+            >
+              <span
+                className={cn(
+                  "inline-block rounded-full px-2 py-0.5 text-xs",
+                  STATUS_STYLE[s]
+                )}
+              >
+                {BUYER_STATUS_LABELS[s]}
+              </span>
+              <p className="mt-1 font-semibold text-2xl tabular-nums">
+                {buyers.counts[s]}
+              </p>
+              <p className="text-[11px] text-muted-foreground leading-tight">
+                {STATUS_HELP[s]}
+              </p>
+            </button>
+          </DashboardWidget>
+        ))}
+        <DashboardWidget
+          editing={editing}
+          hidden={hidden("buyer_volumetricos")}
+          id="buyer_volumetricos"
+          label="Volumétricos"
+          onToggle={toggleWidget}
+        >
           <button
             className={cn(
-              "rounded-xl border p-3 text-left transition-colors hover:bg-muted/50",
-              filter === s && "ring-2 ring-primary"
+              "h-full w-full rounded-xl border border-violet-500/30 p-3 text-left transition-colors hover:bg-violet-500/5",
+              filter === "volumetricos" && "ring-2 ring-violet-500"
             )}
-            key={s}
-            onClick={() => toggle(s)}
-            title={STATUS_HELP[s]}
+            onClick={() => toggle("volumetricos")}
             type="button"
           >
-            <span
-              className={cn(
-                "inline-block rounded-full px-2 py-0.5 text-xs",
-                STATUS_STYLE[s]
-              )}
-            >
-              {BUYER_STATUS_LABELS[s]}
+            <span className="inline-block rounded-full bg-primary px-2 py-0.5 text-primary-foreground text-xs">
+              Volumétricos
             </span>
             <p className="mt-1 font-semibold text-2xl tabular-nums">
-              {buyers.counts[s]}
+              {buyers.volumetric}
             </p>
             <p className="text-[11px] text-muted-foreground leading-tight">
-              {STATUS_HELP[s]}
+              No cuentan en unidades ni puntos de venta
             </p>
           </button>
-        ))}
-        <button
-          className={cn(
-            "rounded-xl border border-violet-500/30 p-3 text-left transition-colors hover:bg-violet-500/5",
-            filter === "volumetricos" && "ring-2 ring-violet-500"
-          )}
-          onClick={() => toggle("volumetricos")}
-          type="button"
+        </DashboardWidget>
+      </div>
+
+      <div
+        className="grid gap-3"
+        style={{
+          gridTemplateColumns:
+            "repeat(auto-fit, minmax(min(100%, 22rem), 1fr))",
+        }}
+      >
+        <DashboardWidget
+          editing={editing}
+          hidden={hidden("buyer_top_up")}
+          id="buyer_top_up"
+          label="Clientes que más crecieron"
+          onToggle={toggleWidget}
         >
-          <span className="inline-block rounded-full bg-violet-600 px-2 py-0.5 text-white text-xs">
-            Volumétricos
-          </span>
-          <p className="mt-1 font-semibold text-2xl tabular-nums">
-            {buyers.volumetric}
-          </p>
-          <p className="text-[11px] text-muted-foreground leading-tight">
-            No cuentan en unidades ni puntos de venta
-          </p>
-        </button>
+          <TopList
+            onOpen={onOpenCustomer}
+            rows={buyers.topUp}
+            title="Los que más crecieron vs. el mes pasado"
+            up
+          />
+        </DashboardWidget>
+        <DashboardWidget
+          editing={editing}
+          hidden={hidden("buyer_top_down")}
+          id="buyer_top_down"
+          label="Clientes que más cayeron"
+          onToggle={toggleWidget}
+        >
+          <TopList
+            onOpen={onOpenCustomer}
+            rows={buyers.topDown}
+            title="Los que más cayeron vs. el mes pasado"
+            up={false}
+          />
+        </DashboardWidget>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-2">
-        <TopList
-          onOpen={onOpenCustomer}
-          rows={buyers.topUp}
-          title="Los que más crecieron vs. el mes pasado"
-          up
-        />
-        <TopList
-          onOpen={onOpenCustomer}
-          rows={buyers.topDown}
-          title="Los que más cayeron vs. el mes pasado"
-          up={false}
-        />
-      </div>
-
-      {rows.length ? (
-        <CustomerTable
-          months={buyers.months}
-          onOpen={onOpenCustomer}
-          onVolumetric={onVolumetric}
-          rows={rows}
-          volumetricPending={volumetricPending}
-        />
-      ) : (
-        <p className="rounded-xl border p-4 text-muted-foreground text-sm">
-          No hay clientes en este estado.
-        </p>
-      )}
+      <DashboardWidget
+        editing={editing}
+        hidden={hidden("buyer_customers")}
+        id="buyer_customers"
+        label="Detalle de clientes por mes"
+        onToggle={toggleWidget}
+      >
+        <section aria-label="Detalle de clientes por mes" className="space-y-2">
+          <h4 className="font-medium text-sm">
+            Detalle de clientes por mes · {rows.length}
+          </h4>
+          {rows.length ? (
+            <CustomerTable
+              months={buyers.months}
+              onOpen={onOpenCustomer}
+              onVolumetric={onVolumetric}
+              rows={rows}
+              volumetricPending={volumetricPending}
+            />
+          ) : (
+            <p className="rounded-xl border p-4 text-muted-foreground text-sm">
+              No hay clientes en este estado.
+            </p>
+          )}
+        </section>
+      </DashboardWidget>
     </div>
   );
 }

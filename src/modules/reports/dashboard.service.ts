@@ -237,6 +237,7 @@ export async function loadDashboard(
     throw new ReportError("No tenés permiso para ver las ventas.");
   }
   const today = todayInArgentina();
+  const isManager = access.isManager && !access.isSeller;
   const admin = createAdminClient() as unknown as SupabaseClient;
   const read = createDatasetReader({
     db: admin,
@@ -246,7 +247,7 @@ export async function loadDashboard(
     organizationId: access.organizationId,
     orgSlug: access.orgSlug,
     today,
-    restrictToUserId: access.isManager ? null : access.userId,
+    restrictToUserId: isManager ? null : access.userId,
   });
   const [loaded, { goals, revenue }, flagsResult, members] = await Promise.all([
     read(DATASET, { from: dashboardFrom(today), to: today }),
@@ -256,7 +257,7 @@ export async function loadDashboard(
       .select("customer_id")
       .eq("organization_id", access.organizationId)
       .eq("volumetric", true),
-    access.isManager ? activeSellers(admin, access.organizationId) : [],
+    isManager ? activeSellers(admin, access.organizationId) : [],
   ]);
   if (flagsResult.error) {
     throw new ReportError(flagsResult.error.message);
@@ -276,13 +277,11 @@ export async function loadDashboard(
     volumetrico: volumetric.has(String(row.cliente_id)) ? 1 : 0,
   }));
 
-  const sellerId = access.isManager
-    ? (options.sellerId ?? null)
-    : access.userId;
+  const sellerId = isManager ? (options.sellerId ?? null) : access.userId;
   const sellerIds = sellerId ? [sellerId] : null;
   // El vendedor ya viene filtrado por su cartera; el gerente elige zona.
   const rows =
-    access.isManager && sellerId
+    isManager && sellerId
       ? allRows.filter((r) => String(r.vendedor_id ?? "") === sellerId)
       : allRows;
   const supplier = options.supplier?.trim() || null;
@@ -294,7 +293,7 @@ export async function loadDashboard(
     sellerIds,
     supplier,
   });
-  const sellers = access.isManager
+  const sellers = isManager
     ? [
         ...new Map(
           [...sellersFrom(allRows, goals, [...revenue.keys()]), ...members].map(
@@ -314,12 +313,12 @@ export async function loadDashboard(
   }
   return {
     ...dashboard,
-    isManager: access.isManager,
+    isManager,
     sellerId,
     hasGoals:
       scopedGoals.length > 0 || revenueTargetFor(revenue, sellerIds) !== null,
     zones:
-      access.isManager && !sellerId
+      isManager && !sellerId
         ? zoneSummary(allRows, {
             today,
             goals,
@@ -334,11 +333,9 @@ export async function loadDashboard(
         : null,
     sellers,
     options: optionsFrom(loaded.rows),
-    goals: access.isManager ? goals : scopedGoals,
+    goals: isManager ? goals : scopedGoals,
     revenueGoals: Object.fromEntries(
-      access.isManager
-        ? revenue
-        : [...revenue].filter(([id]) => id === access.userId)
+      isManager ? revenue : [...revenue].filter(([id]) => id === access.userId)
     ),
     notes,
   };
