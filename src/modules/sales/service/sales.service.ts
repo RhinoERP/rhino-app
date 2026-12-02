@@ -67,6 +67,13 @@ import {
   computeReceivableDueDateFromDispatch,
 } from "../utils/date";
 import { computeAverageQuantityPerUnit } from "../utils/quantity-per-unit";
+import { hasSalesConfirmPermission } from "../utils/sales-confirm-permission";
+import { hasSalesPriceEditPermission } from "../utils/sales-price-edit-permission";
+import { capturePreSaleCreationSnapshot } from "./pre-sale-creation-snapshot.service";
+import {
+  assertPreSaleItemPrices,
+  getPreSaleReferencePrices,
+} from "./pre-sale-price-guard";
 import { getSaleStockOriginLedger } from "./sale-stock-origin.service";
 import { applySalesDateFilters } from "./sales-filters";
 import {
@@ -132,6 +139,8 @@ export type SalesSeller = {
 
 export type SalesOrderAccess = {
   canManage: boolean;
+  canConfirm: boolean;
+  canEditUnitPrice: boolean;
   canViewAll: boolean;
 };
 
@@ -148,6 +157,8 @@ export type SalesAccessContext = {
   scope: SalesReadScope;
   canRead: boolean;
   canManage: boolean;
+  canConfirm: boolean;
+  canEditUnitPrice: boolean;
   canManageAll: boolean;
   canViewAll: boolean;
   isOrganizationAdmin: boolean;
@@ -376,6 +387,7 @@ export type SalesOrderItemDetail = {
   sku: string;
   brand?: string | null;
   quantity: number;
+  unitQuantity?: number | null;
   weightQuantity: number | null;
   unitPrice: number;
   basePrice: number;
@@ -760,6 +772,8 @@ async function resolveSalesAccessContext(
     scope: canViewAll ? "all" : "own",
     canRead,
     canManage: canManageSales(permissions),
+    canConfirm: hasSalesConfirmPermission(permissions),
+    canEditUnitPrice: hasSalesPriceEditPermission(permissions),
     canManageAll,
     canViewAll,
     isOrganizationAdmin,
@@ -800,6 +814,16 @@ function assertCanManageSale(
   }
 }
 
+function assertCanConfirmSale(
+  accessContext: SalesAccessContext,
+  saleUserId: string | null
+) {
+  assertCanManageSale(accessContext, saleUserId);
+  if (!accessContext.canConfirm) {
+    throw new Error("No tienes permiso para confirmar preventas");
+  }
+}
+
 function assertCanAssignSeller(
   accessContext: SalesAccessContext,
   sellerId: string | null
@@ -821,13 +845,16 @@ function buildSalesOrderAccess(
   saleUserId: string | null,
   accessContext: SalesAccessContext
 ): SalesOrderAccess {
+  const canManage =
+    accessContext.isOrganizationAdmin ||
+    accessContext.canManageAll ||
+    (accessContext.canManage &&
+      Boolean(accessContext.userId) &&
+      saleUserId === accessContext.userId);
   return {
-    canManage:
-      accessContext.isOrganizationAdmin ||
-      accessContext.canManageAll ||
-      (accessContext.canManage &&
-        Boolean(accessContext.userId) &&
-        saleUserId === accessContext.userId),
+    canManage,
+    canConfirm: canManage && accessContext.canConfirm,
+    canEditUnitPrice: canManage && accessContext.canEditUnitPrice,
     canViewAll: accessContext.canViewAll,
   };
 }
@@ -1747,6 +1774,63 @@ export async function getSaleProducts(
       hasVariants: settings?.hasVariants ?? false,
       taxes: productTaxes.get(productId) ?? [],
     };
+  });
+}
+
+async function assertCanUsePreSalePrices(params: {
+  supabase: SupabaseServerClient;
+  orgSlug: string;
+  orgId: string;
+  customerId: string;
+  priceLevelId?: string | null;
+  saleId?: string;
+  items: Array<{
+    id?: string | null;
+    productId?: string | null;
+    unitPrice: number;
+    basePrice?: number | null;
+  }>;
+}): Promise<void> {
+  const storedItems = params.saleId
+    ? await params.supabase
+        .from("sales_order_items")
+        .select("id, product_id, unit_price, base_price")
+        .eq("organization_id", params.orgId)
+        .eq("sales_order_id", params.saleId)
+    : { data: [], error: null };
+  if (storedItems.error) {
+    throw new Error(
+      `No se pudieron verificar los precios: ${storedItems.error.message}`
+    );
+  }
+  const storedById = new Map(
+    (storedItems.data ?? []).map((item) => [item.id, item])
+  );
+  const hasNewProducts = params.items.some(
+    (item) =>
+      item.productId &&
+      storedById.get(item.id ?? "")?.product_id !== item.productId
+  );
+  const products = hasNewProducts ? await getSaleProducts(params.orgSlug) : [];
+  let prices = new Map<string, number>();
+  if (hasNewProducts) {
+    prices = params.saleId
+      ? new Map(products.map((product) => [product.id, product.price]))
+      : await getPreSaleReferencePrices({
+          supabase: params.supabase,
+          orgSlug: params.orgSlug,
+          organizationId: params.orgId,
+          customerId: params.customerId,
+          priceLevelId: params.priceLevelId,
+          products,
+        });
+  }
+  assertPreSaleItemPrices({
+    items: params.items,
+    products,
+    prices,
+    storedItems: storedItems.data ?? [],
+    mode: params.saleId ? "detail" : "creation",
   });
 }
 
@@ -2803,6 +2887,7 @@ export async function getSalesOrderById(
       sku: isAdjustment ? "AJUSTE" : (product.sku ?? ""),
       brand: isAdjustment ? null : (product.brand ?? null),
       quantity: item.quantity ?? 0,
+      unitQuantity: item.unit_quantity ?? null,
       weightQuantity,
       unitPrice:
         unitOfMeasure === "CAJA"
@@ -2931,8 +3016,10 @@ export async function createPreSaleOrder(
   }
 
   const supabase = trustedExecution?.supabase ?? (await createClient());
-  if (!trustedExecution) {
-    const accessContext = await resolveSalesAccessContext(supabase, orgSlug);
+  const accessContext = trustedExecution
+    ? null
+    : await resolveSalesAccessContext(supabase, orgSlug);
+  if (accessContext) {
     assertCanManageSales(accessContext);
     const resolvedSellerId = sellerId || (await getCurrentUserId(supabase));
     assertCanAssignSeller(accessContext, resolvedSellerId);
@@ -2946,6 +3033,17 @@ export async function createPreSaleOrder(
   );
   if (!items.length) {
     throw new Error("Agrega al menos un ítem a la preventa");
+  }
+
+  if (accessContext && !accessContext.canEditUnitPrice) {
+    await assertCanUsePreSalePrices({
+      supabase,
+      orgSlug,
+      orgId: org.id,
+      customerId,
+      priceLevelId: input.priceLevelId,
+      items,
+    });
   }
 
   const subTotalAmount = items.reduce((total, item) => {
@@ -3187,6 +3285,15 @@ export async function createPreSaleOrder(
 
       throw error;
     }
+  }
+
+  try {
+    await capturePreSaleCreationSnapshot(supabase, org.id, saleOrderId);
+  } catch (snapshotError) {
+    console.warn(
+      "No se pudo conservar el original de la preventa",
+      snapshotError
+    );
   }
 
   return saleOrderId;
@@ -4202,7 +4309,7 @@ export async function validateStockBeforeSaleConfirmation(
   if (error || !sale) {
     throw new Error("Venta no encontrada");
   }
-  assertCanManageSale(accessContext, sale.user_id ?? null);
+  assertCanConfirmSale(accessContext, sale.user_id ?? null);
   if (sale.status !== "DRAFT" && sale.status !== "INCOMPLETE") {
     throw new Error(
       "Solo las preventas en borrador o incompletas pueden confirmarse"
@@ -4322,7 +4429,17 @@ export async function confirmSaleOrder(
     throw new Error("Venta no encontrada");
   }
 
-  assertCanManageSale(accessContext, existingSale.user_id ?? null);
+  assertCanConfirmSale(accessContext, existingSale.user_id ?? null);
+  if (!accessContext.canEditUnitPrice) {
+    await assertCanUsePreSalePrices({
+      supabase,
+      orgSlug,
+      orgId: org.id,
+      customerId,
+      saleId,
+      items: input.items,
+    });
+  }
   const items = normalizeConfirmItems(
     await resolveSaleUnits(supabase, org.id, input.items)
   );
@@ -7087,6 +7204,33 @@ async function resolveSaleUpdateUnits(
   };
 }
 
+async function assertCanUpdatePreSalePrices(params: {
+  supabase: SupabaseServerClient;
+  orgSlug: string;
+  orgId: string;
+  saleId: string;
+  input: UpdateSaleOrderInput;
+  accessContext: SalesAccessContext;
+  existingSale: Awaited<ReturnType<typeof validateSaleForUpdate>>;
+}): Promise<void> {
+  if (!params.input.items || params.accessContext.canEditUnitPrice) {
+    return;
+  }
+  const customerId = params.input.customerId ?? params.existingSale.customerId;
+  if (!customerId) {
+    throw new Error("El cliente es requerido para verificar los precios");
+  }
+  await assertCanUsePreSalePrices({
+    supabase: params.supabase,
+    orgSlug: params.orgSlug,
+    orgId: params.orgId,
+    customerId,
+    priceLevelId: params.input.priceLevelId,
+    saleId: params.saleId,
+    items: params.input.items,
+  });
+}
+
 export async function updateSaleOrder(
   request: UpdateSaleOrderInput
 ): Promise<SalesOrder> {
@@ -7111,6 +7255,15 @@ export async function updateSaleOrder(
 
   const existingSale = await validateSaleForUpdate(supabase, org.id, saleId);
   assertCanManageSale(accessContext, existingSale.userId);
+  await assertCanUpdatePreSalePrices({
+    supabase,
+    orgSlug,
+    orgId: org.id,
+    saleId,
+    input,
+    accessContext,
+    existingSale,
+  });
   assertSaleRateUpdate(existingSale, input);
   await applySaleWarehouseUpdate(orgSlug, existingSale, input);
   await assertEditedItemsIncludeExtras(supabase, org.id, saleId, input.items);

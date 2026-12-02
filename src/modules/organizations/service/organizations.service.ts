@@ -562,7 +562,6 @@ export async function resolveUserRedirect(): Promise<string> {
       details: membershipsError.details,
       hint: membershipsError.hint,
     });
-
     throw new Error(
       `Error fetching user organizations: ${membershipsError.message}`
     );

@@ -43,6 +43,12 @@ vi.mock("@/lib/supabase/session-client", () => ({
   openLoginForCurrentPage: vi.fn(),
 }));
 vi.mock("@/components/ui/calendar", () => ({ Calendar: () => null }));
+vi.mock(
+  "@/modules/collections/actions/download-open-receivables-pdf.action",
+  () => ({
+    downloadOpenReceivablesPdfAction: vi.fn(),
+  })
+);
 vi.mock("@/components/ui/popover", () => {
   const Container = ({ children }: { children: ReactNode }) => children;
   return {

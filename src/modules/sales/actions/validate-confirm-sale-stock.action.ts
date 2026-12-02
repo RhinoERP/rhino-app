@@ -7,7 +7,7 @@ import type { ConfirmSaleOrderInput } from "../types";
 export async function validateConfirmSaleStockAction(
   input: ConfirmSaleOrderInput
 ): Promise<{ success: true } | { success: false; error: string }> {
-  await ensure("sales.manage", input.orgSlug);
+  await ensure("sales.confirm", input.orgSlug);
   try {
     await validateStockBeforeSaleConfirmation(input);
     return { success: true };
