@@ -1,18 +1,26 @@
 "use client";
 
-import { EyeIcon, EyeSlashIcon } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
+import {
+  hasProgressLayoutChanges,
+  ProgressLayoutEditor,
+} from "@/components/seller-progress/progress-layout-editor";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   KPI_FIELDS,
   KPI_LABELS,
   type KpiField,
   type KpiValues,
-  type ProgressWidget,
 } from "@/modules/seller-progress/progress";
 import {
   saveProgressGoalAction,
@@ -105,6 +113,8 @@ function SellerCard({
   visible,
   brands,
   configuredBrands,
+  onSaved,
+  onSavingChange,
 }: {
   row: SellerProgressRow;
   snapshot: SellerProgressSnapshot;
@@ -112,6 +122,8 @@ function SellerCard({
   visible: KpiField[];
   brands: string[];
   configuredBrands: string[];
+  onSaved?: () => void;
+  onSavingChange?: (saving: boolean) => void;
 }) {
   const [targets, setTargets] = useState<KpiValues>(row.targets);
   const [brandTargets, setBrandTargets] = useState(row.brandTargets);
@@ -210,24 +222,31 @@ function SellerCard({
               disabled={pending}
               onClick={() => {
                 setMessage("");
+                onSavingChange?.(true);
                 startTransition(async () => {
-                  const result = await saveProgressGoalAction({
-                    orgSlug,
-                    sellerId: row.sellerId,
-                    month: snapshot.month,
-                    targets,
-                    brandTargets: Object.fromEntries(
-                      configuredBrands.map((brand) => [
-                        brand,
-                        brandTargets[brand] ?? 0,
-                      ])
-                    ),
-                  });
-                  setMessage(
-                    result.ok
-                      ? "Objetivos guardados."
-                      : (result.error ?? "No se pudieron guardar.")
-                  );
+                  try {
+                    const result = await saveProgressGoalAction({
+                      orgSlug,
+                      sellerId: row.sellerId,
+                      month: snapshot.month,
+                      targets,
+                      brandTargets: Object.fromEntries(
+                        configuredBrands.map((brand) => [
+                          brand,
+                          brandTargets[brand] ?? 0,
+                        ])
+                      ),
+                    });
+                    if (result.ok) {
+                      onSaved?.();
+                    } else {
+                      setMessage(result.error ?? "No se pudieron guardar.");
+                    }
+                  } catch {
+                    setMessage("No se pudieron guardar los objetivos.");
+                  } finally {
+                    onSavingChange?.(false);
+                  }
                 });
               }}
               type="button"
@@ -243,6 +262,104 @@ function SellerCard({
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function AdminGoalsPicker({
+  snapshot,
+  orgSlug,
+  periodLabel,
+  visible,
+  visibleBrands,
+  configuredBrands,
+  onSaved,
+}: {
+  snapshot: SellerProgressSnapshot;
+  orgSlug: string;
+  periodLabel: string;
+  visible: KpiField[];
+  visibleBrands: string[];
+  configuredBrands: string[];
+  onSaved: () => void;
+}) {
+  const [selectedSellerId, setSelectedSellerId] = useState("");
+  const [savedGoalsMessage, setSavedGoalsMessage] = useState("");
+  const [savingGoals, setSavingGoals] = useState(false);
+  const selectedSeller = snapshot.rows.find(
+    (row) => row.sellerId === selectedSellerId
+  );
+
+  if (snapshot.rows.length === 0) {
+    return <p>No hay vendedores activos.</p>;
+  }
+
+  return (
+    <>
+      <Card>
+        <CardHeader>
+          <CardTitle>Objetivos individuales · {periodLabel}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <label className="text-sm" htmlFor="seller-progress-goal-person">
+            Elegí a quién cargar objetivos
+          </label>
+          <Select
+            disabled={savingGoals}
+            onValueChange={(sellerId) => {
+              setSelectedSellerId(sellerId);
+              setSavedGoalsMessage("");
+            }}
+            value={selectedSellerId}
+          >
+            <SelectTrigger
+              className="mt-2 w-full sm:w-80"
+              id="seller-progress-goal-person"
+            >
+              <SelectValue placeholder="Seleccionar persona" />
+            </SelectTrigger>
+            <SelectContent>
+              {snapshot.rows.map((row) => (
+                <SelectItem key={row.sellerId} value={row.sellerId}>
+                  {row.sellerName}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="mt-2 text-muted-foreground text-sm">
+            Seleccioná una persona para ver y editar sus objetivos.
+          </p>
+        </CardContent>
+      </Card>
+      {savedGoalsMessage && (
+        <output
+          aria-live="polite"
+          className="block rounded-lg border p-3 text-sm"
+        >
+          {savedGoalsMessage}
+        </output>
+      )}
+      {selectedSeller && (
+        <SellerCard
+          brands={visibleBrands}
+          configuredBrands={configuredBrands}
+          key={`${snapshot.month}:${selectedSeller.sellerId}`}
+          onSaved={() => {
+            setSavedGoalsMessage(
+              `Objetivos de ${selectedSeller.sellerName} guardados.`
+            );
+            setSelectedSellerId((current) =>
+              current === selectedSeller.sellerId ? "" : current
+            );
+            onSaved();
+          }}
+          onSavingChange={setSavingGoals}
+          orgSlug={orgSlug}
+          row={selectedSeller}
+          snapshot={snapshot}
+          visible={visible}
+        />
+      )}
+    </>
   );
 }
 
@@ -265,6 +382,22 @@ export function ProgressPage({
     setHidden(snapshot.hiddenKpis);
     setBrands(snapshot.brands);
   }, [snapshot.hiddenKpis, snapshot.brands]);
+  const layoutChanged = hasProgressLayoutChanges(
+    hidden,
+    brands,
+    draftHidden,
+    draftBrands
+  );
+  const cancelLayout = () => {
+    setEditing(false);
+    setLayoutMessage("");
+  };
+  const toggleKpi = (key: (typeof snapshot.hiddenKpis)[number]) =>
+    setDraftHidden((current) =>
+      current.includes(key)
+        ? current.filter((item) => item !== key)
+        : [...current, key]
+    );
   const visible = KPI_FIELDS.filter((key) => !hidden.includes(key));
   const visibleBrands = hidden.includes("brandSales") ? [] : brands;
   const label = new Intl.DateTimeFormat("es-AR", {
@@ -324,42 +457,40 @@ export function ProgressPage({
           Disponible con conexión. La actividad de la PWA aparece al
           sincronizarse.
         </p>
-        <nav aria-label="Mes del progreso" className="mt-3 flex gap-4 text-sm">
-          <Link
-            className="text-primary underline"
-            href={`/org/${orgSlug}/mi-progreso`}
+        {!editing && (
+          <nav
+            aria-label="Mes del progreso"
+            className="mt-3 flex gap-4 text-sm"
           >
-            Mes actual
-          </Link>
-          <Link
-            className="text-primary underline"
-            href={`/org/${orgSlug}/mi-progreso?mes=${nextMonth}`}
-          >
-            Mes siguiente
-          </Link>
-        </nav>
+            <Link
+              className="text-primary underline"
+              href={`/org/${orgSlug}/mi-progreso`}
+            >
+              Mes actual
+            </Link>
+            <Link
+              className="text-primary underline"
+              href={`/org/${orgSlug}/mi-progreso?mes=${nextMonth}`}
+            >
+              Mes siguiente
+            </Link>
+          </nav>
+        )}
         {snapshot.isAdmin && (
-          <div className="mt-4 flex gap-2">
+          <div className="mt-4">
             {editing ? (
-              <>
-                <Button
-                  disabled={savingLayout}
-                  onClick={() => setEditing(false)}
-                  variant="outline"
-                >
-                  Cancelar
-                </Button>
-                <Button disabled={savingLayout} onClick={saveLayout}>
-                  {savingLayout ? "Guardando…" : "Guardar progreso"}
-                </Button>
-              </>
+              <p className="font-medium text-primary text-sm">
+                Editando diseño · las metas se gestionan fuera de este modo
+              </p>
             ) : (
               <Button
                 onClick={() => {
                   setDraftHidden(hidden);
                   setDraftBrands(brands);
+                  setLayoutMessage("");
                   setEditing(true);
                 }}
+                type="button"
                 variant="outline"
               >
                 Editar progreso
@@ -374,95 +505,36 @@ export function ProgressPage({
         )}
       </header>
       {snapshot.isAdmin && editing && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Indicadores visibles para los vendedores</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-muted-foreground text-sm">
-              Ocultar un indicador no modifica sus cálculos ni las metas
-              guardadas.
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {([...KPI_FIELDS, "brandSales"] as ProgressWidget[]).map(
-                (key) => {
-                  const isHidden = draftHidden.includes(key);
-                  const title =
-                    key === "brandSales" ? "Venta x marca" : KPI_LABELS[key];
-                  return (
-                    <div
-                      className={cn(
-                        "flex items-center justify-between gap-2 rounded-lg border p-3 text-sm",
-                        isHidden && "text-muted-foreground"
-                      )}
-                      key={key}
-                    >
-                      <span className={cn(isHidden && "opacity-50")}>
-                        {title}
-                      </span>
-                      <Button
-                        aria-label={`${isHidden ? "Mostrar" : "Ocultar"} ${title}`}
-                        onClick={() =>
-                          setDraftHidden((current) =>
-                            current.includes(key)
-                              ? current.filter((item) => item !== key)
-                              : [...current, key]
-                          )
-                        }
-                        size="sm"
-                        type="button"
-                        variant={isHidden ? "default" : "outline"}
-                      >
-                        {isHidden ? <EyeIcon /> : <EyeSlashIcon />}
-                        {isHidden ? "Mostrar" : "Ocultar"}
-                      </Button>
-                    </div>
-                  );
-                }
-              )}
-            </div>
-            <div>
-              <h3 className="font-medium text-sm">
-                Marcas con meta individual
-              </h3>
-              <div className="mt-2 grid max-h-48 gap-2 overflow-y-auto sm:grid-cols-2">
-                {snapshot.brandOptions.map((brand) => (
-                  <label
-                    className="flex items-center gap-2 text-sm"
-                    key={brand}
-                  >
-                    <input
-                      checked={draftBrands.includes(brand)}
-                      onChange={() =>
-                        setDraftBrands((current) =>
-                          current.includes(brand)
-                            ? current.filter((item) => item !== brand)
-                            : [...current, brand]
-                        )
-                      }
-                      type="checkbox"
-                    />
-                    {brand}
-                  </label>
-                ))}
-              </div>
-              {!snapshot.brandOptions.length && (
-                <p className="text-muted-foreground text-sm">
-                  No hay marcas cargadas en productos.
-                </p>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+        <ProgressLayoutEditor
+          brandOptions={snapshot.brandOptions}
+          brands={draftBrands}
+          changed={layoutChanged}
+          hidden={draftHidden}
+          onAddBrand={(brand) =>
+            setDraftBrands((current) =>
+              current.includes(brand) ? current : [...current, brand]
+            )
+          }
+          onCancel={cancelLayout}
+          onRemoveBrand={(brand) =>
+            setDraftBrands((current) =>
+              current.filter((item) => item !== brand)
+            )
+          }
+          onSave={saveLayout}
+          onToggle={toggleKpi}
+          preview={snapshot.rows[0]}
+          saving={savingLayout}
+        />
       )}
-      {!snapshot.goalsAvailable && (
+      {!(editing || snapshot.goalsAvailable) && (
         <output className="block rounded-lg border border-amber-500/50 bg-amber-500/10 p-4 text-sm">
           {snapshot.isAdmin
             ? "El avance se puede consultar, pero para asignar objetivos hay que aplicar las migraciones de progreso 20261127160000 y 20261127170000 en este entorno."
             : "El avance está disponible; los objetivos aún no están habilitados."}
         </output>
       )}
-      {snapshot.isAdmin && (
+      {snapshot.isAdmin && !editing && (
         <Card>
           <CardHeader>
             <CardTitle>Objetivos del equipo · {label}</CardTitle>
@@ -496,25 +568,37 @@ export function ProgressPage({
               </p>
             ))}
             <p className="text-muted-foreground">
-              Asigná y guardá las metas individuales debajo. Las metas del
-              equipo son su suma. Las metas anteriores a este cambio deben
-              definirse nuevamente.
+              Las metas del equipo son la suma de las metas individuales. Elegí
+              a quién cargar objetivos debajo. Las metas anteriores a este
+              cambio deben definirse nuevamente.
             </p>
           </CardContent>
         </Card>
       )}
-      {snapshot.rows.length === 0 && <p>No hay vendedores activos.</p>}
-      {snapshot.rows.map((row) => (
-        <SellerCard
-          brands={visibleBrands}
+      {snapshot.isAdmin && !editing && (
+        <AdminGoalsPicker
           configuredBrands={brands}
-          key={`${snapshot.month}:${row.sellerId}`}
+          key={snapshot.month}
+          onSaved={() => router.refresh()}
           orgSlug={orgSlug}
-          row={row}
+          periodLabel={label}
           snapshot={snapshot}
           visible={visible}
+          visibleBrands={visibleBrands}
         />
-      ))}
+      )}
+      {!(snapshot.isAdmin || editing) &&
+        snapshot.rows.map((row) => (
+          <SellerCard
+            brands={visibleBrands}
+            configuredBrands={brands}
+            key={`${snapshot.month}:${row.sellerId}`}
+            orgSlug={orgSlug}
+            row={row}
+            snapshot={snapshot}
+            visible={visible}
+          />
+        ))}
     </main>
   );
 }

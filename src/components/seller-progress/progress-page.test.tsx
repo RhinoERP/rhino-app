@@ -36,7 +36,7 @@ const snapshot: SellerProgressSnapshot = {
 };
 
 describe("KPI de progreso", () => {
-  it("muestra los KPI y objetivos editables para el administrador", () => {
+  it("muestra al administrador el selector sin abrir todas las fichas de objetivos", () => {
     const html = renderToStaticMarkup(
       <ProgressPage orgSlug="acme" snapshot={snapshot} />
     );
@@ -49,7 +49,10 @@ describe("KPI de progreso", () => {
     }
     expect(html).toContain("Clientes nuevos");
     expect(html).toContain("Venta x marca · Sol");
-    expect(html.match(/type="number"/g)).toHaveLength(10);
+    expect(html).toContain("Elegí a quién cargar objetivos");
+    expect(html).toContain("Seleccionar persona");
+    expect(html).not.toContain('type="number"');
+    expect(html).not.toContain("Guardar objetivos");
     expect(html).toContain("Editar progreso");
   });
 
@@ -61,6 +64,16 @@ describe("KPI de progreso", () => {
     expect(html).not.toContain('type="number"');
     expect(html).not.toContain("Guardar objetivos");
     expect(html).not.toContain("Editar progreso");
+    expect(html).not.toContain("Seleccionar persona");
+    expect(html).toContain("Ana");
+  });
+
+  it("no ofrece seleccionar vendedores cuando no hay miembros activos", () => {
+    const html = renderToStaticMarkup(
+      <ProgressPage orgSlug="acme" snapshot={{ ...snapshot, rows: [] }} />
+    );
+    expect(html).toContain("No hay vendedores activos.");
+    expect(html).not.toContain("Seleccionar persona");
   });
 
   it("no presenta al vendedor los indicadores ocultos ni las marcas ocultas", () => {
