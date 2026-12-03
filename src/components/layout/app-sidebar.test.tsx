@@ -58,10 +58,19 @@ const org = {
   production_enabled: false,
 } as Organization;
 
-function render(permissions: string[], organization = org) {
+function render(
+  permissions: string[],
+  organization = org,
+  sellerReportsEnabled = false
+) {
   auth.permissions = permissions;
   return renderToStaticMarkup(
-    <AppSidebar organizations={[organization]} orgSlug="demo" user={null} />
+    <AppSidebar
+      organizations={[organization]}
+      orgSlug="demo"
+      sellerReportsEnabled={sellerReportsEnabled}
+      user={null}
+    />
   );
 }
 
@@ -80,5 +89,18 @@ describe("mobile access menu", () => {
     expect(
       render(["pos.manage"], { ...org, pos_enabled: false })
     ).not.toContain('href="/org/demo/venta-directa"');
+  });
+
+  it("muestra Reportes a vendedores solo cuando la organización lo permite", () => {
+    expect(render(["sales.manage"])).not.toContain('href="/org/demo/reportes"');
+    expect(render(["sales.manage"], org, true)).toContain(
+      'href="/org/demo/reportes"'
+    );
+    expect(render(["customers.read"], org, true)).not.toContain(
+      'href="/org/demo/reportes"'
+    );
+    expect(render(["organization.admin"])).toContain(
+      'href="/org/demo/reportes"'
+    );
   });
 });

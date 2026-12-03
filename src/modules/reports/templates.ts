@@ -61,11 +61,12 @@ export const REPORT_TEMPLATES: ReportTemplate[] = [
     id: "top-clientes",
     group: "Ventas",
     title: "Mejores clientes",
-    description: "Los 20 clientes que más compraron en los últimos 90 días.",
+    description:
+      "Los 20 clientes que más compraron, con unidades y kg/lt vendidos.",
     spec: {
       dataset: "ventas",
       groupBy: "cliente",
-      measures: ["facturacion", "ventas", "ticket"],
+      measures: ["facturacion", "ventas", "ticket", "unidades", "kilos"],
       period: "ultimos_90",
       limit: 20,
       chart: "bar",

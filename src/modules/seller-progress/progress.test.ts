@@ -3,6 +3,7 @@ import {
   isIssuedInvoice,
   monthlySellerKpis,
   type SaleFact,
+  salesActivity,
   sellingSitesBySeller,
   soldUnits,
   type VisitFact,
@@ -157,5 +158,107 @@ describe("KPI del vendedor", () => {
     expect(soldUnits(7.5, "KG")).toBe(0);
     expect(soldUnits(4.25, "LT")).toBe(0);
     expect(soldUnits(8, "MT")).toBe(0);
+  });
+
+  it("calcula kg/lt, cajas completas, productos distintos, compradores y visitas sin duplicados", () => {
+    const metrics = salesActivity({
+      month,
+      sales: [
+        sale("s1", "ana", "c1", month),
+        sale("s2", "ana", "c1", month),
+        sale("s3", "ana", "c2", month),
+        sale("s4", "beto", "c2", month),
+        sale("draft", "ana", "c3", month, { status: "DRAFT" }),
+      ],
+      firstSales: new Map([
+        ["c1", { month: "2026-11", sellerId: "ana" }],
+        ["c2", { month: "2026-10", sellerId: "beto" }],
+        ["c3", { month: "2026-11", sellerId: "ana" }],
+      ]),
+      lines: [
+        {
+          saleId: "s1",
+          productId: "box",
+          quantity: 13,
+          unitQuantity: null,
+          subtotal: 100,
+          unit: "CAJA",
+          unitsPerBox: 6,
+          brand: "Sol",
+        },
+        {
+          saleId: "s1",
+          productId: "kg",
+          quantity: 2,
+          unitQuantity: 3.5,
+          subtotal: 30,
+          unit: "KG",
+          unitsPerBox: null,
+          brand: "Sol",
+        },
+        {
+          saleId: "s2",
+          productId: "box",
+          quantity: 6,
+          unitQuantity: null,
+          subtotal: 50,
+          unit: "CAJA",
+          unitsPerBox: 6,
+          brand: "Sol",
+        },
+        {
+          saleId: "s3",
+          productId: "lt",
+          quantity: 2,
+          unitQuantity: 4.25,
+          subtotal: 40,
+          unit: "LT",
+          unitsPerBox: null,
+          brand: "Río",
+        },
+        {
+          saleId: "s4",
+          productId: "box",
+          quantity: 6,
+          unitQuantity: null,
+          subtotal: 900,
+          unit: "CAJA",
+          unitsPerBox: 6,
+          brand: "Sol",
+        },
+        {
+          saleId: "draft",
+          productId: "extra",
+          quantity: 100,
+          unitQuantity: null,
+          subtotal: 900,
+          unit: "UN",
+          unitsPerBox: null,
+          brand: "Sol",
+        },
+      ],
+      visits: [
+        visit("v1", "ana", "c1", null),
+        visit("v2", "ana", "c1", null),
+        visit("v3", "ana", "c2", null, false),
+        visit("v4", "beto", "c2", null),
+      ],
+    });
+    expect(metrics.get("ana")?.metrics).toMatchObject({
+      units: 19,
+      kilos: 7.75,
+      boxes: 3,
+      newCustomers: 1,
+      buyingCustomers: 2,
+      products: 3,
+      visitedCustomers: 1,
+    });
+    expect(metrics.get("ana")?.brands).toEqual({ Sol: 180, Río: 40 });
+    expect(metrics.get("beto")?.metrics).toMatchObject({
+      units: 6,
+      boxes: 1,
+      newCustomers: 0,
+      visitedCustomers: 1,
+    });
   });
 });

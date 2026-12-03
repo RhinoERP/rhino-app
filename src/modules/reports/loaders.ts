@@ -2,7 +2,9 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { agingBucket, type FactRow } from "./aggregate";
+import { salesLineMeasures } from "./dashboard-measures";
 import type { DateRange } from "./periods";
+import { saleQuantitiesByOrder } from "./sales-quantities";
 
 /**
  * Generador de reportes · lectura de datos. Cada fuente devuelve filas planas
@@ -39,6 +41,7 @@ const PURCHASE_STATUSES = [
   "PARTIALLY_RECEIVED",
 ];
 const DAY = 10;
+const SALE_ID_BATCH = 200;
 
 type Page<T> = PromiseLike<{
   data: T[] | null;
@@ -79,6 +82,7 @@ type ProductInfo = {
   category: string | null;
   supplier: string | null;
   unit: string | null;
+  unitsPerBox: number | null;
   sku: string | null;
 };
 
@@ -177,12 +181,13 @@ class Lookups {
         category_id: string | null;
         supplier_id: string | null;
         unit_of_measure: string | null;
+        units_per_box: number | null;
         sku: string | null;
       }>((from, to) =>
         this.ctx.db
           .from("products")
           .select(
-            "id, name, brand, category_id, supplier_id, unit_of_measure, sku"
+            "id, name, brand, category_id, supplier_id, unit_of_measure, units_per_box, sku"
           )
           .eq("organization_id", this.ctx.organizationId)
           .order("id")
@@ -204,6 +209,8 @@ class Lookups {
             ? (suppliers.get(p.supplier_id) ?? null)
             : null,
           unit: p.unit_of_measure,
+          unitsPerBox:
+            p.units_per_box === null ? null : Number(p.units_per_box),
           sku: p.sku,
         },
       ])
@@ -263,6 +270,7 @@ function customerFields(
   return {
     cliente_id: customerId,
     cliente: info?.name ?? null,
+    vendedor_id: info?.sellerId ?? null,
     vendedor: info?.sellerId
       ? (members.get(info.sellerId) ?? "Sin asignar")
       : "Sin asignar",
@@ -279,6 +287,7 @@ function productFields(
   return {
     producto_id: productId,
     producto: info?.name ?? null,
+    unidad_medida: info?.unit ?? null,
     marca: info?.brand ?? null,
     categoria: info?.category ?? null,
     proveedor: info?.supplier ?? null,
@@ -340,10 +349,87 @@ const STATUS_TEXT: Record<string, string> = {
 type Loader = (
   ctx: LoaderContext,
   lookups: Lookups,
-  range: DateRange
+  range: DateRange,
+  measures?: string[]
 ) => Promise<LoadResult>;
 
-const loadVentas: Loader = async (ctx, lookups, range) => {
+async function saleQuantities(
+  ctx: LoaderContext,
+  orderIds: string[]
+): Promise<Map<string, { unidades: number; kilos: number }>> {
+  if (!orderIds.length) {
+    return new Map();
+  }
+  const items: {
+    saleId: string;
+    productId: string | null;
+    quantity: number;
+    unitQuantity: number | null;
+    isAdjustment: boolean;
+  }[] = [];
+  for (let index = 0; index < orderIds.length; index += SALE_ID_BATCH) {
+    const ids = orderIds.slice(index, index + SALE_ID_BATCH);
+    const { rows, truncated } = await fetchAll<Record<string, unknown>>(
+      (from, to) => {
+        let query = ctx.db
+          .from("sales_order_items")
+          .select(
+            "id, sales_order_id, product_id, quantity, unit_quantity, is_adjustment, sales_orders!inner(user_id)"
+          )
+          .eq("organization_id", ctx.organizationId)
+          .in("sales_order_id", ids);
+        if (ctx.restrictToUserId) {
+          query = query.eq("sales_orders.user_id", ctx.restrictToUserId);
+        }
+        return query.order("id").range(from, to);
+      }
+    );
+    if (truncated || items.length + rows.length > MAX_ROWS) {
+      throw new Error(
+        "Hay demasiadas líneas de venta para calcular todas las cantidades."
+      );
+    }
+    items.push(
+      ...rows.map((item) => ({
+        saleId: String(item.sales_order_id),
+        productId: item.product_id ? String(item.product_id) : null,
+        quantity: Number(item.quantity) || 0,
+        unitQuantity:
+          item.unit_quantity == null ? null : Number(item.unit_quantity) || 0,
+        isAdjustment: item.is_adjustment === true,
+      }))
+    );
+  }
+  const productIds = [
+    ...new Set(
+      items.flatMap((item) => (item.productId ? [item.productId] : []))
+    ),
+  ];
+  const units = new Map<string, string | null>();
+  for (let index = 0; index < productIds.length; index += SALE_ID_BATCH) {
+    const { rows, truncated } = await fetchAll<{
+      id: string;
+      unit_of_measure: string | null;
+    }>((from, to) =>
+      ctx.db
+        .from("products")
+        .select("id, unit_of_measure")
+        .eq("organization_id", ctx.organizationId)
+        .in("id", productIds.slice(index, index + SALE_ID_BATCH))
+        .order("id")
+        .range(from, to)
+    );
+    if (truncated) {
+      throw new Error("Hay demasiados productos para calcular las cantidades.");
+    }
+    for (const product of rows) {
+      units.set(product.id, product.unit_of_measure);
+    }
+  }
+  return saleQuantitiesByOrder(items, units);
+}
+
+const loadVentas: Loader = async (ctx, lookups, range, measures) => {
   const [orders, customers, members, warehouses] = await Promise.all([
     fetchAll<Record<string, unknown>>((from, to) => {
       let query = ctx.db
@@ -364,6 +450,14 @@ const loadVentas: Loader = async (ctx, lookups, range) => {
     lookups.memberMap(),
     lookups.warehouseMap(),
   ]);
+  const needsQuantities =
+    !measures || measures.includes("unidades") || measures.includes("kilos");
+  const quantities = needsQuantities
+    ? await saleQuantities(
+        ctx,
+        orders.rows.map((order) => String(order.id))
+      )
+    : new Map<string, { unidades: number; kilos: number }>();
   const rows: FactRow[] = [];
   for (const o of orders.rows) {
     const customer = customers.get(String(o.customer_id));
@@ -378,6 +472,8 @@ const loadVentas: Loader = async (ctx, lookups, range) => {
       deposito: warehouses.get(String(o.warehouse_id)) ?? null,
       estado: STATUS_TEXT[String(o.status)] ?? (o.status as string),
       total: toArs(o.total_amount, currency, rate),
+      unidades: quantities.get(String(o.id))?.unidades ?? 0,
+      kilos: quantities.get(String(o.id))?.kilos ?? 0,
       neto: toArs(o.sub_total ?? o.total_amount, currency, rate),
       impuestos: toArs(o.total_tax_amount, currency, rate),
       descuento: toArs(o.global_discount_amount, currency, rate),
@@ -417,6 +513,14 @@ const loadVentasProductos: Loader = async (ctx, lookups, range) => {
     const customer = customers.get(String(order.customer_id));
     const product = products.get(String(item.product_id));
     const byMeasure = product?.unit === "KG" || product?.unit === "LT";
+    const quantity = Number(item.quantity) || 0;
+    const measures = salesLineMeasures({
+      unit: product?.unit,
+      quantity,
+      unitQuantity:
+        item.unit_quantity == null ? null : Number(item.unit_quantity),
+      unitsPerBox: product?.unitsPerBox ?? null,
+    });
     const currency = order.currency as string;
     rows.push({
       fecha: String(order.sale_date).slice(0, DAY),
@@ -425,8 +529,10 @@ const loadVentasProductos: Loader = async (ctx, lookups, range) => {
       ...customerFields(customer, members, order.customer_id as string),
       deposito: warehouses.get(String(order.warehouse_id)) ?? null,
       importe: toArs(item.subtotal, currency, order.exchange_rate),
-      unidades: Number(item.quantity) || 0,
+      unidades: quantity,
       kilos: byMeasure ? Number(item.unit_quantity ?? item.quantity) || 0 : 0,
+      kilos_kg: measures.kilos,
+      cajas: measures.cajas,
       descuento: toArs(item.discount_amount, currency, order.exchange_rate),
     });
   }
@@ -864,11 +970,15 @@ const LOADERS: Record<string, Loader> = {
 /** Lee las filas de una fuente para un período (una sola vez por reporte). */
 export function createDatasetReader(ctx: LoaderContext) {
   const lookups = new Lookups(ctx);
-  return (datasetId: string, range: DateRange): Promise<LoadResult> => {
+  return (
+    datasetId: string,
+    range: DateRange,
+    measures?: string[]
+  ): Promise<LoadResult> => {
     const loader = LOADERS[datasetId];
     if (!loader) {
       throw new Error(`Fuente desconocida: ${datasetId}`);
     }
-    return loader(ctx, lookups, range);
+    return loader(ctx, lookups, range, measures);
   };
 }

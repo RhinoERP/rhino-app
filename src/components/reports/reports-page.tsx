@@ -48,17 +48,21 @@ import type { ReportResult } from "@/modules/reports/run-report";
 import { REPORT_TEMPLATES } from "@/modules/reports/templates";
 import { BuilderPanel } from "./builder-panel";
 import { ChartGlyph, GROUP_COLORS } from "./chart-glyph";
+import { DashboardView } from "./dashboard-view";
 import { ReportBody } from "./report-body";
 import { downloadCsv, downloadExcel } from "./report-format";
+import { downloadPdf } from "./report-pdf";
 
 const RUN_DELAY_MS = 350;
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: organiza la navegación, el constructor y los guardados en una sola vista
-export function ReportsPage({
+function ReportsBuilderPage({
   orgSlug,
+  orgName,
   isManager,
 }: {
   orgSlug: string;
+  orgName: string;
   isManager: boolean;
 }) {
   const [home, setHome] = useState<ReportsHome | null>(null);
@@ -74,6 +78,7 @@ export function ReportsPage({
   const [name, setName] = useState("");
   const [shared, setShared] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const requestId = useRef(0);
 
   useEffect(() => {
@@ -163,6 +168,20 @@ export function ReportsPage({
     setSavedId(undefined);
   };
 
+  const exportPdf = async (print = false) => {
+    if (!report) {
+      return;
+    }
+    setExporting(true);
+    try {
+      await downloadPdf(report, { orgName, insight: null, print });
+    } catch {
+      toast.error("No se pudo generar el PDF.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const save = async () => {
     if (!spec) {
       return;
@@ -233,7 +252,7 @@ export function ReportsPage({
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
-                    disabled={!report?.rows.length}
+                    disabled={!report?.rows.length || exporting}
                     size="sm"
                     variant="outline"
                   >
@@ -246,13 +265,16 @@ export function ReportsPage({
                   >
                     Excel (.xlsx)
                   </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => exportPdf()}>
+                    PDF con diseño
+                  </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => report && downloadCsv(report)}
                   >
                     CSV
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => window.print()}>
-                    <PrinterIcon /> Imprimir / PDF
+                  <DropdownMenuItem onClick={() => exportPdf(true)}>
+                    <PrinterIcon /> Imprimir PDF
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -466,6 +488,47 @@ export function ReportsPage({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+export function ReportsPage({
+  orgSlug,
+  orgName,
+  isManager,
+}: {
+  orgSlug: string;
+  orgName: string;
+  isManager: boolean;
+}) {
+  const [view, setView] = useState<"tablero" | "reportes">("tablero");
+  return (
+    <div className="space-y-5">
+      <nav aria-label="Secciones de reportes" className="flex flex-wrap gap-2">
+        <Button
+          aria-pressed={view === "tablero"}
+          onClick={() => setView("tablero")}
+          variant={view === "tablero" ? "default" : "outline"}
+        >
+          Tablero comercial
+        </Button>
+        <Button
+          aria-pressed={view === "reportes"}
+          onClick={() => setView("reportes")}
+          variant={view === "reportes" ? "default" : "outline"}
+        >
+          Reportes
+        </Button>
+      </nav>
+      {view === "tablero" ? (
+        <DashboardView orgSlug={orgSlug} />
+      ) : (
+        <ReportsBuilderPage
+          isManager={isManager}
+          orgName={orgName}
+          orgSlug={orgSlug}
+        />
+      )}
     </div>
   );
 }
