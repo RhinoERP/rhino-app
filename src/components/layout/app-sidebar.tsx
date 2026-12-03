@@ -34,12 +34,14 @@ import {
   SidebarFooter,
   SidebarHeader,
 } from "@/components/ui/sidebar";
+import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
 import type { Organization } from "@/modules/organizations/types";
 import {
   isOrganizationModuleEnabled,
   type OrganizationModule,
 } from "@/modules/organizations/utils/module-flags";
 import { READ_PERMISSIONS } from "@/modules/organizations/utils/permission-groups";
+import { LOT_COST_READ_PERMISSIONS } from "@/modules/purchases/lot-costs/access";
 import { AppLogo } from "./app-logo";
 import { NavMain } from "./nav-main";
 import { OrganizationSwitcher } from "./organization-switcher";
@@ -99,6 +101,10 @@ function isNavItemAvailable(
 
 export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
   const { can } = usePermissions();
+  const isAdmin = can("organization.admin");
+  const canReadCosts =
+    isAdmin || LOT_COST_READ_PERMISSIONS.some((permission) => can(permission));
+  const { data: settings } = useOrgSettings(orgSlug, canReadCosts);
   const currentOrganization = organizations.find((org) => org.slug === orgSlug);
 
   const navCategories: NavCategory[] = [
@@ -430,6 +436,16 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
           icon: <ListBulletsIcon weight="duotone" />,
           requiredPermission: READ_PERMISSIONS.pricelists,
         },
+        ...(canReadCosts && settings?.lot_cost_tracking_enabled
+          ? [
+              {
+                title: "Consolidado de costos",
+                url: `/org/${orgSlug}/precios/consolidado-costos`,
+                icon: <ChartLineUpIcon weight="duotone" />,
+                requiredPermission: LOT_COST_READ_PERMISSIONS,
+              },
+            ]
+          : []),
         {
           title: "Venta mayorista",
           url: `/org/${orgSlug}/precios/venta-mayorista`,
@@ -522,8 +538,6 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
   ];
 
   // Filter categories and items based on permissions
-  const isAdmin = can("organization.admin");
-
   function canShowItem(item: NavItem): boolean {
     if (item.comingSoon) {
       return true;

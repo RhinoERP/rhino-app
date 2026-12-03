@@ -155,3 +155,17 @@ describe("organization case units setting", () => {
     expect(updated.sales_default_payment_method).toBe("qr");
   });
 });
+
+describe("organization lot cost tracking setting", () => {
+  it("requires explicit opt-in and preserves it when discounts change", () => {
+    expect(OrgSettingsSchema.parse({}).lot_cost_tracking_enabled).toBe(false);
+    const enabled = OrgSettingsSchema.parse({
+      lot_cost_tracking_enabled: true,
+    });
+    const updated = OrgSettingsSchema.parse({
+      ...enabled,
+      purchase_discounts_enabled: true,
+    });
+    expect(updated.lot_cost_tracking_enabled).toBe(true);
+  });
+});

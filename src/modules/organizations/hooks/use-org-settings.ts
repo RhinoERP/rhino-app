@@ -6,9 +6,10 @@ import type { OrgSettings } from "../service/org-settings.service";
 const orgSettingsQueryKey = (orgSlug: string) =>
   ["org", orgSlug, "settings"] as const;
 
-export function useOrgSettings(orgSlug: string) {
+export function useOrgSettings(orgSlug: string, enabled = true) {
   return useQuery<OrgSettings>({
     queryKey: orgSettingsQueryKey(orgSlug),
+    enabled,
     queryFn: async () => {
       const res = await fetch(`/api/org/${orgSlug}/settings`);
       if (!res.ok) {
