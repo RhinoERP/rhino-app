@@ -429,3 +429,94 @@ export function ZonesTable({
     </div>
   );
 }
+
+export type CounterView = {
+  total: number;
+  tickets: number;
+  avgTicket: number;
+  previousTotal: number;
+  previousTickets: number;
+  top: { name: string; total: number; quantity: number }[];
+};
+
+function changeText(
+  current: number,
+  previous: number
+): {
+  text: string;
+  tone: string;
+} | null {
+  if (!previous) {
+    return null;
+  }
+  const change = ((current - previous) / previous) * 100;
+  return {
+    text: `${change >= 0 ? "+" : ""}${Math.round(change)}% vs. mismos días del mes pasado`,
+    tone:
+      change >= 0
+        ? "text-emerald-700 dark:text-emerald-400"
+        : "text-rose-700 dark:text-rose-400",
+  };
+}
+
+function CounterStat({
+  label,
+  value,
+  change,
+}: {
+  label: string;
+  value: string;
+  change: ReturnType<typeof changeText>;
+}) {
+  return (
+    <div>
+      <p className="text-muted-foreground text-sm">{label}</p>
+      <p className="font-semibold text-xl tabular-nums">{value}</p>
+      {change ? (
+        <p className={cn("text-xs", change.tone)}>{change.text}</p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Venta en mostrador del mes (caja). */
+export function CounterPanel({ counter }: { counter: CounterView }) {
+  const previousAvg = counter.previousTickets
+    ? counter.previousTotal / counter.previousTickets
+    : 0;
+  return (
+    <div className="grid gap-4 md:grid-cols-[1fr_1fr]">
+      <div className="grid grid-cols-3 gap-3">
+        <CounterStat
+          change={changeText(counter.total, counter.previousTotal)}
+          label="Vendido"
+          value={fmtMoney(counter.total)}
+        />
+        <CounterStat
+          change={changeText(counter.tickets, counter.previousTickets)}
+          label="Tickets"
+          value={fmtUnits(counter.tickets)}
+        />
+        <CounterStat
+          change={changeText(counter.avgTicket, previousAvg)}
+          label="Ticket promedio"
+          value={formatValue(counter.avgTicket, "money")}
+        />
+      </div>
+      {counter.top.length ? (
+        <ol className="space-y-1 text-sm">
+          {counter.top.map((p, i) => (
+            <li className="flex justify-between gap-2" key={p.name}>
+              <span className="truncate">
+                {i + 1}. {p.name}
+              </span>
+              <span className="shrink-0 text-muted-foreground tabular-nums">
+                {fmtMoney(p.total)}
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+    </div>
+  );
+}

@@ -292,6 +292,11 @@ export const DATASETS: Dataset[] = [
     dimensions: [
       FECHA,
       DIA_SEMANA,
+      { key: "hora", label: "Hora" },
+      { key: "caja", label: "Caja" },
+      { key: "cajero", label: "Cajero" },
+      { key: "medio_pago", label: "Medio de pago" },
+      { key: "cliente", label: "Cliente" },
       { key: "comprobante", label: "Comprobante" },
     ],
     measures: [
@@ -316,6 +321,43 @@ export const DATASETS: Dataset[] = [
     ],
     defaultGroupBy: "fecha",
     defaultMeasures: ["total", "tickets"],
+  },
+  {
+    id: "mostrador_productos",
+    managerOnly: true,
+    label: "Mostrador por producto",
+    group: "Ventas",
+    description:
+      "Qué se vende en la caja: productos, categorías, marcas y proveedores.",
+    permissions: ["pos.read", "pos.manage"],
+    dated: true,
+    dateLabel: "Fecha del ticket",
+    sellerScoped: false,
+    dimensions: [
+      FECHA,
+      DIA_SEMANA,
+      { key: "hora", label: "Hora" },
+      { key: "producto", label: "Producto" },
+      { key: "categoria", label: "Categoría" },
+      { key: "marca", label: "Marca" },
+      { key: "proveedor", label: "Proveedor" },
+    ],
+    measures: [
+      {
+        key: "total",
+        label: "Total vendido",
+        format: "money",
+        agg: sum("total"),
+      },
+      {
+        key: "cantidad",
+        label: "Cantidad",
+        format: "decimal",
+        agg: sum("cantidad"),
+      },
+    ],
+    defaultGroupBy: "producto",
+    defaultMeasures: ["total", "cantidad"],
   },
   {
     id: "clientes",

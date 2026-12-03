@@ -31,6 +31,7 @@ import { BuyersPanel } from "./buyers-panel";
 import { DashboardGoalsDialog } from "./dashboard-goals-dialog";
 import {
   CategoryList,
+  CounterPanel,
   EvolutionChart,
   fmtMoney,
   fmtUnits,
@@ -381,6 +382,17 @@ export function DashboardView() {
         rayita en cada barra marca dónde deberías estar hoy. Los clientes
         volumétricos suman a la facturación, no a unidades ni puntos de venta.
       </p>
+
+      {data.counter ? (
+        <SectionCard
+          description="este mes contra los mismos días del mes pasado, y lo más vendido"
+          title="Mostrador"
+        >
+          <div className="px-4 pb-4">
+            <CounterPanel counter={data.counter} />
+          </div>
+        </SectionCard>
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <SectionCard

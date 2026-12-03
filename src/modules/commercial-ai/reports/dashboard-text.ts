@@ -158,3 +158,30 @@ export function zonesToWhatsApp(
   }
   return lines.join("\n");
 }
+
+/** Mostrador del mes (para el gerente). */
+export function counterToWhatsApp(counter: {
+  total: number;
+  tickets: number;
+  avgTicket: number;
+  previousTotal: number;
+  top: { name: string; total: number }[];
+}): string {
+  const change = counter.previousTotal
+    ? ` (${counter.total >= counter.previousTotal ? "+" : ""}${Math.round(((counter.total - counter.previousTotal) / counter.previousTotal) * 100)}% vs. mes pasado)`
+    : "";
+  const lines = [
+    "🏪 *Mostrador del mes*",
+    `Vendido: *${money(counter.total)}*${change}`,
+    `Tickets: ${units(counter.tickets)} · promedio ${formatValue(counter.avgTicket, "money")}`,
+  ];
+  if (counter.top.length) {
+    lines.push(
+      `Lo más vendido: ${counter.top
+        .slice(0, 3)
+        .map((p) => p.name)
+        .join(", ")}`
+    );
+  }
+  return lines.join("\n");
+}

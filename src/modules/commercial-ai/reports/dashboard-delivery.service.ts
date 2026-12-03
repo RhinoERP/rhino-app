@@ -4,7 +4,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin-client";
 import { getCreditStatus } from "../service/usage.service";
 import { loadDashboard } from "./dashboard.service";
-import { dashboardToWhatsApp, zonesToWhatsApp } from "./dashboard-text";
+import {
+  counterToWhatsApp,
+  dashboardToWhatsApp,
+  zonesToWhatsApp,
+} from "./dashboard-text";
 import {
   appLink,
   type DeliveryOutcome,
@@ -74,6 +78,9 @@ export async function deliverDashboard(
       link: data.zones?.length ? null : link,
     }),
   ];
+  if (data.counter) {
+    parts.push(counterToWhatsApp(data.counter));
+  }
   if (data.zones?.length) {
     parts.push(zonesToWhatsApp(data.zones, { today: data.today, link }));
   }

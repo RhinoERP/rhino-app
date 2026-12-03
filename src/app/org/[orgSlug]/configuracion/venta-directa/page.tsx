@@ -1,6 +1,7 @@
 import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
 import { DirectSaleConfigForm } from "@/components/configuration/direct-sale-config-form";
 import { DirectSaleSpecificPricesCard } from "@/components/configuration/direct-sale-specific-prices-card";
+import { PosCheckoutSettingsCard } from "@/components/configuration/pos-checkout-settings-card";
 import { getQueryClient } from "@/lib/get-query-client";
 import { getDirectSaleTemplateProductsByOrgSlug } from "@/modules/inventory/service/inventory.service";
 import { getDirectSaleConfigByOrgSlug } from "@/modules/organizations/service/organizations.service";
@@ -38,6 +39,10 @@ export default async function DirectSaleConfigPage({
         <div className="space-y-6">
           <DirectSaleConfigForm initialConfig={config} orgSlug={orgSlug} />
           <DirectSaleSpecificPricesCard
+            orgSlug={orgSlug}
+            products={templateProducts}
+          />
+          <PosCheckoutSettingsCard
             orgSlug={orgSlug}
             products={templateProducts}
           />

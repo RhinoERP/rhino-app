@@ -498,30 +498,181 @@ const loadNotasCredito: Loader = async (ctx, lookups, range) => {
   return { rows, truncated: notes.truncated, notes: [] };
 };
 
-const loadMostrador: Loader = async (ctx, _lookups, range) => {
+const PAYMENT_LABELS: Record<string, string> = {
+  efectivo: "Efectivo",
+  tarjeta_de_credito: "Tarjeta de crédito",
+  tarjeta_de_debito: "Tarjeta de débito",
+  transferencia: "Transferencia",
+  qr: "QR",
+  cheque: "Cheque",
+  deposito: "Depósito",
+  "e-cheq": "E-Cheq",
+  cuenta_corriente: "Cuenta corriente",
+};
+
+const AR_HOUR = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Argentina/Buenos_Aires",
+  hour: "2-digit",
+  hourCycle: "h23",
+});
+
+const INACTIVE_TICKET = ["CANCELLED", "VOIDED", "RETURNED"];
+
+/** "09 h" según la hora argentina del ticket. */
+function ticketHour(saleDate: unknown): string | null {
+  const date = new Date(String(saleDate ?? ""));
+  return Number.isNaN(date.getTime()) ? null : `${AR_HOUR.format(date)} h`;
+}
+
+/** Caja (terminal) de cada sesión de caja. */
+async function sessionRegisters(
+  ctx: LoaderContext,
+  sessionIds: string[]
+): Promise<Map<string, string>> {
+  if (!sessionIds.length) {
+    return new Map();
+  }
+  const [{ data: sessions }, { data: terminals }] = await Promise.all([
+    ctx.db
+      .from("pos_sessions")
+      .select("id, terminal_id")
+      .eq("organization_id", ctx.organizationId)
+      .in("id", sessionIds.slice(0, 1000)),
+    ctx.db
+      .from("pos_terminals")
+      .select("id, name, cash_register_number")
+      .eq("organization_id", ctx.organizationId),
+  ]);
+  const terminalName = new Map(
+    (
+      (terminals ?? []) as {
+        id: string;
+        name: string;
+        cash_register_number: number | null;
+      }[]
+    ).map((t) => [
+      t.id,
+      t.cash_register_number
+        ? `Caja ${t.cash_register_number} · ${t.name}`
+        : t.name,
+    ])
+  );
+  return new Map(
+    ((sessions ?? []) as { id: string; terminal_id: string }[]).map((s) => [
+      s.id,
+      terminalName.get(s.terminal_id) ?? "Caja",
+    ])
+  );
+}
+
+/** Medio de pago principal (el de mayor importe) de cada ticket. */
+async function mainPayments(
+  ctx: LoaderContext,
+  saleIds: string[]
+): Promise<Map<string, string>> {
+  const best = new Map<string, { method: string; amount: number }>();
+  for (let i = 0; i < saleIds.length; i += 500) {
+    const { data } = await ctx.db
+      .from("pos_payments")
+      .select("pos_sale_id, payment_method, amount")
+      .in("pos_sale_id", saleIds.slice(i, i + 500));
+    for (const p of (data ?? []) as {
+      pos_sale_id: string;
+      payment_method: string;
+      amount: number;
+    }[]) {
+      const current = best.get(p.pos_sale_id);
+      if (!current || Number(p.amount) > current.amount) {
+        best.set(p.pos_sale_id, {
+          method: PAYMENT_LABELS[p.payment_method] ?? p.payment_method,
+          amount: Number(p.amount) || 0,
+        });
+      }
+    }
+  }
+  return new Map([...best].map(([id, v]) => [id, v.method]));
+}
+
+const loadMostrador: Loader = async (ctx, lookups, range) => {
   const tickets = await fetchAll<Record<string, unknown>>((from, to) =>
     ctx.db
       .from("pos_sales")
-      .select("id, sale_date, total_amount, status, invoice_type")
+      .select(
+        "id, sale_date, total_amount, status, invoice_type, session_id, user_id, customer_id"
+      )
       .eq("organization_id", ctx.organizationId)
       .gte("sale_date", range.from)
       .lte("sale_date", `${range.to}T23:59:59`)
       .order("id")
       .range(from, to)
   );
-  const rows: FactRow[] = tickets.rows
-    .filter(
-      (t) =>
-        !["CANCELLED", "VOIDED", "RETURNED"].includes(
-          String(t.status ?? "").toUpperCase()
-        )
-    )
-    .map((t) => ({
-      fecha: String(t.sale_date).slice(0, DAY),
-      comprobante: (t.invoice_type as string) || null,
-      total: Number(t.total_amount) || 0,
-    }));
+  const active = tickets.rows.filter(
+    (t) => !INACTIVE_TICKET.includes(String(t.status ?? "").toUpperCase())
+  );
+  const [registers, payments, members, customers] = await Promise.all([
+    sessionRegisters(ctx, [
+      ...new Set(active.map((t) => String(t.session_id))),
+    ]),
+    mainPayments(
+      ctx,
+      active.map((t) => String(t.id))
+    ),
+    lookups.memberMap(),
+    lookups.customerMap(),
+  ]);
+  const rows: FactRow[] = active.map((t) => ({
+    fecha: String(t.sale_date).slice(0, DAY),
+    hora: ticketHour(t.sale_date),
+    caja: registers.get(String(t.session_id)) ?? "Caja",
+    cajero: t.user_id
+      ? (members.get(String(t.user_id)) ?? "Sin nombre")
+      : "Sin nombre",
+    medio_pago: payments.get(String(t.id)) ?? "Sin informar",
+    cliente: t.customer_id
+      ? (customers.get(String(t.customer_id))?.name ?? "Cliente")
+      : "Consumidor final",
+    comprobante: (t.invoice_type as string) || null,
+    total: Number(t.total_amount) || 0,
+  }));
   return { rows, truncated: tickets.truncated, notes: [] };
+};
+
+/** Lo que se vende en la caja, producto por producto. */
+const loadMostradorProductos: Loader = async (ctx, lookups, range) => {
+  const [items, products] = await Promise.all([
+    fetchAll<Record<string, unknown>>((from, to) =>
+      ctx.db
+        .from("pos_sale_items")
+        .select(
+          "id, product_id, quantity, subtotal, pos_sales!inner(sale_date, status, organization_id)"
+        )
+        .eq("pos_sales.organization_id", ctx.organizationId)
+        .gte("pos_sales.sale_date", range.from)
+        .lte("pos_sales.sale_date", `${range.to}T23:59:59`)
+        .order("id")
+        .range(from, to)
+    ),
+    lookups.productMap(),
+  ]);
+  const rows: FactRow[] = [];
+  for (const item of items.rows) {
+    const sale = item.pos_sales as { sale_date: string; status: string | null };
+    if (INACTIVE_TICKET.includes(String(sale?.status ?? "").toUpperCase())) {
+      continue;
+    }
+    const productId = (item.product_id as string) ?? null;
+    rows.push({
+      fecha: String(sale.sale_date).slice(0, DAY),
+      hora: ticketHour(sale.sale_date),
+      ...productFields(
+        productId ? products.get(productId) : undefined,
+        productId
+      ),
+      cantidad: Number(item.quantity) || 0,
+      total: Number(item.subtotal) || 0,
+    });
+  }
+  return { rows, truncated: items.truncated, notes: [] };
 };
 
 const loadClientes: Loader = async (ctx, lookups) => {
@@ -914,6 +1065,7 @@ const LOADERS: Record<string, Loader> = {
   ventas_productos: loadVentasProductos,
   notas_credito: loadNotasCredito,
   mostrador: loadMostrador,
+  mostrador_productos: loadMostradorProductos,
   clientes: loadClientes,
   cobranzas: loadCobranzas,
   deuda_clientes: loadDeudaClientes,

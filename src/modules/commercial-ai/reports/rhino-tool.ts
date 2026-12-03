@@ -32,7 +32,7 @@ export function reportsChannel(access: ReportAccess): AssistantChannel | null {
 
   const tool: Anthropic.Beta.BetaTool = {
     name: TOOL_NAME,
-    description: `Consulta cualquier dato del negocio (ventas, productos, clientes, cobranzas, deuda, compras, proveedores, gastos, stock, actividad) agrupado y medido como un reporte. Fuentes:\n${catalog}`,
+    description: `Consulta cualquier dato del negocio (ventas, mostrador / caja por caja, cajero, hora y medio de pago, productos, clientes, cobranzas, deuda, compras, proveedores, gastos, stock, actividad) agrupado y medido como un reporte. Fuentes:\n${catalog}`,
     input_schema: {
       type: "object",
       properties: {

@@ -6,6 +6,11 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
+  DirectReceiveCard,
+  type DirectReceiveValues,
+  defaultDirectReceive,
+} from "@/components/purchases/forms/direct-receive-card";
+import {
   PurchaseForm,
   type PurchaseFormValues,
 } from "@/components/purchases/forms/purchase-form";
@@ -23,6 +28,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCategories } from "@/modules/categories/hooks/use-categories";
 import { finishPurchaseInvoiceImportAction } from "@/modules/purchases/actions/import-purchase-invoice.action";
+import { receivePurchaseNowAction } from "@/modules/purchases/actions/receive-purchase-now.action";
 import { useProductTaxes } from "@/modules/purchases/hooks/use-product-taxes";
 import { useProductsBySupplier } from "@/modules/purchases/hooks/use-products-by-supplier";
 import { usePurchaseMutations } from "@/modules/purchases/hooks/use-purchase-mutations";
@@ -59,6 +65,54 @@ async function finishInvoiceImport(
   }
 }
 
+function directReceiveError(value: DirectReceiveValues): string | null {
+  if (!value.enabled) {
+    return null;
+  }
+  if (!value.expirationDate) {
+    return "Indicá el vencimiento de la mercadería para recibirla ahora";
+  }
+  return null;
+}
+
+/** Pido y recibo: la recibe completa apenas se guarda. */
+async function receiveNow(
+  orgSlug: string,
+  purchaseOrderId: string,
+  value: DirectReceiveValues,
+  router: ReturnType<typeof useRouter>
+) {
+  const today = new Date().toLocaleDateString("es-AR");
+  const received = await receivePurchaseNowAction({
+    orgSlug,
+    purchaseOrderId,
+    warehouseId: value.warehouseId || undefined,
+    lotNumber: value.invoiceNumber.trim() || `Compra ${today}`,
+    expirationDate: value.expirationDate,
+  });
+  if (received.success) {
+    toast.success("Compra registrada y recibida: ya está en el stock.");
+    router.push(`/org/${orgSlug}/compras`);
+    return;
+  }
+  toast.error(received.error);
+  router.push(`/org/${orgSlug}/compras/${purchaseOrderId}`);
+}
+
+/** Después de guardar: si es "pido y recibo", la recibe; si no, al listado. */
+async function afterCreate(
+  orgSlug: string,
+  purchaseId: string | undefined,
+  value: DirectReceiveValues,
+  router: ReturnType<typeof useRouter>
+) {
+  if (value.enabled && purchaseId) {
+    await receiveNow(orgSlug, purchaseId, value, router);
+    return;
+  }
+  router.push(`/org/${orgSlug}/compras`);
+}
+
 function NewPurchaseContent() {
   const params = useParams();
   const router = useRouter();
@@ -83,6 +137,8 @@ function NewPurchaseContent() {
   }>();
   const [pendingImport, setPendingImport] =
     useState<PendingInvoiceImport | null>(null);
+  const [directReceive, setDirectReceive] =
+    useState<DirectReceiveValues>(defaultDirectReceive);
 
   const { data: suppliers = [], isLoading: isLoadingSuppliers } =
     useSuppliers(orgSlug);
@@ -215,11 +271,15 @@ function NewPurchaseContent() {
       expirationDateStr = expirationDate.toISOString().split("T")[0];
     }
 
+    const invoiceNumber = directReceive.enabled
+      ? directReceive.invoiceNumber.trim()
+      : "";
     return {
       orgSlug,
       supplier_id: selectedSupplierId ?? "",
       purchase_date: purchaseDateStr,
       expiration_date: expirationDateStr,
+      remittance_number: invoiceNumber || undefined,
       currency: purchaseCurrency,
       payable_origin: formValues.payable_origin ?? "PURCHASE_NOTE",
       items: purchaseItems.map((item) => {
@@ -264,12 +324,13 @@ function NewPurchaseContent() {
     purchaseCurrency,
     selectedTaxIds,
     fallbackTaxes,
+    directReceive,
   ]);
 
   const handleSubmit = useCallback(async () => {
     setError(null);
 
-    const validationError = validateForm();
+    const validationError = validateForm() ?? directReceiveError(directReceive);
     if (validationError) {
       setError(validationError);
       return;
@@ -282,14 +343,15 @@ function NewPurchaseContent() {
       const result = await createPurchase.mutateAsync(purchaseData);
 
       if (result.success) {
+        const purchaseId = (result.data as { id?: string } | undefined)?.id;
         await finishInvoiceImport(
           orgSlug,
-          (result.data as { id?: string } | undefined)?.id,
+          purchaseId,
           pendingImport?.supplierId === selectedSupplierId
             ? pendingImport
             : null
         );
-        router.push(`/org/${orgSlug}/compras`);
+        await afterCreate(orgSlug, purchaseId, directReceive, router);
       } else {
         setError(result.error ?? "Error al crear la compra");
       }
@@ -310,6 +372,7 @@ function NewPurchaseContent() {
     orgSlug,
     pendingImport,
     selectedSupplierId,
+    directReceive,
   ]);
 
   useEffect(() => {
@@ -392,6 +455,12 @@ function NewPurchaseContent() {
               />
             </CardContent>
           </Card>
+
+          <DirectReceiveCard
+            onChange={setDirectReceive}
+            orgSlug={orgSlug}
+            value={directReceive}
+          />
 
           {/* Purchase Items */}
           <PurchaseItemsList

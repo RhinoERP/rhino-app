@@ -2070,6 +2070,39 @@ export async function getPosSaleById(
   };
 }
 
+/**
+ * Busca por código de barras exacto y, si no hay, por SKU exacto: así el
+ * lector funciona aunque el producto solo tenga cargado el código interno.
+ */
+async function findProductIdsByCode(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  orgId: string,
+  codes: string[],
+  limit: number
+): Promise<string[]> {
+  for (const column of ["barcode", "sku"] as const) {
+    const { data, error } = await supabase
+      .from("products")
+      .select("id")
+      .eq("organization_id", orgId)
+      .eq("is_active", true)
+      .in(column, codes)
+      .limit(limit);
+    if (error) {
+      throw new Error(
+        `No se pudo buscar por código de barras: ${error.message}`
+      );
+    }
+    const ids = (data ?? [])
+      .map((row) => row.id)
+      .filter((id): id is string => Boolean(id));
+    if (ids.length) {
+      return ids;
+    }
+  }
+  return [];
+}
+
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Product search aggregates stock totals and product metadata from multiple sources.
 export async function searchPosProductsForTerminal(params: {
   orgSlug: string;
@@ -2137,31 +2170,24 @@ export async function searchPosProductsForTerminal(params: {
       ["pos.read", "pos.read.all", "pos.manage"].includes(permission)
     );
 
-  const sanitizedBarcode = parsedParams.barcode
-    .replaceAll("%", "")
-    .replaceAll(",", "")
-    .trim();
+  // Puede venir más de un código separado por "|" (p. ej. el PLU de una
+  // etiqueta de balanza con y sin ceros adelante).
+  const barcodeCandidates = parsedParams.barcode
+    .split("|")
+    .map((code) => code.replaceAll("%", "").replaceAll(",", "").trim())
+    .filter(Boolean)
+    .slice(0, 5);
+  const sanitizedBarcode = barcodeCandidates.join("|");
 
   let barcodeProductIds: string[] | null = null;
 
   if (sanitizedBarcode) {
-    const { data: barcodeRows, error: barcodeError } = await supabase
-      .from("products")
-      .select("id")
-      .eq("organization_id", org.id)
-      .eq("is_active", true)
-      .eq("barcode", sanitizedBarcode)
-      .limit(parsedParams.limit);
-
-    if (barcodeError) {
-      throw new Error(
-        `No se pudo buscar por código de barras: ${barcodeError.message}`
-      );
-    }
-
-    barcodeProductIds = (barcodeRows ?? [])
-      .map((row) => row.id)
-      .filter((id): id is string => Boolean(id));
+    barcodeProductIds = await findProductIdsByCode(
+      supabase,
+      org.id,
+      barcodeCandidates,
+      parsedParams.limit
+    );
 
     if (!barcodeProductIds.length) {
       return [];

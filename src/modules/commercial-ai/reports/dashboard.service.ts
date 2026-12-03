@@ -52,8 +52,95 @@ export type DashboardData = DashboardResult & {
   };
   goals: KpiGoal[];
   revenueGoals: Record<string, number>;
+  /** Venta en mostrador del mes (solo gerencia y si usan la caja). */
+  counter: CounterSummary | null;
   notes: string[];
 };
+
+export type CounterSummary = {
+  total: number;
+  tickets: number;
+  avgTicket: number;
+  /** Mismos días del mes pasado. */
+  previousTotal: number;
+  previousTickets: number;
+  top: { name: string; total: number; quantity: number }[];
+};
+
+type Reader = ReturnType<typeof createDatasetReader>;
+
+/** Mismo día del mes pasado (o el último si no existe). */
+function sameDayLastMonth(today: string): { from: string; to: string } {
+  const [year, month, day] = today.split("-").map(Number);
+  const start = new Date(Date.UTC(year, month - 2, 1));
+  const last = new Date(Date.UTC(year, month - 1, 0)).getUTCDate();
+  const end = new Date(Date.UTC(year, month - 2, Math.min(day, last)));
+  return {
+    from: start.toISOString().slice(0, 10),
+    to: end.toISOString().slice(0, 10),
+  };
+}
+
+const sumBy = (rows: FactRow[], key: string) =>
+  rows.reduce((total, row) => total + (Number(row[key]) || 0), 0);
+
+function topProducts(rows: FactRow[]) {
+  const byProduct = new Map<string, { total: number; quantity: number }>();
+  for (const row of rows) {
+    const name = String(row.producto ?? "Sin nombre");
+    const entry = byProduct.get(name) ?? { total: 0, quantity: 0 };
+    entry.total += Number(row.total) || 0;
+    entry.quantity += Number(row.cantidad) || 0;
+    byProduct.set(name, entry);
+  }
+  return [...byProduct]
+    .map(([name, v]) => ({ name, ...v }))
+    .sort((a, b) => b.total - a.total)
+    .slice(0, 5);
+}
+
+/** El mostrador no es de un vendedor: no se muestra al filtrar por zona. */
+function counterUnlessFiltered(
+  access: ReportAccess,
+  read: Reader,
+  today: string,
+  sellerId: string | null | undefined
+): Promise<CounterSummary | null> {
+  return sellerId
+    ? Promise.resolve(null)
+    : loadCounter(access, read, today).catch(() => null);
+}
+
+/** Mostrador del mes contra los mismos días del mes pasado. */
+async function loadCounter(
+  access: ReportAccess,
+  read: Reader,
+  today: string
+): Promise<CounterSummary | null> {
+  const datasets = availableDatasets(access).map((d) => d.id);
+  if (!(access.isManager && datasets.includes("mostrador"))) {
+    return null;
+  }
+  const [current, previous, products] = await Promise.all([
+    read("mostrador", { from: monthStart(today), to: today }),
+    read("mostrador", sameDayLastMonth(today)),
+    datasets.includes("mostrador_productos")
+      ? read("mostrador_productos", { from: monthStart(today), to: today })
+      : Promise.resolve({ rows: [] as FactRow[], truncated: false, notes: [] }),
+  ]);
+  if (!(current.rows.length || previous.rows.length)) {
+    return null;
+  }
+  const total = sumBy(current.rows, "total");
+  return {
+    total,
+    tickets: current.rows.length,
+    avgTicket: current.rows.length ? total / current.rows.length : 0,
+    previousTotal: sumBy(previous.rows, "total"),
+    previousTickets: previous.rows.length,
+    top: topProducts(products.rows),
+  };
+}
 
 const DATASET = "ventas_productos";
 
@@ -190,9 +277,10 @@ export async function loadDashboard(
     today,
     restrictToUserId: access.isManager ? null : access.userId,
   });
-  const [loaded, { goals, revenue }] = await Promise.all([
+  const [loaded, { goals, revenue }, counter] = await Promise.all([
     read(DATASET, { from: dashboardFrom(today), to: today }),
     loadKpiGoals(admin, access.organizationId, monthStart(today)),
+    counterUnlessFiltered(access, read, today, options.sellerId),
   ]);
 
   const sellerId = access.isManager
@@ -249,6 +337,7 @@ export async function loadDashboard(
     options: optionsFrom(loaded.rows),
     goals,
     revenueGoals: Object.fromEntries(revenue),
+    counter,
     notes,
   };
 }

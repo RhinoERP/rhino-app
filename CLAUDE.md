@@ -130,6 +130,31 @@ Se puede abrir una sección o ficha por URL: `?seccion=reportes|rhino|…`,
 - Modelos: Haiku por defecto; Sonnet para leer facturas
   (`COMMERCIAL_AI_INVOICE_MODEL`).
 
+## Venta directa (caja) — agregado en esta rama
+
+- Listas de precio de caja (F3): `pos_price_lists` (posición 2–9, % sobre la
+  general) + `pos_price_list_items` (precio propio). Lista 1 = general de
+  siempre. Config en Configuración → Venta directa
+  (`pos-checkout-settings-card.tsx`); acciones en
+  `modules/pos/actions/pos-checkout-settings.actions.ts`.
+- Balanza: etiquetas EAN-13 con PLU y peso/importe (`modules/pos/utils/scale.ts`,
+  formato en `pos_scale_settings`) y balanza conectada por Web Serial
+  (`use-serial-scale.ts`, baudios/comando por PC en localStorage). El lector
+  ahora busca por código de barras y, si no hay, por SKU exacto.
+- Atajos en la caja (`pos-checkout-bar.tsx`): F2 buscar, F3 lista, F4 pesar,
+  F10 cobrar e imprimir. Después de cobrar la caja queda lista para el próximo
+  cliente (antes volvía al listado).
+- Mostrador en IA Comercial: fuente `mostrador` con hora/caja/cajero/medio de
+  pago/cliente, fuente nueva `mostrador_productos`, 6 reportes listos y bloque
+  "Mostrador" en el tablero (también en el WhatsApp del gerente).
+
+## Compras: pido y recibo
+
+`receive-purchase-now.action.ts` + `direct-receive-card.tsx` en Nueva compra:
+con "Ya la recibí" (on por defecto, se recuerda por navegador) guarda la
+compra, la pasa a en tránsito y la recibe completa con la recepción de
+siempre (lote = N° de factura, vencimiento elegido, depósito).
+
 ## Compras: factura del proveedor en PDF
 
 `modules/purchases/invoice-import/*` + `components/purchases/invoice-import/*`.
