@@ -102,7 +102,7 @@ describe("Meli reversal coordinator", () => {
     });
     expect(ports.reverse).toHaveBeenCalledTimes(2);
     expect(ports.confirm).toHaveBeenCalledTimes(2);
-    expect(ports.verify).toHaveBeenCalledTimes(4);
+    expect(ports.verify).toHaveBeenCalledTimes(6);
     expect(ports.assertReconciled).toHaveBeenCalledTimes(2);
     expect(ports.finalize).toHaveBeenCalledOnce();
     expect(ports.reverse).toHaveBeenCalledWith(
@@ -135,12 +135,35 @@ describe("Meli reversal coordinator", () => {
     expect(state.components[0].confirmedEntryId).toBe(id(41));
     expect(state.components[1].confirmedEntryId).toBeNull();
     expect(ports.finalize).not.toHaveBeenCalled();
-    ports.reverse = reverse;
+    ports.reverse = vi.fn().mockRejectedValue(new Error("Período cerrado"));
     await expect(
       coordinateMeliPaymentReversal(identity, ports)
     ).resolves.toMatchObject({ status: "VOIDED" });
     expect(receipts.size).toBe(2);
     expect(state.components[1].confirmedEntryId).toBe(id(42));
+    expect(ports.reverse).not.toHaveBeenCalled();
+  });
+
+  it("still requires publication when the receipt is absent, even on retry", async () => {
+    ports.reverse = vi.fn().mockRejectedValue(new Error("Período cerrado"));
+    await expect(
+      coordinateMeliPaymentReversal(identity, ports)
+    ).rejects.toThrow("Período cerrado");
+    expect(ports.reverse).toHaveBeenCalledOnce();
+    expect(ports.confirm).not.toHaveBeenCalled();
+    expect(ports.finalize).not.toHaveBeenCalled();
+  });
+
+  it("does not publish or finalize when the recovery lookup fails", async () => {
+    ports.verify = vi
+      .fn()
+      .mockRejectedValue(new Error("Contabilidad no disponible"));
+    await expect(
+      coordinateMeliPaymentReversal(identity, ports)
+    ).rejects.toThrow("Contabilidad no disponible");
+    expect(ports.reverse).not.toHaveBeenCalled();
+    expect(ports.confirm).not.toHaveBeenCalled();
+    expect(ports.finalize).not.toHaveBeenCalled();
   });
 
   it("recovers a lost confirmation without creating another reversal", async () => {
@@ -187,7 +210,9 @@ describe("Meli reversal coordinator", () => {
   });
 
   it("does not finalize on mismatched receipts, reconciliation failure or missing confirmations", async () => {
-    ports.verify = vi.fn(async () => await Promise.resolve(id(99)));
+    vi.mocked(ports.verify)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(id(99));
     await expect(
       coordinateMeliPaymentReversal(identity, ports)
     ).rejects.toThrow("recibo verificado");

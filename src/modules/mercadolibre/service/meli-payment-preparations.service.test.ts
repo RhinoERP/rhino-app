@@ -40,6 +40,9 @@ vi.mock("@/lib/supabase/auth", () => ({ requireAuth: mocks.auth }));
 vi.mock("@/lib/supabase/admin-client", () => ({
   createAdminClient: () => ({ rpc: mocks.rpc }),
 }));
+vi.mock("@/modules/accounting/service/accounting-integration.service", () => ({
+  isMeliAccountingIntegrationEnabled: async () => true,
+}));
 vi.mock("./meli-fiscal-accounting-history.service", () => ({
   getMeliInvoiceFiscalSnapshotForRecovery: mocks.fiscal,
 }));
