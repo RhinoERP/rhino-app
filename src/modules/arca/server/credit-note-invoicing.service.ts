@@ -896,6 +896,7 @@ export async function markCreditNoteArcaPending(params: {
     .eq("organization_id", params.orgId)
     .eq("sales_channel", params.salesChannel ?? "WHOLESALE")
     .eq("id", params.creditNoteId)
+    .eq("status", "CONFIRMED")
     .in("arca_status", ["not_requested", "error"])
     .select(
       "id, organization_id, sales_order_id, amount, invoice_type, status, is_historical, arca_status, arca_cae, arca_cae_expires_at, arca_authorized_at, arca_point_of_sale, arca_voucher_number, arca_voucher_type_code, arca_last_error, arca_request_json, arca_response_json, arca_associated_voucher_type_code, arca_associated_point_of_sale, arca_associated_voucher_number, arca_associated_voucher_date"
@@ -962,6 +963,7 @@ export async function persistAuthorizedCreditNote(params: {
     .eq("organization_id", params.orgId)
     .eq("sales_channel", params.salesChannel ?? "WHOLESALE")
     .eq("id", params.creditNoteId)
+    .eq("status", "CONFIRMED")
     .in(
       "arca_status",
       params.salesChannel === "MERCADO_LIBRE"

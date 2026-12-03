@@ -119,7 +119,7 @@ function parseDirectSaleConfigFromSettings(
 function mergeDirectSaleConfigIntoSettings(
   settings: Json | null | undefined,
   input: UpdateDirectSaleConfigInput
-): Json {
+): JsonObject {
   const baseSettings = isJsonObject(settings) ? settings : {};
   const currentDirectSale = isJsonObject(baseSettings.direct_sale)
     ? baseSettings.direct_sale

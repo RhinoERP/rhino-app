@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   admin: vi.fn(),
   credentials: vi.fn(),
   authorize: vi.fn(),
+  lastVoucher: vi.fn(),
   info: vi.fn(),
   eq: vi.fn(),
 }));
@@ -39,7 +40,7 @@ vi.mock("./client-factory", () => ({
     ElectronicBilling: {
       createNextVoucher: mocks.authorize,
       createVoucher: mocks.authorize,
-      getLastVoucher: async () => 7,
+      getLastVoucher: mocks.lastVoucher,
       getVoucherInfo: mocks.info,
     },
   }),
@@ -57,6 +58,7 @@ describe("Meli through the shared NC fiscal engine", () => {
     note = {
       id: "note",
       organization_id: "org",
+      sales_channel: "MERCADO_LIBRE",
       sales_order_id: "sale",
       customer_id: null,
       issue_date: "2026-11-16",
@@ -114,26 +116,37 @@ describe("Meli through the shared NC fiscal engine", () => {
       CAEFchVto: "2026-11-25",
       voucherNumber: 8,
     });
+    mocks.lastVoucher.mockResolvedValue(7);
     mocks.info.mockResolvedValue(null);
     mocks.admin.mockImplementation(() => ({
       from: () => {
-        const query = Object.assign(
-          Promise.resolve({ data: note, error: null }),
-          {
-            update: (patch: Record<string, unknown>) => {
-              note = { ...note, ...patch };
-              return query;
-            },
-            select: () => query,
-            in: () => query,
-            eq: (key: string, value: unknown) => {
-              mocks.eq(key, value);
-              return query;
-            },
-            maybeSingle: async () => ({ data: note, error: null }),
-            single: async () => ({ data: note, error: null }),
+        const filters: Array<() => boolean> = [];
+        let patch: Record<string, unknown> = {};
+        const result = Promise.resolve().then(() => {
+          if (!filters.every((filter) => filter())) {
+            return { data: null, error: null };
           }
-        );
+          note = { ...note, ...patch };
+          return { data: note, error: null };
+        });
+        const query = Object.assign(result, {
+          update: (changes: Record<string, unknown>) => {
+            patch = changes;
+            return query;
+          },
+          select: () => query,
+          in: (key: string, values: unknown[]) => {
+            filters.push(() => values.includes(note[key]));
+            return query;
+          },
+          eq: (key: string, value: unknown) => {
+            mocks.eq(key, value);
+            filters.push(() => note[key] === value);
+            return query;
+          },
+          maybeSingle: () => result,
+          single: () => result,
+        });
         return query;
       },
     }));
@@ -198,6 +211,19 @@ describe("Meli through the shared NC fiscal engine", () => {
       "emisión fiscal en curso"
     );
     expect(mocks.credentials).not.toHaveBeenCalled();
+  });
+  it("does not send a voucher when cancellation wins after emission validation", async () => {
+    mocks.lastVoucher.mockImplementationOnce(() => {
+      note = { ...note, status: "CANCELLED" };
+      return Promise.resolve(7);
+    });
+
+    await expect(emitCreditNote(params)).rejects.toThrow("confirmadas");
+    expect(note).toMatchObject({
+      status: "CANCELLED",
+      arca_status: "not_requested",
+    });
+    expect(mocks.authorize).not.toHaveBeenCalled();
   });
   it("preserves transport uncertainty as pending", async () => {
     mocks.authorize.mockRejectedValue(new Error("timeout"));

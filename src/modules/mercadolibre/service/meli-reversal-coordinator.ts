@@ -251,6 +251,46 @@ async function durableOperation<T>(action: () => Promise<T>, label: string) {
   }
 }
 
+async function resolveReversalEntry(
+  ports: MeliReversalCoordinatorPorts,
+  reservation: Reservation,
+  component: ReversalComponent
+): Promise<string> {
+  if (component.confirmedEntryId) {
+    await verifyReceipt(
+      ports,
+      reservation,
+      component,
+      component.confirmedEntryId
+    );
+    return component.confirmedEntryId;
+  }
+
+  const request = requestFor(reservation, component);
+  const recovered = await durableOperation(
+    () => ports.verify(structuredClone(request)),
+    `No se pudo consultar la reversión de ${component.key}`
+  );
+  if (recovered !== null) {
+    if (
+      !uuid.safeParse(recovered).success ||
+      sameId(recovered, component.originalEntryId)
+    ) {
+      throw new Error(
+        "El contra-asiento no coincide con el recibo verificado."
+      );
+    }
+    return recovered;
+  }
+
+  const entryId = await durableOperation(
+    () => ports.reverse(structuredClone(request)),
+    `No se confirmó la reversión de ${component.key}`
+  );
+  await verifyReceipt(ports, reservation, component, entryId);
+  return entryId;
+}
+
 /** Coordinates durable, receipt-verified reversals before commercial voiding. */
 export async function coordinateMeliPaymentReversal(
   rawIdentity: Identity,
@@ -269,14 +309,7 @@ export async function coordinateMeliPaymentReversal(
 
   if (initial.status === "RESERVED") {
     for (const component of initial.components) {
-      const request = requestFor(initial, component);
-      const entryId =
-        component.confirmedEntryId ??
-        (await durableOperation(
-          () => ports.reverse(structuredClone(request)),
-          `No se confirmó la reversión de ${component.key}`
-        ));
-      await verifyReceipt(ports, initial, component, entryId);
+      const entryId = await resolveReversalEntry(ports, initial, component);
       expectedReceipts.set(component.key, entryId);
       if (!component.confirmedEntryId) {
         await durableOperation(
