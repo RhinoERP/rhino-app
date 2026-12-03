@@ -1,8 +1,7 @@
-import Form from "next/form";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { LotCostSearch } from "@/components/purchases/lot-costs/lot-cost-search";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { guardOrganizationPermissionAccess } from "@/modules/organizations/service/module-access.service";
 import { LOT_COST_READ_PERMISSIONS } from "@/modules/purchases/lot-costs/access";
@@ -129,7 +128,11 @@ export default async function ConsolidatedCostsPage({
     Number.isInteger(candidate) && candidate > 0 && candidate <= 100_000
       ? candidate
       : 1;
-  const { products, count } = await getCostProducts(context, search, page);
+  const { products, count, supplierSearchTruncated } = await getCostProducts(
+    context,
+    search,
+    page
+  );
   const lots = await getCostLots(
     context,
     products.map(({ id }) => id)
@@ -156,19 +159,13 @@ export default async function ConsolidatedCostsPage({
           incluye IVA e impuestos internos.
         </p>
       </header>
-      <Form action={path} className="flex max-w-lg gap-2">
-        <Input
-          aria-label="Producto o SKU"
-          defaultValue={search}
-          maxLength={100}
-          name="search"
-          placeholder="Buscar por nombre o SKU"
-          type="search"
-        />
-        <Button type="submit" variant="outline">
-          Buscar
-        </Button>
-      </Form>
+      <LotCostSearch initialSearch={search} />
+      {supplierSearchTruncated && (
+        <output className="text-muted-foreground text-sm">
+          Hay muchos proveedores con ese texto. Agregá más caracteres para
+          acotar la búsqueda.
+        </output>
+      )}
       {products.length === 0 && (
         <p className="rounded-lg border p-4 text-muted-foreground text-sm">
           No hay productos sin variantes con stock para esta búsqueda.
@@ -195,6 +192,11 @@ export default async function ConsolidatedCostsPage({
                   {product.sku} · {quantityFormat.format(stock)} {unit} ·{" "}
                   {productLots.length} lotes
                 </span>
+                {product.supplier?.name && (
+                  <span className="ml-2 text-muted-foreground text-sm">
+                    · {product.supplier.name}
+                  </span>
+                )}
                 <span className="block pl-5 text-muted-foreground text-sm">
                   {formatCostRange(productLots)}
                   {unconfirmed > 0 &&

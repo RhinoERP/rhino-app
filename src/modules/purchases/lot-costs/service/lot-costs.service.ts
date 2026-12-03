@@ -8,6 +8,8 @@ import type { CostLot, SupplierInvoiceOption } from "../types";
 export const LOT_COST_PAGE_SIZE = 20;
 const LOT_BATCH_SIZE = 200;
 const likeMetacharacters = /[*%_\\]/g;
+const SUPPLIER_SEARCH_MIN_LENGTH = 2;
+const SUPPLIER_SEARCH_PAGE_SIZE = 100;
 const lotSelect = `id, product_id, lot_number, quantity_available,
   product:products!product_lots_product_id_fkey!inner(name, sku, unit_of_measure),
   warehouse:warehouses!product_lots_warehouse_org_fk(name),
@@ -62,10 +64,35 @@ export async function getCostProducts(
   search: string,
   page: number
 ) {
+  const term = search.trim().slice(0, 100);
+  const searchPattern = term.replace(likeMetacharacters, "\\$&");
+  const quotedPattern = JSON.stringify(`%${searchPattern}%`);
+  let supplierIds: string[] = [];
+  let supplierSearchTruncated = false;
+
+  if (term.length >= SUPPLIER_SEARCH_MIN_LENGTH) {
+    const {
+      data: supplierRows,
+      count: supplierCount,
+      error: supplierError,
+    } = await client
+      .from("suppliers")
+      .select("id", { count: "exact" })
+      .eq("organization_id", organizationId)
+      .ilike("name", `%${searchPattern}%`)
+      .order("name")
+      .range(0, SUPPLIER_SEARCH_PAGE_SIZE - 1);
+    if (supplierError) {
+      throw new Error("No se pudieron buscar proveedores.");
+    }
+    supplierIds = (supplierRows ?? []).map(({ id }) => id);
+    supplierSearchTruncated = (supplierCount ?? 0) > SUPPLIER_SEARCH_PAGE_SIZE;
+  }
+
   const query = client
     .from("products")
     .select(
-      "id, name, sku, unit_of_measure, stock:product_lots!product_lots_product_id_fkey!inner()",
+      "id, name, sku, unit_of_measure, supplier:suppliers!products_supplier_id_fkey(name), stock:product_lots!product_lots_product_id_fkey!inner()",
       { count: "exact" }
     )
     .eq("organization_id", organizationId)
@@ -73,12 +100,17 @@ export async function getCostProducts(
     .eq("stock.organization_id", organizationId)
     .is("stock.product_variant_id", null)
     .gt("stock.quantity_available", 0);
-  if (search) {
-    // Quote the PostgREST filter value so commas and parentheses in a SKU
-    // remain part of the search, and escape LIKE metacharacters separately.
-    const term = search.replace(likeMetacharacters, "\\$&");
-    const pattern = JSON.stringify(`%${term}%`);
-    query.or(`name.ilike.${pattern},sku.ilike.${pattern}`);
+  if (term) {
+    // supplier_id is the product's canonical provider; actual invoice origins
+    // remain per-lot and are shown in the expanded cost details.
+    const clauses = [
+      `name.ilike.${quotedPattern}`,
+      `sku.ilike.${quotedPattern}`,
+      ...(supplierIds.length
+        ? [`supplier_id.in.(${supplierIds.join(",")})`]
+        : []),
+    ];
+    query.or(clauses.join(","));
   }
   const start = (page - 1) * LOT_COST_PAGE_SIZE;
   const { data, count, error } = await query
@@ -88,7 +120,7 @@ export async function getCostProducts(
   if (error) {
     throw new Error("No se pudieron consultar los productos con stock.");
   }
-  return { products: data ?? [], count: count ?? 0 };
+  return { products: data ?? [], count: count ?? 0, supplierSearchTruncated };
 }
 
 export async function getCostLots(
