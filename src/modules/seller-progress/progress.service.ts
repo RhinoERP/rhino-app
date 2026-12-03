@@ -236,6 +236,7 @@ export async function getCurrentSellerBillingProgress(
           "id, customer_id, user_id, sale_date, status, document_type, total_amount, total_tax_amount, sub_total, global_discount_amount, currency, exchange_rate, commercial_exchange_rate, arca_request_json, invoice_type, invoice_number, arca_status, arca_authorized_at"
         )
         .eq("organization_id", organization.id)
+        .eq("sales_channel", "WHOLESALE")
         .eq("user_id", access.userId)
         .lt("sale_date", until)
         // Una factura de una venta anterior puede autorizarse este mes.
@@ -447,6 +448,7 @@ export async function getSellerProgress(
           "id, customer_id, user_id, sale_date, status, document_type, total_amount, total_tax_amount, sub_total, global_discount_amount, currency, exchange_rate, commercial_exchange_rate, arca_request_json, invoice_type, invoice_number, arca_status, arca_authorized_at"
         )
         .eq("organization_id", organization.id)
+        .eq("sales_channel", "WHOLESALE")
         .lt("sale_date", until);
       if (!isAdmin) {
         query = query.eq("user_id", access.userId);
