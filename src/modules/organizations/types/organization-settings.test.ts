@@ -39,6 +39,36 @@ describe("diseño del tablero comercial", () => {
   });
 });
 
+describe("visibilidad del progreso comercial", () => {
+  it("muestra todos los indicadores por defecto y conserva las marcas seleccionadas", () => {
+    expect(organizationSettingsSchema.parse({})).toMatchObject({
+      seller_progress_hidden_kpis: [],
+      seller_progress_brands: [],
+    });
+    const settings = organizationSettingsSchema.parse({
+      seller_progress_hidden_kpis: ["billing", "brandSales"],
+      seller_progress_brands: ["Sol"],
+    });
+    expect(
+      organizationSettingsSchema.parse({
+        ...settings,
+        case_units_enabled: true,
+      })
+    ).toMatchObject({
+      seller_progress_hidden_kpis: ["billing", "brandSales"],
+      seller_progress_brands: ["Sol"],
+    });
+  });
+
+  it("rechaza KPI que no existen en Progreso comercial", () => {
+    expect(
+      organizationSettingsSchema.safeParse({
+        seller_progress_hidden_kpis: ["buyer_volumetricos"],
+      }).success
+    ).toBe(false);
+  });
+});
+
 describe("invoice-backed debt setting", () => {
   it("keeps both settings readers disabled for existing organizations", () => {
     expect(

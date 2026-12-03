@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DASHBOARD_WIDGETS } from "@/modules/reports/dashboard-layout";
+import { PROGRESS_WIDGETS } from "@/modules/seller-progress/progress";
 
 /**
  * Schema for organization_settings.settings JSONB column.
@@ -37,6 +38,11 @@ export const organizationSettingsSchema = z.object({
   seller_reports_enabled: z.boolean().default(false),
   report_dashboard_hidden_widgets: z
     .array(z.enum(DASHBOARD_WIDGETS))
+    .default([]),
+  seller_progress_hidden_kpis: z.array(z.enum(PROGRESS_WIDGETS)).default([]),
+  seller_progress_brands: z
+    .array(z.string().trim().min(1).max(100))
+    .max(100)
     .default([]),
   seller_offline_snapshot_enabled: z.boolean().default(false),
   seller_offline_snapshot_ttl_hours: z.number().int().min(1).default(12),
@@ -134,6 +140,8 @@ export const ORGANIZATION_SETTINGS_DEFAULTS: OrganizationSettingsData = {
   case_units_enabled: false,
   seller_reports_enabled: false,
   report_dashboard_hidden_widgets: [],
+  seller_progress_hidden_kpis: [],
+  seller_progress_brands: [],
   seller_offline_snapshot_enabled: false,
   seller_offline_snapshot_ttl_hours: 12,
   seller_offline_purge_after_hours: 72,

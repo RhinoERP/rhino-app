@@ -320,8 +320,8 @@ export async function runReport(
   const range = dataset.dated ? resolveRange(spec, today) : null;
   const prev = range && spec.compare ? previousRange(range, spec.period) : null;
   const [current, previous] = await Promise.all([
-    read(dataset.id, range ?? { from: today, to: today }),
-    prev ? read(dataset.id, prev) : Promise.resolve(null),
+    read(dataset.id, range ?? { from: today, to: today }, spec.measures),
+    prev ? read(dataset.id, prev, spec.measures) : Promise.resolve(null),
   ]).catch((error: unknown) => {
     console.error(`Reportes: no se pudo leer ${dataset.id}`, error);
     throw new ReportError(

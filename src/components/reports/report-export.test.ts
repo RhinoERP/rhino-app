@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ReportResult } from "@/modules/reports/run-report";
-import { downloadExcel } from "./report-format";
+import { downloadExcel, exportRows } from "./report-format";
 import { downloadPdf } from "./report-pdf";
 
 const mocks = vi.hoisted(() => ({
@@ -108,5 +108,58 @@ describe("exportación diseñada de reportes", () => {
     expect(mocks.pdf.mock.calls[0]?.[0]).toBe("facturacion-por-cliente.pdf");
     const bytes = new Uint8Array(mocks.pdf.mock.calls[0]?.[1]);
     expect(new TextDecoder().decode(bytes.slice(0, 8))).toContain("%PDF-");
+  });
+
+  it("incluye unidades y kilos/litros del cliente y del período anterior en las exportaciones", async () => {
+    const quantities: ReportResult = {
+      ...report,
+      spec: {
+        ...report.spec,
+        measures: ["unidades", "kilos"],
+      },
+      measures: [
+        {
+          key: "unidades",
+          label: "Unidades / piezas",
+          format: "decimal",
+          additive: true,
+        },
+        {
+          key: "kilos",
+          label: "Kilos / litros",
+          format: "decimal",
+          additive: true,
+        },
+      ],
+      rows: [
+        {
+          key: "c1",
+          label: "Almacén",
+          values: { unidades: 7, kilos: 3.5 },
+          split: {},
+        },
+      ],
+      totals: { unidades: 7, kilos: 3.5 },
+      previousTotals: { unidades: 4, kilos: 1.5 },
+      previousByKey: { c1: { unidades: 4, kilos: 1.5 } },
+    };
+    expect(exportRows(quantities)[0]).toMatchObject({
+      "Unidades / piezas": 7,
+      "Kilos / litros": 3.5,
+      "Unidades / piezas (anterior)": 4,
+      "Kilos / litros (anterior)": 1.5,
+    });
+    await downloadExcel(quantities);
+    const sheet = mocks.excel.mock.lastCall?.[0]?.Sheets.Reporte;
+    expect(sheet?.E6?.v).toBe("Kilos / litros");
+    expect(sheet?.E7?.v).toBe(3.5);
+    expect(sheet?.F7?.v).toBe(1.5);
+    expect(sheet?.E7?.z).toBe("#,##0.00");
+    await downloadPdf(quantities, { orgName: "Demo", insight: null });
+    expect(
+      new TextDecoder().decode(
+        new Uint8Array(mocks.pdf.mock.lastCall?.[1]).slice(0, 8)
+      )
+    ).toContain("%PDF-");
   });
 });

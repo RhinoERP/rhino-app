@@ -153,6 +153,18 @@ export const DATASETS: Dataset[] = [
         agg: { kind: "count" },
       },
       {
+        key: "unidades",
+        label: "Unidades / piezas",
+        format: "decimal",
+        agg: sum("unidades"),
+      },
+      {
+        key: "kilos",
+        label: "Kilos / litros",
+        format: "decimal",
+        agg: sum("kilos"),
+      },
+      {
         key: "ticket",
         label: "Ticket promedio",
         format: "money",

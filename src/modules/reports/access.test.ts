@@ -172,4 +172,58 @@ describe("acceso configurable a reportes", () => {
     expect(report.previousRange).not.toBeNull();
     expect(report.notes).toContain("Ves solo los datos de tu cartera.");
   });
+
+  it("compara unidades y kg/lt por cliente con el mismo alcance en ambos períodos", async () => {
+    setup(["sales.read"], true);
+    const seller = await resolveReportAccess("demo");
+    const read = vi.fn(
+      async (
+        _dataset: string,
+        range: { from: string },
+        _measures: string[]
+      ) => ({
+        rows: [
+          {
+            fecha: range.from,
+            cliente_id: "cliente-1",
+            cliente: "Cliente propio",
+            total: 100,
+            unidades: range.from === "2026-10-02" ? 2 : 7,
+            kilos: range.from === "2026-10-02" ? 1.5 : 3,
+          },
+        ],
+        notes: [],
+        truncated: false,
+      })
+    );
+    mocks.readerFactory.mockReturnValue(read);
+    const report = await runReport(
+      seller,
+      {
+        dataset: "ventas",
+        groupBy: "cliente",
+        measures: ["facturacion", "ventas", "ticket", "unidades", "kilos"],
+        period: "personalizado",
+        from: "2026-11-01",
+        to: "2026-11-30",
+        compare: true,
+      },
+      { withoutSession: true }
+    );
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls.map((call) => call[2])).toEqual([
+      ["facturacion", "ventas", "ticket", "unidades", "kilos"],
+      ["facturacion", "ventas", "ticket", "unidades", "kilos"],
+    ]);
+    expect(report.totals).toMatchObject({ ventas: 1, unidades: 7, kilos: 3 });
+    expect(report.previousTotals).toMatchObject({
+      ventas: 1,
+      unidades: 2,
+      kilos: 1.5,
+    });
+    expect(report.previousByKey?.["Cliente propio"]).toMatchObject({
+      unidades: 2,
+      kilos: 1.5,
+    });
+  });
 });
