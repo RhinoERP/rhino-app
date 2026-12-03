@@ -39,6 +39,14 @@ describe.each([
   });
 
   it.each([
+    [
+      "GET",
+      "/remitos/recepcion/10000000-0000-4000-8000-000000000001.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+      "POST",
+      "/remitos/recepcion/10000000-0000-4000-8000-000000000001.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
     ["GET", "/api/webhooks/whatsapp"],
     ["POST", "/api/webhooks/whatsapp"],
     ["POST", "/api/internal/whatsapp-agent/tools/search_catalog"],
@@ -54,6 +62,15 @@ describe.each([
   });
 
   it.each([
+    ["GET", "/remitos/recepcion/invalid"],
+    [
+      "GET",
+      "/remitos/recepcion/10000000-0000-4000-8000-000000000001.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/extra",
+    ],
+    [
+      "DELETE",
+      "/remitos/recepcion/10000000-0000-4000-8000-000000000001.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
     ["GET", "/org/acme/whatsapp/conversaciones"],
     ["POST", "/api/org/acme/whatsapp/simulate"],
     ["POST", "/api/webhooks/whatsapp-extra"],
@@ -84,4 +101,26 @@ describe.each([
 
 it("keeps the statically declared matchers identical in both Next entry points", () => {
   expect(rootConfig).toEqual(srcConfig);
+});
+
+it.each([
+  rootConfig,
+  srcConfig,
+])("keeps the offline shell public and organization pages protected", (config) => {
+  const matchesProxy = (url: string) =>
+    config.matcher.some((pattern) =>
+      new RegExp(`^${pattern}$`).test(
+        new URL(url, "https://rhinos.example").pathname
+      )
+    );
+  for (const url of [
+    "/offline.html",
+    "/offline.html?__WB_REVISION__=build",
+    "/~offline/cotizaciones",
+    "/serwist/sw.js",
+    "/manifest.webmanifest",
+  ]) {
+    expect(matchesProxy(url)).toBe(false);
+  }
+  expect(matchesProxy("/org/test/ventas")).toBe(true);
 });

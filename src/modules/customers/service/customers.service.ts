@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { getSalesAccessContext } from "@/modules/sales/service/sales.service";
@@ -10,6 +11,8 @@ import type {
   CustomerWithStats,
   PaginatedResult,
 } from "../types";
+import { customerSellerScopeFilter } from "./customer-visibility";
+import { canOpenCustomerSale } from "./recent-sales-visibility";
 
 export type CustomerChannel = "DISTRIBUIDORA" | "POS" | "MIXTO";
 
@@ -37,7 +40,10 @@ function canReadCustomers(permissions: string[]): boolean {
   return (
     permissions.includes("organization.admin") ||
     permissions.includes("clients.read") ||
-    permissions.includes("customers.read")
+    permissions.includes("clients.read.all") ||
+    permissions.includes("customers.read") ||
+    permissions.includes("customers.read.all") ||
+    permissions.includes("customers.manage")
   );
 }
 
@@ -67,6 +73,7 @@ export type CreateCustomerInput = {
   tax_condition?: string;
   client_number?: string;
   sales_price_list_id?: string | null;
+  price_level_id?: string | null;
   customer_channel?: CustomerChannel;
   assigned_seller_id?: string | null;
   preferred_carrier_id?: string | null;
@@ -178,9 +185,7 @@ export async function getVisibleCustomersByOrgSlug(
       return [];
     }
 
-    query = query.or(
-      `assigned_seller_id.eq.${accessContext.userId},assigned_seller_id.is.null`
-    );
+    query = query.or(customerSellerScopeFilter(accessContext.userId));
   }
 
   const { data, error } = await query;
@@ -299,12 +304,40 @@ export function buildCustomerInsert(
     tax_condition: taxCondition,
     client_number: sanitize(input.client_number),
     sales_price_list_id: input.sales_price_list_id || null,
+    price_level_id: input.price_level_id || null,
     customer_channel: normalizeCustomerChannel(input.customer_channel),
     assigned_seller_id: input.assigned_seller_id || null,
     preferred_carrier_id: input.preferred_carrier_id || null,
     due_days: input.due_days ?? null,
     is_active: true,
   };
+}
+
+async function validateCustomerPriceLevel(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  orgId: string,
+  priceLevelId: string | null | undefined
+) {
+  if (!priceLevelId) {
+    return;
+  }
+  if (!z.uuid().safeParse(priceLevelId).success) {
+    throw new Error("El nivel de margen seleccionado no es válido.");
+  }
+  const { data, error } = await supabase
+    .from("price_levels")
+    .select("id")
+    .eq("organization_id", orgId)
+    .eq("id", priceLevelId)
+    .maybeSingle();
+  if (error) {
+    throw new Error("No se pudo verificar el nivel de margen seleccionado.");
+  }
+  if (!data) {
+    throw new Error(
+      "El nivel de margen no está disponible en esta organización."
+    );
+  }
 }
 
 export async function createCustomerForOrg(
@@ -321,6 +354,8 @@ export async function createCustomerForOrg(
   }
 
   const supabase = await createClient();
+
+  await validateCustomerPriceLevel(supabase, org.id, input.price_level_id);
 
   // Check for duplicate CUIT within the same organization
   if (input.cuit?.trim()) {
@@ -429,6 +464,7 @@ function buildCustomerUpdateData(
 
   const nullableIdFields = [
     "sales_price_list_id",
+    "price_level_id",
     "assigned_seller_id",
     "preferred_carrier_id",
   ] as const;
@@ -449,6 +485,7 @@ function buildCustomerUpdateData(
  * Updates a customer by ID.
  */
 export async function updateCustomerById(
+  orgSlug: string,
   customerId: string,
   input: Partial<Omit<CreateCustomerInput, "orgSlug">>
 ): Promise<Customer> {
@@ -457,7 +494,12 @@ export async function updateCustomerById(
     throw new Error("La razón social del cliente es requerida");
   }
 
+  const org = await getOrganizationBySlug(orgSlug);
+  if (!org?.id) {
+    throw new Error("Organización no encontrada");
+  }
   const supabase = await createClient();
+  await validateCustomerPriceLevel(supabase, org.id, input.price_level_id);
   const updateData = buildCustomerUpdateData(input);
 
   // Ensure we have something to update
@@ -469,6 +511,7 @@ export async function updateCustomerById(
     .from("customers")
     .update(updateData)
     .eq("id", customerId)
+    .eq("organization_id", org.id)
     .select("*")
     .single();
 
@@ -536,7 +579,7 @@ export async function getCustomerWithStats(
   const { data: sales, error: salesError } = await supabase
     .from("sales_orders")
     .select(
-      "id, sale_number, status, sale_date, total_amount, invoice_type, invoice_number"
+      "id, user_id, sale_number, status, sale_date, total_amount, invoice_type, invoice_number"
     )
     .eq("customer_id", customerId)
     .eq("organization_id", org.id)
@@ -556,15 +599,18 @@ export async function getCustomerWithStats(
     0;
 
   // Get recent sales (last 10)
-  const recentSales: CustomerSale[] = (sales?.slice(0, 10) ?? []).map((s) => ({
-    id: s.id,
-    sale_number: s.sale_number,
-    status: s.status,
-    sale_date: s.sale_date,
-    total_amount: Number(s.total_amount) || 0,
-    invoice_type: s.invoice_type,
-    invoice_number: s.invoice_number,
-  }));
+  const recentSales: CustomerSale[] = (sales ?? [])
+    .filter((sale) => canOpenCustomerSale(sale, accessContext))
+    .slice(0, 10)
+    .map((s) => ({
+      id: s.id,
+      sale_number: s.sale_number,
+      status: s.status,
+      sale_date: s.sale_date,
+      total_amount: Number(s.total_amount) || 0,
+      invoice_type: s.invoice_type,
+      invoice_number: s.invoice_number,
+    }));
 
   return {
     ...customer,
@@ -735,7 +781,7 @@ function buildCustomerQuery(
       return null;
     }
 
-    query = query.eq("assigned_seller_id", accessContext.userId);
+    query = query.or(customerSellerScopeFilter(accessContext.userId));
   }
 
   if (sort && sort.length > 0) {
@@ -797,17 +843,13 @@ export async function getCustomersPaginated(
 
   const { data, error, count } = await query;
 
-  if (error || !data) {
-    return {
-      data: [],
-      totalCount: count ?? 0,
-      page,
-      pageSize,
-    };
+  if (error) {
+    console.error("No se pudieron consultar los clientes", error);
+    throw new Error("No se pudieron cargar los clientes. Intentá de nuevo.");
   }
 
   return {
-    data,
+    data: data ?? [],
     totalCount: count ?? 0,
     page,
     pageSize,

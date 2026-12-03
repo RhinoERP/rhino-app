@@ -49,11 +49,19 @@ function buildPermissionTooltip(
     }
 
     if (key === "sales.manage") {
-      return "Permite crear, editar, confirmar, despachar, entregar, cancelar o eliminar solo las ventas propias.";
+      return "Permite crear y editar preventas, y gestionar ventas propias. Para confirmar preventas se necesita también el permiso Confirmar ventas.";
     }
 
     if (key === "sales.manage.all") {
-      return "Permite crear y gestionar cualquier venta de la organización, incluso si fue creada por otro usuario, sin dar acceso a configuración ni miembros.";
+      return "Permite crear y gestionar ventas de toda la organización. Para confirmar preventas se necesita también el permiso Confirmar ventas.";
+    }
+
+    if (key === "sales.confirm") {
+      return "Permite confirmar preventas que el usuario puede gestionar. No concede acceso a otras ventas por sí solo.";
+    }
+
+    if (key === "sales.price.edit") {
+      return "Permite modificar manualmente el precio unitario de los productos en preventas. Sin este permiso se usa el precio calculado de la lista del cliente.";
     }
   }
 
@@ -69,6 +77,10 @@ function buildPermissionTooltip(
     if (key === "collections.manage") {
       return "Permite gestionar todas las cobranzas de la organización, incluyendo registrar pagos y modificar estados.";
     }
+  }
+
+  if (key === "reports.manage") {
+    return "Permite abrir, crear y compartir reportes. No concede acceso a los datos de ventas, cobranzas u otros módulos: esos permisos se asignan por separado.";
   }
 
   if (resource === "pricelists") {
@@ -212,6 +224,7 @@ function humanizeResource(resource: string): string {
     treasury: "Tesorería",
     commissions: "Comisiones",
     accounting: "Contabilidad",
+    reports: "Reportes",
     quotes: "Presupuestos",
     distributor: "Distribuidores",
     mercadolibre: "MercadoLibre",
@@ -231,6 +244,8 @@ function humanizeAction(
       "sales.read.all": "Ver todas",
       "sales.manage": "Gestionar propias",
       "sales.manage.all": "Gestionar todas",
+      "sales.confirm": "Confirmar ventas",
+      "sales.price.edit": "Editar precio unitario",
       "collections.read": "Ver propias",
       "collections.read.all": "Ver todas",
       "collections.manage": "Gestionar todas",

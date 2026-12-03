@@ -1980,17 +1980,27 @@ async function checkUnassignedItemsForcePendingStock(
     sales_order_id: string | null;
   },
   parentOrderId: string,
-  orgId: string
+  {
+    orgId,
+    deferSaleSyncUntilShipped,
+  }: {
+    orgId: string;
+    deferSaleSyncUntilShipped: boolean;
+  }
 ): Promise<{ salesOrderId: string | null } | null> {
   if (!parent.quote_id) {
     return null;
   }
 
-  const { count } = await supabase
+  const { count, error } = await supabase
     .from("quote_items")
     .select("id", { count: "exact", head: true })
     .eq("quote_id", parent.quote_id)
     .is("assigned_order_id", null);
+
+  if (deferSaleSyncUntilShipped && error) {
+    throw new Error(`Error al verificar ítems pendientes: ${error.message}`);
+  }
 
   if (!count || count === 0) {
     return null;
@@ -2011,7 +2021,7 @@ async function checkUnassignedItemsForcePendingStock(
 
   if (postStock.includes(parent.status)) {
     const parentSaleId = parent.sales_order_id ?? null;
-    if (parentSaleId) {
+    if (parentSaleId && !deferSaleSyncUntilShipped) {
       await syncSaleStatus(supabase, parentSaleId, orgId, parent.status);
     }
     return { salesOrderId: parentSaleId };
@@ -2020,7 +2030,7 @@ async function checkUnassignedItemsForcePendingStock(
   await updateParentOrderStatus("PENDING_STOCK", parentOrderId, orgId);
 
   const parentSaleId = parent.sales_order_id ?? null;
-  if (parentSaleId) {
+  if (parentSaleId && !deferSaleSyncUntilShipped) {
     await syncSaleStatus(supabase, parentSaleId, orgId, "PENDING_STOCK");
   }
 
@@ -2029,7 +2039,10 @@ async function checkUnassignedItemsForcePendingStock(
 
 export async function recalcParentOrderStatus(
   parentOrderId: string,
-  orgId: string
+  orgId: string,
+  {
+    deferSaleSyncUntilShipped = false,
+  }: { deferSaleSyncUntilShipped?: boolean } = {}
 ): Promise<{ salesOrderId: string | null }> {
   const supabase = await createClient();
 
@@ -2053,7 +2066,7 @@ export async function recalcParentOrderStatus(
     supabase,
     parent,
     parentOrderId,
-    orgId
+    { orgId, deferSaleSyncUntilShipped }
   );
 
   if (unassignedResult) {
@@ -2072,12 +2085,30 @@ export async function recalcParentOrderStatus(
 
   // Sin hijos → padre mantiene su propio status
   if (!children || children.length === 0) {
-    if (parentSaleId) {
+    if (parentSaleId && !deferSaleSyncUntilShipped) {
       await syncSaleStatus(supabase, parentSaleId, orgId, parent.status);
     }
     return { salesOrderId: parentSaleId };
   }
 
+  const newStatus = calculateParentStatus(children);
+  await updateParentOrderStatus(newStatus, parentOrderId, orgId);
+
+  // Despachar o entregar un subpedido no debe confirmar toda la venta y
+  // descontar el stock de los envíos que todavía están pendientes.
+  const hasPendingShipment = children.some(
+    ({ status }) => !["DISPATCHED", "DELIVERED", "CANCELLED"].includes(status)
+  );
+  if (parentSaleId && !(deferSaleSyncUntilShipped && hasPendingShipment)) {
+    await syncSaleStatus(supabase, parentSaleId, orgId, newStatus);
+  }
+
+  return { salesOrderId: parentSaleId };
+}
+
+function calculateParentStatus(
+  children: { id: string; status: OrderFlowStatus }[]
+): OrderFlowStatus {
   const terminalStatuses: OrderFlowStatus[] = ["DELIVERED", "CANCELLED"];
   const nonTerminalChildren = children.filter(
     (c) => !terminalStatuses.includes(c.status as OrderFlowStatus)
@@ -2119,14 +2150,7 @@ export async function recalcParentOrderStatus(
       : "PENDING_STOCK";
   }
 
-  await updateParentOrderStatus(newStatus, parentOrderId, orgId);
-
-  // Sincronizar venta vinculada al padre
-  if (parentSaleId) {
-    await syncSaleStatus(supabase, parentSaleId, orgId, newStatus);
-  }
-
-  return { salesOrderId: parentSaleId };
+  return newStatus;
 }
 
 async function copyDesignFromQuoteToOrder(params: {
@@ -3786,7 +3810,11 @@ export async function dispatchChildOrders(params: {
     });
   }
 
-  await recalcParentOrderStatus(params.parentOrderId, params.orgId);
+  await recalcParentOrderStatus(params.parentOrderId, params.orgId, {
+    deferSaleSyncUntilShipped: !params.childOrderIds.includes(
+      params.parentOrderId
+    ),
+  });
 
   return dispatchGroupId;
 }
@@ -3888,7 +3916,11 @@ export async function deliverChildOrders(params: {
     }
   }
 
-  await recalcParentOrderStatus(params.parentOrderId, params.orgId);
+  await recalcParentOrderStatus(params.parentOrderId, params.orgId, {
+    deferSaleSyncUntilShipped: !params.childOrderIds.includes(
+      params.parentOrderId
+    ),
+  });
 }
 
 type OrderRevertInfo = {

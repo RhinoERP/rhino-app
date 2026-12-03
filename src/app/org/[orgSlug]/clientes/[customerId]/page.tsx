@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CustomerInfoCard } from "@/components/customers/customer-info-card";
 import { CustomerMetricsCards } from "@/components/customers/customer-metrics-cards";
+import { CustomerSitesCard } from "@/components/customers/customer-sites-card";
 import { RecentQuotesCard } from "@/components/customers/recent-quotes-card";
 import { RecentSalesCard } from "@/components/customers/recent-sales-card";
 import { SupplierAssignmentsCard } from "@/components/customers/supplier-assignments-card";
@@ -24,13 +25,19 @@ import {
 } from "@/modules/collections/service/collections.service";
 import { getAssignmentsByCustomer } from "@/modules/customer-supplier-assignments/service/assignments.service";
 import { getCustomerWithStats } from "@/modules/customers/service/customers.service";
+import type { Customer } from "@/modules/customers/types";
 import { getDebitNotesByCustomerId } from "@/modules/debit-notes/service/debit-notes.service";
+import { getOrganizationSalesMembersBySlug } from "@/modules/organizations/service/members.service";
 import { guardOrganizationPermissionAccess } from "@/modules/organizations/service/module-access.service";
 import { getOrgSettings } from "@/modules/organizations/service/org-settings.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
+import { isOrganizationModuleEnabled } from "@/modules/organizations/utils/module-flags";
 import { READ_PERMISSIONS } from "@/modules/organizations/utils/permission-groups";
+import { getPriceLevelsByOrgSlug } from "@/modules/price-levels/service/price-levels.service";
 import { getPriceListsByOrgSlug } from "@/modules/price-lists/service/price-lists.service";
 import { getQuoteMetricsAction } from "@/modules/quotes/actions/get-quote-metrics.action";
+import { getSalesAccessContext } from "@/modules/sales/service/sales.service";
+import { resolvePreSaleCustomerContext } from "@/modules/sales/utils/pre-sale-customer-context";
 import {
   getSalesPriceListById,
   getSalesPriceListsByOrgSlug,
@@ -52,6 +59,26 @@ const dateFormatter = new Intl.DateTimeFormat("es-AR", {
   minute: "2-digit",
 });
 
+async function getAssignedCustomerPricing(
+  orgSlug: string,
+  customer: Pick<Customer, "price_level_id" | "sales_price_list_id">
+) {
+  const [assignedPriceList, priceLevels] = await Promise.all([
+    customer.sales_price_list_id
+      ? getSalesPriceListById(orgSlug, customer.sales_price_list_id)
+      : Promise.resolve(null),
+    customer.price_level_id
+      ? getPriceLevelsByOrgSlug(orgSlug)
+      : Promise.resolve([]),
+  ]);
+  return {
+    assignedPriceList,
+    assignedPriceLevel:
+      priceLevels.find((level) => level.id === customer.price_level_id) ?? null,
+  };
+}
+
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: composes independent customer detail cards
 export default async function CustomerDetailsPage({
   params,
 }: CustomerDetailsPageProps) {
@@ -65,6 +92,7 @@ export default async function CustomerDetailsPage({
     creditBreakdown,
     orgSettings,
     debitNotes,
+    siteAccess,
   ] = await Promise.all([
     getOrganizationBySlug(orgSlug),
     getCustomerWithStats(orgSlug, customerId),
@@ -72,6 +100,7 @@ export default async function CustomerDetailsPage({
     getCustomerCreditBreakdown(orgSlug, customerId),
     getOrgSettings(orgSlug),
     getDebitNotesByCustomerId(orgSlug, customerId),
+    getSalesAccessContext(orgSlug),
   ]);
 
   if (!customerWithStats) {
@@ -79,10 +108,16 @@ export default async function CustomerDetailsPage({
   }
 
   const productionEnabled = organization?.production_enabled === true;
+  const canReadQuotes =
+    siteAccess.isOrganizationAdmin ||
+    READ_PERMISSIONS.quotes.some((permission) =>
+      siteAccess.permissions.includes(permission)
+    );
 
-  const quoteMetrics = productionEnabled
-    ? await getQuoteMetricsAction(orgSlug, customerId)
-    : null;
+  const quoteMetrics =
+    productionEnabled && canReadQuotes
+      ? await getQuoteMetricsAction(orgSlug, customerId)
+      : null;
 
   const configurablePriceListsEnabled =
     orgSettings.configurable_price_lists_enabled;
@@ -99,11 +134,36 @@ export default async function CustomerDetailsPage({
 
   const { stats, recentSales, ...customer } = customerWithStats;
 
-  const assignedPriceList = customer.sales_price_list_id
-    ? await getSalesPriceListById(orgSlug, customer.sales_price_list_id)
-    : null;
+  const { assignedPriceList, assignedPriceLevel } =
+    await getAssignedCustomerPricing(orgSlug, customer);
 
   const displayName = customer.fantasy_name || customer.business_name;
+  const canReadCollections =
+    siteAccess.isOrganizationAdmin ||
+    READ_PERMISSIONS.collections.some((permission) =>
+      siteAccess.permissions.includes(permission)
+    );
+  const hasPreSaleAccess =
+    customer.is_active &&
+    isOrganizationModuleEnabled(organization, "wholesale") &&
+    !productionEnabled &&
+    siteAccess.canManage;
+  const customerVisibleInPreSale =
+    siteAccess.canViewAll ||
+    customer.assigned_seller_id === siteAccess.userId ||
+    !customer.assigned_seller_id;
+  const preSaleContext =
+    hasPreSaleAccess && customerVisibleInPreSale
+      ? resolvePreSaleCustomerContext({
+          requestedCustomerId: customerId,
+          visibleCustomers: [customer],
+          sellers: await getOrganizationSalesMembersBySlug(orgSlug),
+          userId: siteAccess.userId,
+          canAssignAnySeller:
+            siteAccess.isOrganizationAdmin || siteAccess.canManageAll,
+        })
+      : null;
+  const canStartPreSale = preSaleContext?.customerId === customerId;
   const createdAt = customer.created_at
     ? dateFormatter.format(new Date(customer.created_at))
     : "-";
@@ -140,12 +200,23 @@ export default async function CustomerDetailsPage({
                 {customer.cuit ? `CUIT ${customer.cuit}` : "CUIT no informado"}
               </p>
             </div>
+            {canStartPreSale && (
+              <Button asChild className="w-full sm:w-auto">
+                <Link
+                  href={`/org/${orgSlug}/preventa/nueva?customerId=${encodeURIComponent(customerId)}`}
+                >
+                  Empezar preventa
+                </Link>
+              </Button>
+            )}
           </div>
 
           {/* Mobile: Info Card appears here (first) */}
           <div className="block lg:hidden">
             <CustomerInfoCard
+              assignedPriceLevel={assignedPriceLevel}
               assignedPriceList={assignedPriceList}
+              canReadCollections={canReadCollections}
               createdAt={createdAt}
               customer={customer}
               mapsLink={mapsLink}
@@ -169,12 +240,21 @@ export default async function CustomerDetailsPage({
           />
 
           {/* Presupuestos */}
-          {productionEnabled && (
+          {productionEnabled && canReadQuotes && (
             <RecentQuotesCard customerId={customerId} orgSlug={orgSlug} />
           )}
 
           {/* Recent Sales */}
-          <RecentSalesCard orgSlug={orgSlug} sales={recentSales} />
+          {(siteAccess.canManage || siteAccess.isOrganizationAdmin) && (
+            <CustomerSitesCard
+              canManage={siteAccess.isOrganizationAdmin}
+              customerId={customerId}
+              orgSlug={orgSlug}
+            />
+          )}
+          {siteAccess.canRead && (
+            <RecentSalesCard orgSlug={orgSlug} sales={recentSales} />
+          )}
 
           <DebitNotesCard debitNotes={debitNotes} orgSlug={orgSlug} />
 
@@ -194,7 +274,9 @@ export default async function CustomerDetailsPage({
         {/* Desktop: Info Card appears here (sidebar) */}
         <div className="hidden w-full lg:block lg:w-80 lg:max-w-xs xl:max-w-sm">
           <CustomerInfoCard
+            assignedPriceLevel={assignedPriceLevel}
             assignedPriceList={assignedPriceList}
+            canReadCollections={canReadCollections}
             createdAt={createdAt}
             customer={customer}
             mapsLink={mapsLink}

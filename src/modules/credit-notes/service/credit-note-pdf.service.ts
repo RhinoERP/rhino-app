@@ -194,6 +194,10 @@ export type CreditNotePDFData = {
     saleNumber?: number | null;
     invoiceNumber?: string | null;
     currency?: string | null;
+    fiscalCurrency?: {
+      code: "PES" | "DOL";
+      rate: number | null;
+    };
   } | null;
   amount: number;
   observations?: string | null;
@@ -532,9 +536,9 @@ function buildCustomerAddress(data: CreditNotePDFData): string {
     .join(" - ");
 }
 
-async function generateCreditNoteQrDataUrl(
+export function buildCreditNoteQrVerifierUrl(
   data: CreditNotePDFData
-): Promise<string | null> {
+): string | null {
   if (
     !(
       data.fiscal.isAuthorized &&
@@ -548,26 +552,51 @@ async function generateCreditNoteQrDataUrl(
     return null;
   }
 
+  const fallbackCurrencyCode = data.sale?.currency === "USD" ? "DOL" : "PES";
+  const currencyCode =
+    data.fiscal.currency ??
+    data.sale?.fiscalCurrency?.code ??
+    fallbackCurrencyCode;
+  const currencyRate =
+    (data.fiscal.currency === undefined
+      ? data.sale?.fiscalCurrency?.rate
+      : data.fiscal.currencyRate) ?? (currencyCode === "PES" ? 1 : null);
+  if (currencyCode === "DOL" && currencyRate === null) {
+    return null;
+  }
+
   try {
-    const cuitDocumentType =
-      data.customer.cuit || data.customer.document ? 80 : null;
-    const verifierUrl = buildArcaQrVerifierUrlFromInput({
+    const document = data.customer.document;
+    const cuitDocumentType = document || data.customer.cuit ? 80 : null;
+    return buildArcaQrVerifierUrlFromInput({
       issueDate: data.issueDate,
       issuerCuit: data.issuer.cuit,
       pointOfSale: data.fiscal.pointOfSale,
       voucherTypeCode: data.fiscal.voucherTypeCode,
       voucherNumber: data.fiscal.voucherNumber,
       totalAmount: data.amount,
-      currency: data.fiscal.currency ?? "PES",
-      currencyRate: data.fiscal.currencyRate ?? 1,
+      currency: currencyCode,
+      currencyRate: currencyRate ?? 1,
       receiverDocumentNumber: getNumericIdentifier(
-        data.customer.document?.number ?? data.customer.cuit
+        document?.number ?? data.customer.cuit
       ),
-      receiverDocumentType:
-        data.customer.document?.type === "DNI" ? 96 : cuitDocumentType,
+      receiverDocumentType: document?.type === "DNI" ? 96 : cuitDocumentType,
       authorizationCode: data.fiscal.cae,
     });
+  } catch {
+    return null;
+  }
+}
 
+async function generateCreditNoteQrDataUrl(
+  data: CreditNotePDFData
+): Promise<string | null> {
+  const verifierUrl = buildCreditNoteQrVerifierUrl(data);
+  if (!verifierUrl) {
+    return null;
+  }
+
+  try {
     return await QRCode.toDataURL(verifierUrl, {
       errorCorrectionLevel: "M",
       margin: 1,
@@ -590,7 +619,7 @@ function buildItemsRows(items: CreditNotePDFItem[], currency?: string): string {
           <td class="cell-code">${displayValue(item.code)}</td>
           <td class="cell-right">${formatQuantityValue(item.quantity)}</td>
           <td class="cell-detail">${displayValue(item.detail)}</td>
-          <td class="cell-center">${displayValue(item.unitOfMeasure)}</td>
+          <td class="cell-center">${displayValue(item.unitOfMeasure === "CAJA" ? "UN" : item.unitOfMeasure)}</td>
           <td class="cell-right">${formatQuantityValue(item.weightQuantity)}</td>
           <td class="cell-right">${formatCompactCurrency(item.unitPrice, currency)}</td>
           <td class="cell-right">${formatPercentValue(item.discountPercent)}</td>

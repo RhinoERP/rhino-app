@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { getBaseUnitPrice } from "@/modules/inventory/utils/case-units";
+import { capturePreSaleCreationSnapshot } from "@/modules/sales/service/pre-sale-creation-snapshot.service";
 import { prepareWhatsAppPreSaleOrder } from "@/modules/sales/service/sales.service";
 import { computeAverageQuantityPerUnit } from "@/modules/sales/utils/quantity-per-unit";
 import { formatAssistantReply } from "../../../../services/whatsapp-agent/src/response-capitalization";
@@ -403,10 +405,29 @@ async function verifyContext(
   };
 }
 
+function priceNumber(value: unknown): number {
+  if (
+    (typeof value !== "number" && typeof value !== "string") ||
+    (typeof value === "string" && !value.trim())
+  ) {
+    throw new Error(
+      "El producto o la lista no tienen un precio válido; requiere revisión comercial"
+    );
+  }
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) {
+    throw new Error(
+      "El producto o la lista no tienen un precio válido; requiere revisión comercial"
+    );
+  }
+  return amount;
+}
+
 async function resolvePrice(params: {
   organizationId: string;
   priceListId: string;
   productId: string;
+  timezone: string;
 }) {
   const supabase = createWhatsAppAdminClient();
   const [
@@ -434,19 +455,28 @@ async function resolvePrice(params: {
   if (priceListError || !priceList?.is_active) {
     throw new Error("La lista de precios de WhatsApp no está disponible");
   }
-  if (priceList.valid_from > new Date().toISOString().slice(0, 10)) {
+  const localDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: params.timezone,
+  }).format(new Date());
+  if (priceList.valid_from > localDate) {
     throw new Error("La lista de precios de WhatsApp aún no está vigente");
   }
 
-  const basePrice = Number(product.calculated_sale_price ?? 0);
+  const basePrice = priceNumber(product.calculated_sale_price);
+  if (basePrice < 0) {
+    throw new Error(
+      "El producto no tiene un precio válido; requiere revisión comercial"
+    );
+  }
   const type = priceList.type ?? "PERCENTAGE";
-  const value = Number(
+  const value = priceNumber(
     priceList.value ?? (type === "PERCENTAGE" ? priceList.percentage : 0) ?? 0
   );
-  const unitPrice =
+  const unitPrice = priceNumber(
     type === "PRICE"
       ? roundMoney(Math.max(0, basePrice + value))
-      : roundMoney(Math.max(0, basePrice * (1 + value / 100)));
+      : roundMoney(Math.max(0, basePrice * (1 + value / 100)))
+  );
 
   return {
     productId: product.id,
@@ -505,6 +535,26 @@ async function mutate(
   if (error) {
     throw new Error(error.message);
   }
+  if (
+    operation === "CONVERT" &&
+    data &&
+    typeof data === "object" &&
+    "preSaleId" in data &&
+    typeof data.preSaleId === "string"
+  ) {
+    try {
+      await capturePreSaleCreationSnapshot(
+        createWhatsAppAdminClient(),
+        context.organizationId,
+        data.preSaleId
+      );
+    } catch (snapshotError) {
+      console.warn(
+        "No se pudo conservar el original de la preventa de WhatsApp",
+        snapshotError
+      );
+    }
+  }
   return data;
 }
 
@@ -544,6 +594,7 @@ async function cartSummary(context: VerifiedContext) {
             organizationId: context.organizationId,
             priceListId: context.salesPriceListId,
             productId: item.product_id,
+            timezone: context.timezone,
           }).catch(() => null)
         : { unitPrice: Number(item.unit_price) };
       const quantity = Number(item.quantity);
@@ -838,6 +889,7 @@ async function getOffer(context: VerifiedContext, productId: string) {
       organizationId: context.organizationId,
       priceListId: context.salesPriceListId,
       productId,
+      timezone: context.timezone,
     }),
     createWhatsAppAdminClient()
       .from("view_stock_detail")
@@ -855,6 +907,20 @@ async function getOffer(context: VerifiedContext, productId: string) {
   return {
     ...offer,
     ...presentation,
+    // Cart and stock quantities always use individual units. Expose the
+    // commercial presentation separately so the assistant can quote a box.
+    unitPrice: getBaseUnitPrice(
+      offer.unitPrice,
+      presentation.unitOfMeasure,
+      presentation.unitsPerBox
+    ),
+    ...(presentation.unitOfMeasure === "CAJA"
+      ? {
+          unitOfMeasure: "UN",
+          commercialUnitOfMeasure: "CAJA",
+          pricePerBox: offer.unitPrice,
+        }
+      : {}),
     stockAvailable: stockResult.data?.total_stock ?? null,
   };
 }
@@ -919,6 +985,7 @@ async function getRecommendations(
       organizationId: context.organizationId,
       priceListId: context.salesPriceListId,
       productId: args.related_product_id,
+      timezone: context.timezone,
     });
   }
   const supabase = createWhatsAppAdminClient();
@@ -963,6 +1030,14 @@ async function upsertCartItem(
 ) {
   await expectedCart(context, args);
   const offer = await getOffer(context, args.product_id);
+  if (
+    offer.commercialUnitOfMeasure === "CAJA" &&
+    !Number.isSafeInteger(args.quantity)
+  ) {
+    throw new Error(
+      "Indicá una cantidad entera de unidades para el producto por caja"
+    );
+  }
   const pieceRequest =
     args.quantity_kind === "PIECE" && offer.unitOfMeasure !== "UN";
   if (args.quantity_kind === "PIECE" && !Number.isInteger(args.quantity)) {
@@ -1094,6 +1169,10 @@ async function prepareQuote(context: VerifiedContext, expected: CartVersion) {
             : null,
         unitPrice: offers[index].unitPrice,
         basePrice: offers[index].unitPrice,
+        unitOfMeasure:
+          offers[index].commercialUnitOfMeasure === "CAJA"
+            ? ("CAJA" as const)
+            : undefined,
         tracksStockUnits: offers[index].tracksStockUnits,
       })),
     },

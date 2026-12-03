@@ -115,7 +115,9 @@ function getAvailableActions(
       return ["invoice", "dispatch", "cancel"];
     }
     if (status === "DRAFT") {
-      return ["confirm", "cancel"];
+      return selectedSales.every((sale) => sale.access?.canConfirm === true)
+        ? ["confirm", "cancel"]
+        : ["cancel"];
     }
     if (status === "DELIVERED") {
       return ["invoice"];

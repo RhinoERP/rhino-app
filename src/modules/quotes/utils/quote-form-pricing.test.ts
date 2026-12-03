@@ -6,6 +6,7 @@ import { mapQuoteFormItems } from "./quote-form-items";
 import {
   computeQuoteItemSubtotal,
   convertQuoteItemsCurrency,
+  getAdjustedQuoteUnitPrice,
   repriceQuoteItems,
 } from "./quote-form-pricing";
 import { buildQuoteTaxLines, computeQuoteTotals } from "./quote-line-calcs";
@@ -50,6 +51,20 @@ function makeItem(
 }
 
 describe("precios y extras del presupuesto", () => {
+  it("applies commercial box pricing before converting to individual-unit quote prices", () => {
+    const product = {
+      ...campera,
+      unitOfMeasure: "CAJA" as const,
+      unitsPerBox: 6,
+    };
+    expect(getAdjustedQuoteUnitPrice(product, noPricing, "ARS", null)).toBe(
+      100 / 6
+    );
+    expect(getAdjustedQuoteUnitPrice(product, noPricing, "USD", 1000)).toBe(
+      0.1 / 6
+    );
+  });
+
   it("convierte los extras existentes una sola vez al pasar de ARS a USD", () => {
     const [item] = convertQuoteItemsCurrency({
       items: [
@@ -201,5 +216,38 @@ describe("precios y extras del presupuesto", () => {
       exchangeRate: 1000,
     });
     expect(same).toBe(item);
+  });
+
+  it("suspende solo el IVA cuando la operación es exenta", () => {
+    const fallbackTaxes = [
+      {
+        taxId: "iva",
+        name: "IVA 21%",
+        rate: 21,
+        taxCodeSnapshot: "IVA_21",
+      },
+      {
+        taxId: "iibb",
+        name: "IIBB 3%",
+        rate: 3,
+        taxCodeSnapshot: "IIBB",
+      },
+    ];
+
+    const normal = computeQuoteTotals({
+      items: [makeItem("campera", 100)],
+      fallbackTaxes,
+    });
+    const exempt = computeQuoteTotals({
+      items: [makeItem("campera", 100)],
+      fallbackTaxes,
+      isVatExempt: true,
+    });
+
+    expect(normal.totalTaxAmount).toBe(24);
+    expect(normal.totalAmount).toBe(124);
+    expect(exempt.totalTaxAmount).toBe(3);
+    expect(exempt.totalAmount).toBe(103);
+    expect(exempt.taxPlan.aggregateTaxes).toHaveLength(1);
   });
 });

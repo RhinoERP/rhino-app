@@ -380,6 +380,12 @@ async function ensureReceivable(params: {
     return existing.id;
   }
 
+  if (!params.customerId) {
+    throw new Error(
+      "No se puede crear una cuenta por cobrar sin un cliente asociado."
+    );
+  }
+
   const { data, error } = await params.supabase
     .from("accounts_receivable")
     .insert({

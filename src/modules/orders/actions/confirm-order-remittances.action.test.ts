@@ -148,7 +148,32 @@ describe("confirmOrderRemittancesAction", () => {
       total: 200,
       currency: "ARS",
       snapshot_version: 1,
-      header_snapshot: payload.header_snapshot,
+      header_snapshot: {
+        ...z.record(z.string(), z.json()).parse(payload.header_snapshot),
+        remittance: {
+          ...plan.header,
+          fiscal: {
+            authorizationId: "60000000-0000-4000-8000-000000000001",
+            cai: "12345678901234",
+            expiresAt: "2026-12-31",
+            pointOfSale: 9,
+            number: 1,
+            mode: "self_printed",
+            firstNumber: 1,
+            lastNumber: null,
+            businessName: "Safe",
+            cuit: "30710158230",
+            address: "Calle 123",
+            vatCondition: "IVA RESPONSABLE INSCRITO",
+            grossIncome: "123",
+            activityStart: "2020-01-01",
+            printerName: "",
+            printerCuit: "",
+            printerRegistration: "",
+            printedAt: "",
+          },
+        },
+      },
       pdf_url: null,
       created_at: "2026-11-12T15:00:00Z",
       voided_at: null,
@@ -195,7 +220,9 @@ describe("confirmOrderRemittancesAction", () => {
     expect(mocks.rpc.mock.calls[1][1]).toEqual(firstArgs);
     expect(mocks.prepare).toHaveBeenCalledTimes(1);
     expect(mocks.recalc).toHaveBeenCalledTimes(2);
-    expect(mocks.recalc).toHaveBeenCalledWith("parent", "org");
+    expect(mocks.recalc).toHaveBeenCalledWith("parent", "org", {
+      deferSaleSyncUntilShipped: true,
+    });
   });
 
   it("retries legacy synchronization after a committed dispatch without issuing again", async () => {
@@ -235,5 +262,34 @@ describe("confirmOrderRemittancesAction", () => {
     const forbidden = await confirmOrderRemittancesAction(input);
     expect(forbidden.success).toBe(false);
     expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it("confirms a standalone root using itself as parent and documentary source", async () => {
+    mocks.prepare.mockResolvedValue({
+      success: true,
+      data: { ...plan, parentOrderId: child },
+    });
+    expect((await confirmOrderRemittancesAction(input)).success).toBe(true);
+    expect(mocks.rpc).toHaveBeenCalledWith(
+      "commit_order_remittance_documents",
+      expect.objectContaining({
+        p_parent_order_id: child,
+        p_order_ids: [child],
+        p_documents: expect.arrayContaining([
+          expect.objectContaining({
+            lines: expect.arrayContaining([
+              expect.objectContaining({
+                sources: [
+                  { order_id: child, quote_item_id: item, quantity: 20 },
+                ],
+              }),
+            ]),
+          }),
+        ]),
+      })
+    );
+    expect(mocks.recalc).toHaveBeenCalledWith(child, "org", {
+      deferSaleSyncUntilShipped: false,
+    });
   });
 });

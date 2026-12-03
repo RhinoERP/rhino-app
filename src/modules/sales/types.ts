@@ -66,6 +66,7 @@ export type PreSaleItemInput = {
    */
   weightQuantity?: number | null;
   unitPrice: number;
+  unitOfMeasure?: Database["public"]["Enums"]["unit_of_measure_type"] | null;
   basePrice?: number;
   discountAmount?: number | null;
   discountPercentage?: number | null;
@@ -109,6 +110,7 @@ export type ConfirmSaleOrderInput = {
   expirationDate?: string | null;
   creditDays?: number | null;
   invoiceType?: Database["public"]["Enums"]["invoice_type"];
+  isVatExempt?: boolean;
   invoiceNumber?: string | null;
   commercialExchangeRate?: number | null;
   fiscalExchangeRate?: number | null;
@@ -130,6 +132,7 @@ export type CreatePreSaleOrderInput = {
   expirationDate?: string | null;
   creditDays?: number | null;
   invoiceType?: Database["public"]["Enums"]["invoice_type"];
+  isVatExempt?: boolean;
   invoiceNumber?: string | null;
   observations?: string | null;
   salesPriceListId?: string | null;
