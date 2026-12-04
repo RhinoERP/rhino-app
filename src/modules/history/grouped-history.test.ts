@@ -38,6 +38,7 @@ describe("history grouping requests", () => {
       documentCode: "FC",
       dateFrom: "2020-01-01",
       dateTo: "2026-11-25",
+      settlementStatus: "PARTIAL" as const,
     };
     await getHistoryGroups({
       orgSlug: "org",
@@ -46,16 +47,19 @@ describe("history grouping requests", () => {
       page: 3,
       pageSize: 20,
     });
-    expect(mocks.rpc).toHaveBeenLastCalledWith("get_chess_history_groups", {
-      p_org: "org-1",
-      p_kind: "purchases",
-      p_search: filters.search,
-      p_type: "FC",
-      p_from: filters.dateFrom,
-      p_to: filters.dateTo,
-      p_offset: 40,
-      p_limit: 20,
-    });
+    expect(mocks.rpc).toHaveBeenLastCalledWith(
+      "get_chess_purchase_history_groups",
+      {
+        p_org: "org-1",
+        p_status: "PARTIAL",
+        p_search: filters.search,
+        p_type: "FC",
+        p_from: filters.dateFrom,
+        p_to: filters.dateTo,
+        p_offset: 40,
+        p_limit: 20,
+      }
+    );
     await getHistoryGroupDocuments({
       orgSlug: "org",
       kind: "purchases",
@@ -64,10 +68,10 @@ describe("history grouping requests", () => {
       offset: 20,
     });
     expect(mocks.rpc).toHaveBeenLastCalledWith(
-      "get_chess_history_group_documents",
+      "get_chess_purchase_history_group_documents",
       {
         p_org: "org-1",
-        p_kind: "purchases",
+        p_status: "PARTIAL",
         p_search: filters.search,
         p_type: "FC",
         p_from: filters.dateFrom,
@@ -158,6 +162,9 @@ describe("grouped exports", () => {
       "Sin conciliar",
       0,
       "OP 1; OP 2",
+      null,
+      null,
+      null,
     ]);
   });
 
