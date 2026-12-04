@@ -2,6 +2,7 @@
 
 import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
 import { useEffect, useState, useTransition } from "react";
+import { PurchaseSettlementFilter } from "@/components/purchases/purchase-settlement-filter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -58,6 +59,7 @@ export function GroupedHistoryList({
       tipo: parseAsString,
       desde: parseAsString,
       hasta: parseAsString,
+      estado: parseAsString,
       page: parseAsInteger.withDefault(1),
     },
     { shallow: false, startTransition }
@@ -76,7 +78,11 @@ export function GroupedHistoryList({
   }, [input, query.search, setQuery]);
   const pageCount = Math.max(1, Math.ceil(result.totalCount / pageSize));
   const hasFilters = Boolean(
-    query.search || query.tipo || query.desde || query.hasta
+    query.search ||
+      query.tipo ||
+      query.desde ||
+      query.hasta ||
+      (kind === "purchases" && query.estado)
   );
   const signature = JSON.stringify(filters);
   return (
@@ -116,6 +122,14 @@ export function GroupedHistoryList({
             ))}
           </SelectContent>
         </Select>
+        {kind === "purchases" ? (
+          <PurchaseSettlementFilter
+            onChange={(value) =>
+              setQuery({ estado: value === "all" ? null : value, page: 1 })
+            }
+            value={query.estado}
+          />
+        ) : null}
         <Input
           aria-label="Fecha desde"
           className="h-8 w-36"
@@ -143,6 +157,7 @@ export function GroupedHistoryList({
                 tipo: null,
                 desde: null,
                 hasta: null,
+                estado: null,
                 page: 1,
               });
             }}

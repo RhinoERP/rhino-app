@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  type PurchaseSettlement,
+  purchaseAppliedAmount,
+  purchaseSettlementStatusSchema,
+} from "@/modules/purchases/historical/purchase-settlement";
 
 export const historyKindSchema = z.enum(["sales", "purchases"]);
 export type HistoryKind = z.infer<typeof historyKindSchema>;
@@ -7,6 +12,7 @@ export const historyGroupFiltersSchema = z.object({
   documentCode: z.string().max(16).optional(),
   dateFrom: z.iso.date().optional(),
   dateTo: z.iso.date().optional(),
+  settlementStatus: purchaseSettlementStatusSchema.optional(),
 });
 export type HistoryGroupFilters = z.infer<typeof historyGroupFiltersSchema>;
 export type HistoryPartyGroup = {
@@ -19,7 +25,7 @@ export type HistoryGroupPage = {
   totalCount: number;
   documentCount: number;
 };
-export type HistoryGroupDocument = {
+export type HistoryGroupDocument = PurchaseSettlement & {
   id: string;
   party_key: string;
   party_name: string;
@@ -82,10 +88,16 @@ export function groupedExportContent(
     "Estado de cuenta",
   ];
   if (kind === "purchases") {
-    headers.push("Compras netas", "Órdenes de pago (referencias)");
+    headers.push(
+      "Compras netas",
+      "Órdenes de pago (referencias)",
+      "Importe aplicado",
+      "Diferencia por conciliar",
+      "Importe emitido sin cancelar"
+    );
   }
   const rows = documents.map((doc) => {
-    const values: (string | number)[] = [
+    const values: (string | number | null)[] = [
       historyGroupDate(doc.document_date),
       doc.printed_number,
       doc.document_name,
@@ -99,7 +111,10 @@ export function groupedExportContent(
     if (kind === "purchases") {
       values.push(
         Number(doc.purchase_amount),
-        doc.payment_references.join("; ")
+        doc.payment_references.join("; "),
+        purchaseAppliedAmount(doc),
+        doc.unexplained_amount ?? null,
+        doc.issued_amount ?? null
       );
     }
     return values;

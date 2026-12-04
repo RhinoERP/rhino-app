@@ -23,7 +23,9 @@ export type GroupDocumentsRequest = z.input<typeof groupDocumentsRequestSchema>;
 function rpcFilters(request: z.infer<typeof baseSchema>, orgId: string) {
   return {
     p_org: orgId,
-    p_kind: request.kind,
+    ...(request.kind === "purchases"
+      ? { p_status: request.filters.settlementStatus ?? "" }
+      : { p_kind: request.kind }),
     p_search: request.filters.search ?? "",
     p_type: request.filters.documentCode ?? "",
     p_from: request.filters.dateFrom ?? null,
@@ -46,7 +48,9 @@ export async function getHistoryGroups(
   }
   const client = await createClient();
   const { data, error } = await client.rpc(
-    "get_chess_history_groups" as never,
+    (request.kind === "purchases"
+      ? "get_chess_purchase_history_groups"
+      : "get_chess_history_groups") as never,
     {
       ...rpcFilters(request, org.id),
       p_offset: (request.page - 1) * request.pageSize,
@@ -72,7 +76,9 @@ export async function getHistoryGroupDocuments(input: GroupDocumentsRequest) {
   }
   const client = await createClient();
   const { data, error } = await client.rpc(
-    "get_chess_history_group_documents" as never,
+    (request.kind === "purchases"
+      ? "get_chess_purchase_history_group_documents"
+      : "get_chess_history_group_documents") as never,
     {
       ...rpcFilters(request, org.id),
       p_party_keys: request.partyKeys ?? null,

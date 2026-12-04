@@ -9,8 +9,10 @@ vi.mock("@/modules/organizations/service/organizations.service", () => ({
 
 import { collectPurchaseHistoryExport } from "../chess-history";
 import {
+  getPurchaseHistoryDetail,
   getPurchaseHistoryExport,
   getPurchaseHistoryPage,
+  getPurchasePaymentMovementsPage,
 } from "./chess-purchase-history.service";
 
 function database({
@@ -74,6 +76,7 @@ describe("CHESS purchase history uses a chainable PostgREST query", () => {
       search: "SHERATON",
       documentCode: "FC",
       dateFrom: "2020-01-01",
+      settlementStatus: "PARTIAL",
     });
     expect(result?.totalCount).toBe(65);
     expect(result?.data).toHaveLength(20);
@@ -87,6 +90,10 @@ describe("CHESS purchase history uses a chainable PostgREST query", () => {
     expect(query?.searchParams.get("order")).toBe("document_date.desc,id.asc");
     expect(query?.searchParams.get("document_code")).toBe("eq.FC");
     expect(query?.searchParams.get("document_date")).toBe("gte.2020-01-01");
+    expect(query?.pathname).toBe(
+      "/rest/v1/historical_purchase_documents_reconciled"
+    );
+    expect(query?.searchParams.get("settlement_status")).toBe("eq.PARTIAL");
     expect(requests).toHaveLength(2);
   });
 
@@ -109,6 +116,7 @@ describe("CHESS purchase history uses a chainable PostgREST query", () => {
         {
           search: "SHERATON",
           dateTo: "2026-11-25",
+          settlementStatus: "PARTIAL",
         },
         offset
       )
@@ -123,6 +131,7 @@ describe("CHESS purchase history uses a chainable PostgREST query", () => {
       expect(page.searchParams.get("or")).toContain("SHERATON");
       expect(page.searchParams.get("document_date")).toBe("lte.2026-11-25");
       expect(page.searchParams.get("organization_id")).toBe("eq.org-1");
+      expect(page.searchParams.get("settlement_status")).toBe("eq.PARTIAL");
     }
   });
 
@@ -144,5 +153,40 @@ describe("CHESS purchase history uses a chainable PostgREST query", () => {
       "No tienes permisos"
     );
     expect(requests.every((url) => url.pathname.includes("/rpc/"))).toBe(true);
+  });
+
+  it("paginates advances and exceptions with server-side organization and supplier scope", async () => {
+    const requests = database({ count: 70 });
+    const result = await getPurchasePaymentMovementsPage("org", {
+      page: 2,
+      supplierCode: "12",
+      matchStatus: "ADVANCE",
+    });
+    expect(result?.data).toHaveLength(20);
+    const url = requests.find((request) =>
+      request.pathname.includes("/historical_purchase_payment_movements")
+    );
+    expect(url?.searchParams.get("organization_id")).toBe("eq.org-1");
+    expect(url?.searchParams.get("supplier_chess_code")).toBe("eq.12");
+    expect(url?.searchParams.get("match_status")).toBe("eq.ADVANCE");
+    expect(url?.searchParams.get("offset")).toBe("50");
+    expect(url?.searchParams.get("limit")).toBe("50");
+  });
+
+  it("loads only the linked document applications and refuses denied access", async () => {
+    const requests = database();
+    await getPurchaseHistoryDetail("org", "doc-1");
+    const applications = requests.find((url) =>
+      url.pathname.includes("/historical_purchase_payment_movements")
+    );
+    expect(applications?.searchParams.get("historical_document_id")).toBe(
+      "eq.doc-1"
+    );
+    expect(applications?.searchParams.get("organization_id")).toBe("eq.org-1");
+    const denied = database({ permitted: false });
+    expect(
+      await getPurchasePaymentMovementsPage("org", { page: 1 })
+    ).toBeNull();
+    expect(denied).toHaveLength(1);
   });
 });
