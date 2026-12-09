@@ -50,6 +50,7 @@ export const organizationSettingsSchema = z.object({
   seller_offline_purge_after_hours: z.number().int().min(1).default(72),
   initial_balances_enabled: z.boolean().default(false),
   allow_preventa_arca_invoicing: z.boolean().default(false),
+  commercial_sale_review_enabled: z.boolean().default(false),
   sales_default_tax_ids: z.array(z.string().uuid()).default([]),
   sales_enabled_payment_methods: z
     .array(
@@ -149,6 +150,7 @@ export const ORGANIZATION_SETTINGS_DEFAULTS: OrganizationSettingsData = {
   seller_offline_purge_after_hours: 72,
   initial_balances_enabled: false,
   allow_preventa_arca_invoicing: false,
+  commercial_sale_review_enabled: false,
   sales_default_tax_ids: [],
   sales_enabled_payment_methods: [],
   non_invoiced_payment_methods: [],

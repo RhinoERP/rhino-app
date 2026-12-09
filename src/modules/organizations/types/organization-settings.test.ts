@@ -189,6 +189,24 @@ describe("organization preventa ARCA setting", () => {
   });
 });
 
+describe("organization commercial review setting", () => {
+  it("defaults to off for existing organizations", () => {
+    expect(
+      organizationSettingsSchema.parse({}).commercial_sale_review_enabled
+    ).toBe(false);
+    expect(ORGANIZATION_SETTINGS_DEFAULTS.commercial_sale_review_enabled).toBe(
+      false
+    );
+  });
+
+  it("can be enabled per organization", () => {
+    expect(
+      organizationSettingsSchema.parse({ commercial_sale_review_enabled: true })
+        .commercial_sale_review_enabled
+    ).toBe(true);
+  });
+});
+
 describe("organization POS accounting defaults", () => {
   it("keeps default POS customer and account codes nullable", () => {
     const parsed = organizationSettingsSchema.parse({});

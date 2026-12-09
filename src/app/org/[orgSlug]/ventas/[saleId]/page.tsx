@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { DebitNotesCard } from "@/components/debit-notes/debit-notes-card";
 import { SaleDetail } from "@/components/sales/detail/sale-detail";
 import { getArcaSaleInvoiceReadiness } from "@/modules/arca/server/sale-invoicing.service";
+import { COLLECTIONS_READ_PERMISSIONS } from "@/modules/collections/utils/permissions";
 import { getCreditNotesBySaleId } from "@/modules/credit-notes/service/credit-notes.service";
 import { getCustomersByOrgSlug } from "@/modules/customers/service/customers.service";
 import { getDebitNotesBySaleId } from "@/modules/debit-notes/service/debit-notes.service";
@@ -106,6 +107,21 @@ export default async function SaleDetailPage({
     <div className="space-y-6">
       <SaleDetail
         arcaReadiness={arcaReadiness}
+        canApproveCommercialSale={
+          accessContext.isOrganizationAdmin ||
+          accessContext.permissions.includes("sales.commercial.approve")
+        }
+        canReadAllCollections={
+          accessContext.isOrganizationAdmin ||
+          accessContext.permissions.includes("collections.read.all") ||
+          accessContext.permissions.includes("collections.manage")
+        }
+        canReadCollections={
+          accessContext.isOrganizationAdmin ||
+          COLLECTIONS_READ_PERMISSIONS.some((permission) =>
+            accessContext.permissions.includes(permission)
+          )
+        }
         creditNotes={creditNotes}
         customers={customers}
         initialMode={initialMode}

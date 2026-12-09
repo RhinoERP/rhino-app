@@ -224,6 +224,7 @@ export function AppSidebar({
             "sales.read.all",
             "sales.manage",
             "sales.manage.all",
+            "sales.commercial.approve",
           ],
           module: "wholesale",
         },

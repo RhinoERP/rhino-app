@@ -10,7 +10,13 @@
  *   await ensure(READ_PERMISSIONS.orders, orgSlug);
  */
 export const READ_PERMISSIONS: Record<string, string[]> = {
-  sales: ["sales.read", "sales.read.all", "sales.manage", "sales.manage.all"],
+  sales: [
+    "sales.read",
+    "sales.read.all",
+    "sales.manage",
+    "sales.manage.all",
+    "sales.commercial.approve",
+  ],
   collections: [
     "collections.read",
     "collections.read.all",
