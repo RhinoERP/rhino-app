@@ -1296,6 +1296,7 @@ export function PosTerminal({
     form.setValue("cardBrand", null);
     form.setValue("globalDiscountPercentage", 0);
     form.setValue("shouldPrintTicket", true);
+    setActiveListIndex(0);
     toast.success("Venta registrada. Caja lista para el próximo cliente.");
     requestAnimationFrame(() => searchInputRef.current?.focus());
   };
@@ -1313,7 +1314,14 @@ export function PosTerminal({
     setErrorMessage(null);
 
     try {
-      saleConfirmedAtRef.current = new Date().toISOString();
+      const now = new Date();
+      // Si se eligió otra fecha (venta cargada después), se respeta.
+      saleConfirmedAtRef.current =
+        values.saleDate && values.saleDate !== toDateOnlyString(now)
+          ? new Date(
+              `${values.saleDate}T${now.toTimeString().slice(0, 8)}`
+            ).toISOString()
+          : now.toISOString();
 
       const taxesPayload = selectedTaxes.map((tax) => ({
         taxId: tax.id,
@@ -1324,9 +1332,7 @@ export function PosTerminal({
       await createDirectSale.mutateAsync({
         terminalId: values.terminalId,
         customerId: values.customerId ?? null,
-        saleDate:
-          saleConfirmedAtRef.current ??
-          `${values.saleDate}T${new Date().toTimeString().slice(0, 8)}`,
+        saleDate: saleConfirmedAtRef.current,
         paymentMethod: values.paymentMethod,
         paymentReference: values.paymentReference ?? null,
         cardBrand: values.cardBrand ?? null,
