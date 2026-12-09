@@ -113,7 +113,7 @@ export function SummaryTab({ report }: { report: PosReport }) {
         />
         <KpiTile
           label="Devoluciones"
-          note={`${num(k.returnsCount)} devoluciones`}
+          note={`${num(k.returnsCount)} ${k.returnsCount === 1 ? "devolución" : "devoluciones"}`}
           value={money(k.returnsAmount)}
         />
         <KpiTile

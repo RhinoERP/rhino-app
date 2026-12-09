@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { paymentLabel } from "@/modules/pos/utils/payment-label";
 import { agingBucket, type FactRow } from "./aggregate";
 import type { DateRange } from "./periods";
 
@@ -498,18 +499,6 @@ const loadNotasCredito: Loader = async (ctx, lookups, range) => {
   return { rows, truncated: notes.truncated, notes: [] };
 };
 
-const PAYMENT_LABELS: Record<string, string> = {
-  efectivo: "Efectivo",
-  tarjeta_de_credito: "Tarjeta de crédito",
-  tarjeta_de_debito: "Tarjeta de débito",
-  transferencia: "Transferencia",
-  qr: "QR",
-  cheque: "Cheque",
-  deposito: "Depósito",
-  "e-cheq": "E-Cheq",
-  cuenta_corriente: "Cuenta corriente",
-};
-
 const AR_HOUR = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Argentina/Buenos_Aires",
   hour: "2-digit",
@@ -584,7 +573,7 @@ async function mainPayments(
       const current = best.get(p.pos_sale_id);
       if (!current || Number(p.amount) > current.amount) {
         best.set(p.pos_sale_id, {
-          method: PAYMENT_LABELS[p.payment_method] ?? p.payment_method,
+          method: paymentLabel(p.payment_method ?? ""),
           amount: Number(p.amount) || 0,
         });
       }

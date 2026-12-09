@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin-client";
 import { createClient } from "@/lib/supabase/server";
 import { getOrganizationLayoutData } from "@/modules/organizations/service/organizations.service";
 import { isOrganizationModuleEnabled } from "@/modules/organizations/utils/module-flags";
+import { paymentLabel } from "@/modules/pos/utils/payment-label";
 import {
   type AlertInput,
   alerts,
@@ -53,18 +54,6 @@ const ANY = [...FULL, "pos.read"];
 const VOIDED = new Set(["CANCELLED", "VOIDED", "ANULADA", "ANULADO"]);
 const PAGE = 1000;
 const MAX_ROWS = 60_000;
-
-const PAYMENT_LABELS: Record<string, string> = {
-  efectivo: "Efectivo",
-  tarjeta_de_credito: "Tarjeta de crédito",
-  tarjeta_de_debito: "Tarjeta de débito",
-  transferencia: "Transferencia",
-  qr: "QR",
-  cheque: "Cheque",
-  deposito: "Depósito",
-  "e-cheq": "E-Cheq",
-  cuenta_corriente: "Cuenta corriente",
-};
 
 export async function resolvePosReportAccess(
   orgSlug: string
@@ -296,7 +285,7 @@ async function loadPayments(db: Db, saleIds: string[]) {
   );
   return rows.map((r) => ({
     saleId: r.pos_sale_id,
-    method: PAYMENT_LABELS[r.payment_method] ?? r.payment_method,
+    method: paymentLabel(r.payment_method ?? ""),
     amount: Number(r.amount) || 0,
   }));
 }
