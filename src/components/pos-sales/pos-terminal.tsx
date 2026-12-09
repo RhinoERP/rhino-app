@@ -1296,7 +1296,7 @@ export function PosTerminal({
     form.setValue("cardBrand", null);
     form.setValue("globalDiscountPercentage", 0);
     form.setValue("shouldPrintTicket", true);
-    setActiveListIndex(0);
+    setActiveListIndex(-1);
     toast.success("Venta registrada. Caja lista para el próximo cliente.");
     requestAnimationFrame(() => searchInputRef.current?.focus());
   };
