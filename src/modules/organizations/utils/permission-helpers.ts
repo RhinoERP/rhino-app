@@ -59,6 +59,9 @@ function buildPermissionTooltip(
     if (key === "sales.confirm") {
       return "Permite confirmar preventas que el usuario puede gestionar. No concede acceso a otras ventas por sí solo.";
     }
+    if (key === "sales.commercial.approve") {
+      return "Aprueba ventas confirmadas antes del despacho cuando la revisión comercial está activa. Da lectura a todas las ventas; asigná también lectura de todas las cobranzas para consultar la cuenta corriente.";
+    }
 
     if (key === "sales.price.edit") {
       return "Permite modificar manualmente el precio unitario de los productos en preventas. Sin este permiso se usa el precio calculado de la lista del cliente.";
@@ -245,6 +248,7 @@ function humanizeAction(
       "sales.manage": "Gestionar propias",
       "sales.manage.all": "Gestionar todas",
       "sales.confirm": "Confirmar ventas",
+      "sales.commercial.approve": "Aprobar comercialmente",
       "sales.price.edit": "Editar precio unitario",
       "collections.read": "Ver propias",
       "collections.read.all": "Ver todas",
