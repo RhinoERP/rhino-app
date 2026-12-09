@@ -148,6 +148,22 @@ Se puede abrir una sección o ficha por URL: `?seccion=reportes|rhino|…`,
   pago/cliente, fuente nueva `mostrador_productos`, 6 reportes listos y bloque
   "Mostrador" en el tablero (también en el WhatsApp del gerente).
 
+## Reportes del local (venta directa / PDV)
+
+Página `venta-directa/reportes` ("Reportes del local" en el menú, debajo de
+Venta directa). Solo con el módulo `pos` activo (superadmin) y permisos
+pos.read / pos.read.all / pos.manage; con solo pos.read el cajero ve lo suyo.
+Pensado para vender a puntos de venta sin distribución (pos on, wholesale off).
+- Cálculos puros y testeados en `modules/pos-reports/pos-reports.ts`: tarjetas
+  (vs. período anterior y año pasado), día×hora, 80/20, familias con margen
+  (costo actual de `products_with_price`), pagos, cajeros, cajas, cierres con
+  faltantes/sobrantes y alertas (bajo costo, faltantes, caída, sin costo,
+  precios viejos por `active_price_list_valid_from`, dejaron de venderse,
+  descuentos altos).
+- Datos: `pos-reports.service.ts` (clave de servicio, siempre por org).
+  Acciones: `pos-reports.actions.ts` (+ conclusiones de RHINO si hay IA
+  Comercial). UI `components/pos-reports/*`, Excel (8 hojas) y PDF.
+
 ## Compras: pido y recibo
 
 `receive-purchase-now.action.ts` + `direct-receive-card.tsx` en Nueva compra:

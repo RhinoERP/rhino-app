@@ -2,6 +2,7 @@
 
 import {
   BookOpenIcon,
+  ChartBarIcon,
   ChartLineUpIcon,
   ClipboardTextIcon,
   CurrencyDollarSimpleIcon,
@@ -229,6 +230,13 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
           ],
           module: "pos",
           requiresProductionDisabledOrMercadoLibre: true,
+        },
+        {
+          title: "Reportes del local",
+          url: `/org/${orgSlug}/venta-directa/reportes`,
+          icon: <ChartBarIcon weight="duotone" />,
+          requiredPermission: ["pos.read", "pos.read.all", "pos.manage"],
+          module: "pos",
         },
       ],
     },
