@@ -5,6 +5,70 @@ import {
   organizationSettingsSchema,
 } from "./organization-settings";
 
+describe("diseño del tablero comercial", () => {
+  it("muestra todos los bloques por defecto y conserva las preferencias al actualizar otros ajustes", () => {
+    expect(
+      organizationSettingsSchema.parse({}).report_dashboard_hidden_widgets
+    ).toEqual([]);
+    expect(
+      ORGANIZATION_SETTINGS_DEFAULTS.report_dashboard_hidden_widgets
+    ).toEqual([]);
+    const settings = organizationSettingsSchema.parse({
+      report_dashboard_hidden_widgets: ["buyer_volumetricos", "zones"],
+    });
+    expect(
+      organizationSettingsSchema.parse({ ...settings, due_days_enabled: true })
+        .report_dashboard_hidden_widgets
+    ).toEqual(["buyer_volumetricos", "zones"]);
+  });
+
+  it("rechaza claves desconocidas", () => {
+    expect(
+      organizationSettingsSchema.safeParse({
+        report_dashboard_hidden_widgets: ["acceso_a_clientes"],
+      }).success
+    ).toBe(false);
+  });
+
+  it("permite ocultar kilos y cajas por organización", () => {
+    expect(
+      organizationSettingsSchema.parse({
+        report_dashboard_hidden_widgets: ["kilos", "boxes"],
+      }).report_dashboard_hidden_widgets
+    ).toEqual(["kilos", "boxes"]);
+  });
+});
+
+describe("visibilidad del progreso comercial", () => {
+  it("muestra todos los indicadores por defecto y conserva las marcas seleccionadas", () => {
+    expect(organizationSettingsSchema.parse({})).toMatchObject({
+      seller_progress_hidden_kpis: [],
+      seller_progress_brands: [],
+    });
+    const settings = organizationSettingsSchema.parse({
+      seller_progress_hidden_kpis: ["billing", "brandSales"],
+      seller_progress_brands: ["Sol"],
+    });
+    expect(
+      organizationSettingsSchema.parse({
+        ...settings,
+        case_units_enabled: true,
+      })
+    ).toMatchObject({
+      seller_progress_hidden_kpis: ["billing", "brandSales"],
+      seller_progress_brands: ["Sol"],
+    });
+  });
+
+  it("rechaza KPI que no existen en Progreso comercial", () => {
+    expect(
+      organizationSettingsSchema.safeParse({
+        seller_progress_hidden_kpis: ["buyer_volumetricos"],
+      }).success
+    ).toBe(false);
+  });
+});
+
 describe("Mercado Libre accounting setting", () => {
   it("defaults to disabled in both readers for existing organizations", () => {
     expect(

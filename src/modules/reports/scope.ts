@@ -1,8 +1,15 @@
 /** Permiso de entrada: no reemplaza los permisos de cada fuente de datos. */
-export function canUseReports(permissions: string[]): boolean {
+export function canUseReports(
+  permissions: string[],
+  sellerReportsEnabled = false
+): boolean {
   return (
     permissions.includes("organization.admin") ||
-    permissions.includes("reports.manage")
+    permissions.includes("reports.manage") ||
+    (sellerReportsEnabled &&
+      ["sales.read", "sales.read.all", "sales.manage", "sales.manage.all"].some(
+        (permission) => permissions.includes(permission)
+      ))
   );
 }
 
@@ -38,4 +45,21 @@ export function canReadAllReportRows(
   return (allPermissions[datasetId] ?? []).some((key) =>
     permissions.includes(key)
   );
+}
+
+/** La habilitación general para vendedores nunca equivale a ver todo el equipo. */
+export function shouldScopeReportRows(
+  datasetId: string,
+  sellerScoped: boolean,
+  permissions: string[],
+  sellerReportsEnabled: boolean
+): boolean {
+  if (!sellerScoped) {
+    return false;
+  }
+  const sellerUsesOrgToggle =
+    sellerReportsEnabled &&
+    !permissions.includes("organization.admin") &&
+    !permissions.includes("reports.manage");
+  return sellerUsesOrgToggle || !canReadAllReportRows(datasetId, permissions);
 }

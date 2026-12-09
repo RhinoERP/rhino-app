@@ -1,15 +1,31 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, useTransition } from "react";
+import {
+  hasProgressLayoutChanges,
+  ProgressLayoutEditor,
+} from "@/components/seller-progress/progress-layout-editor";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   KPI_FIELDS,
+  KPI_LABELS,
   type KpiField,
   type KpiValues,
 } from "@/modules/seller-progress/progress";
-import { saveProgressGoalAction } from "@/modules/seller-progress/progress.actions";
+import {
+  saveProgressGoalAction,
+  saveProgressLayoutAction,
+} from "@/modules/seller-progress/progress.actions";
 import type {
   SellerProgressRow,
   SellerProgressSnapshot,
@@ -22,7 +38,23 @@ const money = new Intl.NumberFormat("es-AR", {
   maximumFractionDigits: 2,
 });
 const number = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 });
-const COUNT_FIELDS = new Set<KpiField>(["units", "sellingSites"]);
+const COUNT_FIELDS = new Set<KpiField>([
+  "units",
+  "sellingSites",
+  "boxes",
+  "newCustomers",
+  "buyingCustomers",
+  "products",
+  "visitedCustomers",
+]);
+const KPI_HINTS: Partial<Record<KpiField, string>> = {
+  kilos: "Suma de KG y LT de ventas confirmadas.",
+  boxes: "Cajas completas según unidades por caja.",
+  newCustomers: "Clientes con su primera compra en la organización este mes.",
+  buyingCustomers: "Clientes distintos con compra confirmada este mes.",
+  products: "Productos distintos vendidos este mes.",
+  visitedCustomers: "Clientes distintos con visita registrada este mes.",
+};
 
 function display(key: KpiField, value: number): string {
   return key === "billing" ? money.format(value) : number.format(value);
@@ -47,6 +79,9 @@ function KpiCard({
     <div className="rounded-lg border p-4">
       <h3 className="text-muted-foreground text-sm">{title}</h3>
       <strong className="text-xl">{display(field, actual[field])}</strong>
+      {KPI_HINTS[field] && (
+        <p className="text-muted-foreground text-xs">{KPI_HINTS[field]}</p>
+      )}
       {editable ? (
         <label className="mt-2 block text-sm">
           Meta {field === "billing" ? "(ARS)" : ""}
@@ -75,12 +110,23 @@ function SellerCard({
   row,
   snapshot,
   orgSlug,
+  visible,
+  brands,
+  configuredBrands,
+  onSaved,
+  onSavingChange,
 }: {
   row: SellerProgressRow;
   snapshot: SellerProgressSnapshot;
   orgSlug: string;
+  visible: KpiField[];
+  brands: string[];
+  configuredBrands: string[];
+  onSaved?: () => void;
+  onSavingChange?: (saving: boolean) => void;
 }) {
   const [targets, setTargets] = useState<KpiValues>(row.targets);
+  const [brandTargets, setBrandTargets] = useState(row.brandTargets);
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
   const editable = snapshot.isAdmin && snapshot.goalsAvailable;
@@ -95,56 +141,80 @@ function SellerCard({
         <CardTitle>{row.sellerName}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-5">
-        <div>
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <strong className="text-2xl">
-              {money.format(row.actual.billing)}
-            </strong>
-            <span className="text-muted-foreground text-sm">
-              {targets.billing
-                ? `${percentage}% de ${money.format(targets.billing)} facturados`
-                : "Sin meta de facturación"}
-            </span>
-          </div>
-          <div
-            aria-label={`${percentage}% de la meta de facturación`}
-            aria-valuemax={100}
-            aria-valuemin={0}
-            aria-valuenow={Math.max(0, Math.min(100, percentage))}
-            className="mt-2 h-2 overflow-hidden rounded-full bg-muted"
-            role="progressbar"
-          >
+        {visible.includes("billing") && (
+          <div>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <strong className="text-2xl">
+                {money.format(row.actual.billing)}
+              </strong>
+              <span className="text-muted-foreground text-sm">
+                {targets.billing
+                  ? `${percentage}% de ${money.format(targets.billing)} facturados`
+                  : "Sin meta de facturación"}
+              </span>
+            </div>
             <div
-              className="h-full bg-primary"
-              style={{ width: `${Math.max(0, Math.min(100, percentage))}%` }}
-            />
+              aria-label={`${percentage}% de la meta de facturación`}
+              aria-valuemax={100}
+              aria-valuemin={0}
+              aria-valuenow={Math.max(0, Math.min(100, percentage))}
+              className="mt-2 h-2 overflow-hidden rounded-full bg-muted"
+              role="progressbar"
+            >
+              <div
+                className="h-full bg-primary"
+                style={{ width: `${Math.max(0, Math.min(100, percentage))}%` }}
+              />
+            </div>
           </div>
-        </div>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
-          <KpiCard
-            actual={row.actual}
-            editable={editable}
-            field="billing"
-            onChange={onChange}
-            targets={targets}
-            title="Facturación neta sin IVA ($)"
-          />
-          <KpiCard
-            actual={row.actual}
-            editable={editable}
-            field="units"
-            onChange={onChange}
-            targets={targets}
-            title="Unidades vendidas"
-          />
-          <KpiCard
-            actual={row.actual}
-            editable={editable}
-            field="sellingSites"
-            onChange={onChange}
-            targets={targets}
-            title="Puntos de venta con venta"
-          />
+          {visible.map((field) => (
+            <KpiCard
+              actual={row.actual}
+              editable={editable}
+              field={field}
+              key={field}
+              onChange={onChange}
+              targets={targets}
+              title={KPI_LABELS[field]}
+            />
+          ))}
+          {brands.map((brand) => (
+            <div className="rounded-lg border p-4" key={brand}>
+              <h3 className="text-muted-foreground text-sm">
+                Venta x marca · {brand}
+              </h3>
+              <strong className="text-xl">
+                {money.format(row.brands[brand] ?? 0)}
+              </strong>
+              {editable ? (
+                <label className="mt-2 block text-sm">
+                  Meta (ARS)
+                  <input
+                    className="mt-1 w-full rounded-md border bg-background p-2"
+                    inputMode="decimal"
+                    min="0"
+                    onChange={(event) =>
+                      setBrandTargets((current) => ({
+                        ...current,
+                        [brand]: Number(event.target.value),
+                      }))
+                    }
+                    step="0.01"
+                    type="number"
+                    value={brandTargets[brand] ?? 0}
+                  />
+                </label>
+              ) : (
+                <p className="mt-1 text-muted-foreground text-sm">
+                  {brandTargets[brand]
+                    ? `Meta: ${money.format(brandTargets[brand])}`
+                    : "Sin meta"}
+                </p>
+              )}
+            </div>
+          ))}
         </div>
         {editable && (
           <div>
@@ -152,18 +222,31 @@ function SellerCard({
               disabled={pending}
               onClick={() => {
                 setMessage("");
+                onSavingChange?.(true);
                 startTransition(async () => {
-                  const result = await saveProgressGoalAction({
-                    orgSlug,
-                    sellerId: row.sellerId,
-                    month: snapshot.month,
-                    targets,
-                  });
-                  setMessage(
-                    result.ok
-                      ? "Objetivos guardados."
-                      : (result.error ?? "No se pudieron guardar.")
-                  );
+                  try {
+                    const result = await saveProgressGoalAction({
+                      orgSlug,
+                      sellerId: row.sellerId,
+                      month: snapshot.month,
+                      targets,
+                      brandTargets: Object.fromEntries(
+                        configuredBrands.map((brand) => [
+                          brand,
+                          brandTargets[brand] ?? 0,
+                        ])
+                      ),
+                    });
+                    if (result.ok) {
+                      onSaved?.();
+                    } else {
+                      setMessage(result.error ?? "No se pudieron guardar.");
+                    }
+                  } catch {
+                    setMessage("No se pudieron guardar los objetivos.");
+                  } finally {
+                    onSavingChange?.(false);
+                  }
                 });
               }}
               type="button"
@@ -182,6 +265,104 @@ function SellerCard({
   );
 }
 
+function AdminGoalsPicker({
+  snapshot,
+  orgSlug,
+  periodLabel,
+  visible,
+  visibleBrands,
+  configuredBrands,
+  onSaved,
+}: {
+  snapshot: SellerProgressSnapshot;
+  orgSlug: string;
+  periodLabel: string;
+  visible: KpiField[];
+  visibleBrands: string[];
+  configuredBrands: string[];
+  onSaved: () => void;
+}) {
+  const [selectedSellerId, setSelectedSellerId] = useState("");
+  const [savedGoalsMessage, setSavedGoalsMessage] = useState("");
+  const [savingGoals, setSavingGoals] = useState(false);
+  const selectedSeller = snapshot.rows.find(
+    (row) => row.sellerId === selectedSellerId
+  );
+
+  if (snapshot.rows.length === 0) {
+    return <p>No hay vendedores activos.</p>;
+  }
+
+  return (
+    <>
+      <Card>
+        <CardHeader>
+          <CardTitle>Objetivos individuales · {periodLabel}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <label className="text-sm" htmlFor="seller-progress-goal-person">
+            Elegí a quién cargar objetivos
+          </label>
+          <Select
+            disabled={savingGoals}
+            onValueChange={(sellerId) => {
+              setSelectedSellerId(sellerId);
+              setSavedGoalsMessage("");
+            }}
+            value={selectedSellerId}
+          >
+            <SelectTrigger
+              className="mt-2 w-full sm:w-80"
+              id="seller-progress-goal-person"
+            >
+              <SelectValue placeholder="Seleccionar persona" />
+            </SelectTrigger>
+            <SelectContent>
+              {snapshot.rows.map((row) => (
+                <SelectItem key={row.sellerId} value={row.sellerId}>
+                  {row.sellerName}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="mt-2 text-muted-foreground text-sm">
+            Seleccioná una persona para ver y editar sus objetivos.
+          </p>
+        </CardContent>
+      </Card>
+      {savedGoalsMessage && (
+        <output
+          aria-live="polite"
+          className="block rounded-lg border p-3 text-sm"
+        >
+          {savedGoalsMessage}
+        </output>
+      )}
+      {selectedSeller && (
+        <SellerCard
+          brands={visibleBrands}
+          configuredBrands={configuredBrands}
+          key={`${snapshot.month}:${selectedSeller.sellerId}`}
+          onSaved={() => {
+            setSavedGoalsMessage(
+              `Objetivos de ${selectedSeller.sellerName} guardados.`
+            );
+            setSelectedSellerId((current) =>
+              current === selectedSeller.sellerId ? "" : current
+            );
+            onSaved();
+          }}
+          onSavingChange={setSavingGoals}
+          orgSlug={orgSlug}
+          row={selectedSeller}
+          snapshot={snapshot}
+          visible={visible}
+        />
+      )}
+    </>
+  );
+}
+
 export function ProgressPage({
   snapshot,
   orgSlug,
@@ -189,6 +370,36 @@ export function ProgressPage({
   snapshot: SellerProgressSnapshot;
   orgSlug: string;
 }) {
+  const router = useRouter();
+  const [hidden, setHidden] = useState(snapshot.hiddenKpis);
+  const [brands, setBrands] = useState(snapshot.brands);
+  const [draftHidden, setDraftHidden] = useState(snapshot.hiddenKpis);
+  const [draftBrands, setDraftBrands] = useState(snapshot.brands);
+  const [editing, setEditing] = useState(false);
+  const [layoutMessage, setLayoutMessage] = useState("");
+  const [savingLayout, startSavingLayout] = useTransition();
+  useEffect(() => {
+    setHidden(snapshot.hiddenKpis);
+    setBrands(snapshot.brands);
+  }, [snapshot.hiddenKpis, snapshot.brands]);
+  const layoutChanged = hasProgressLayoutChanges(
+    hidden,
+    brands,
+    draftHidden,
+    draftBrands
+  );
+  const cancelLayout = () => {
+    setEditing(false);
+    setLayoutMessage("");
+  };
+  const toggleKpi = (key: (typeof snapshot.hiddenKpis)[number]) =>
+    setDraftHidden((current) =>
+      current.includes(key)
+        ? current.filter((item) => item !== key)
+        : [...current, key]
+    );
+  const visible = KPI_FIELDS.filter((key) => !hidden.includes(key));
+  const visibleBrands = hidden.includes("brandSales") ? [] : brands;
   const label = new Intl.DateTimeFormat("es-AR", {
     month: "long",
     year: "numeric",
@@ -214,6 +425,25 @@ export function ProgressPage({
       ) as KpiValues,
     }
   );
+  const saveLayout = () => {
+    setLayoutMessage("");
+    startSavingLayout(async () => {
+      const result = await saveProgressLayoutAction({
+        orgSlug,
+        hiddenKpis: draftHidden,
+        brands: draftBrands,
+      });
+      if (result.ok) {
+        setHidden(draftHidden);
+        setBrands(draftBrands);
+        setEditing(false);
+        setLayoutMessage("Diseño del progreso guardado.");
+        router.refresh();
+      } else {
+        setLayoutMessage(result.error ?? "No se pudo guardar el diseño.");
+      }
+    });
+  };
   return (
     <main className="mx-auto w-full max-w-5xl space-y-5 p-2 pb-8">
       <header>
@@ -221,73 +451,154 @@ export function ProgressPage({
           {snapshot.isAdmin ? "Progreso del equipo" : "Mi progreso"}
         </h1>
         <p className="text-muted-foreground">
-          {label} · Unidades de ventas confirmadas, puntos visitados con venta
-          confirmada y facturas emitidas sin IVA.
+          {label} · Avance mensual de ventas, clientes, productos y visitas.
         </p>
         <p className="text-muted-foreground text-sm">
           Disponible con conexión. La actividad de la PWA aparece al
           sincronizarse.
         </p>
-        <nav aria-label="Mes del progreso" className="mt-3 flex gap-4 text-sm">
-          <Link
-            className="text-primary underline"
-            href={`/org/${orgSlug}/mi-progreso`}
+        {!editing && (
+          <nav
+            aria-label="Mes del progreso"
+            className="mt-3 flex gap-4 text-sm"
           >
-            Mes actual
-          </Link>
-          <Link
-            className="text-primary underline"
-            href={`/org/${orgSlug}/mi-progreso?mes=${nextMonth}`}
-          >
-            Mes siguiente
-          </Link>
-        </nav>
+            <Link
+              className="text-primary underline"
+              href={`/org/${orgSlug}/mi-progreso`}
+            >
+              Mes actual
+            </Link>
+            <Link
+              className="text-primary underline"
+              href={`/org/${orgSlug}/mi-progreso?mes=${nextMonth}`}
+            >
+              Mes siguiente
+            </Link>
+          </nav>
+        )}
+        {snapshot.isAdmin && (
+          <div className="mt-4">
+            {editing ? (
+              <p className="font-medium text-primary text-sm">
+                Editando diseño · las metas se gestionan fuera de este modo
+              </p>
+            ) : (
+              <Button
+                onClick={() => {
+                  setDraftHidden(hidden);
+                  setDraftBrands(brands);
+                  setLayoutMessage("");
+                  setEditing(true);
+                }}
+                type="button"
+                variant="outline"
+              >
+                Editar progreso
+              </Button>
+            )}
+          </div>
+        )}
+        {layoutMessage && (
+          <p aria-live="polite" className="mt-2 text-sm">
+            {layoutMessage}
+          </p>
+        )}
       </header>
-      {!snapshot.goalsAvailable && (
+      {snapshot.isAdmin && editing && (
+        <ProgressLayoutEditor
+          brandOptions={snapshot.brandOptions}
+          brands={draftBrands}
+          changed={layoutChanged}
+          hidden={draftHidden}
+          onAddBrand={(brand) =>
+            setDraftBrands((current) =>
+              current.includes(brand) ? current : [...current, brand]
+            )
+          }
+          onCancel={cancelLayout}
+          onRemoveBrand={(brand) =>
+            setDraftBrands((current) =>
+              current.filter((item) => item !== brand)
+            )
+          }
+          onSave={saveLayout}
+          onToggle={toggleKpi}
+          preview={snapshot.rows[0]}
+          saving={savingLayout}
+        />
+      )}
+      {!(editing || snapshot.goalsAvailable) && (
         <output className="block rounded-lg border border-amber-500/50 bg-amber-500/10 p-4 text-sm">
           {snapshot.isAdmin
             ? "El avance se puede consultar, pero para asignar objetivos hay que aplicar las migraciones de progreso 20261127160000 y 20261127170000 en este entorno."
             : "El avance está disponible; los objetivos aún no están habilitados."}
         </output>
       )}
-      {snapshot.isAdmin && (
+      {snapshot.isAdmin && !editing && (
         <Card>
           <CardHeader>
             <CardTitle>Objetivos del equipo · {label}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
-            <p>
-              Facturación neta sin IVA:{" "}
-              <strong>{money.format(team.actual.billing)}</strong> / meta{" "}
-              {money.format(team.targets.billing)}
-            </p>
-            <p>
-              Unidades vendidas:{" "}
-              <strong>{number.format(team.actual.units)}</strong> / meta{" "}
-              {number.format(team.targets.units)}
-            </p>
-            <p>
-              Puntos de venta con venta:{" "}
-              <strong>{number.format(team.actual.sellingSites)}</strong> / meta{" "}
-              {number.format(team.targets.sellingSites)}
-            </p>
+            {visible.map((key) => (
+              <p key={key}>
+                {KPI_LABELS[key]}:{" "}
+                <strong>{display(key, team.actual[key])}</strong> / meta{" "}
+                {display(key, team.targets[key])}
+              </p>
+            ))}
+            {visibleBrands.map((brand) => (
+              <p key={brand}>
+                Venta x marca · {brand}:{" "}
+                <strong>
+                  {money.format(
+                    snapshot.rows.reduce(
+                      (sum, row) => sum + (row.brands[brand] ?? 0),
+                      0
+                    )
+                  )}
+                </strong>{" "}
+                / meta{" "}
+                {money.format(
+                  snapshot.rows.reduce(
+                    (sum, row) => sum + (row.brandTargets[brand] ?? 0),
+                    0
+                  )
+                )}
+              </p>
+            ))}
             <p className="text-muted-foreground">
-              Asigná y guardá las metas individuales debajo. Las metas del
-              equipo son su suma. Las metas anteriores a este cambio deben
-              definirse nuevamente.
+              Las metas del equipo son la suma de las metas individuales. Elegí
+              a quién cargar objetivos debajo. Las metas anteriores a este
+              cambio deben definirse nuevamente.
             </p>
           </CardContent>
         </Card>
       )}
-      {snapshot.rows.length === 0 && <p>No hay vendedores activos.</p>}
-      {snapshot.rows.map((row) => (
-        <SellerCard
-          key={`${snapshot.month}:${row.sellerId}`}
+      {snapshot.isAdmin && !editing && (
+        <AdminGoalsPicker
+          configuredBrands={brands}
+          key={snapshot.month}
+          onSaved={() => router.refresh()}
           orgSlug={orgSlug}
-          row={row}
+          periodLabel={label}
           snapshot={snapshot}
+          visible={visible}
+          visibleBrands={visibleBrands}
         />
-      ))}
+      )}
+      {!(snapshot.isAdmin || editing) &&
+        snapshot.rows.map((row) => (
+          <SellerCard
+            brands={visibleBrands}
+            configuredBrands={brands}
+            key={`${snapshot.month}:${row.sellerId}`}
+            orgSlug={orgSlug}
+            row={row}
+            snapshot={snapshot}
+            visible={visible}
+          />
+        ))}
     </main>
   );
 }

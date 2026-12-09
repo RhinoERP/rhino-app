@@ -58,6 +58,7 @@ type AppSidebarProps = {
     avatar?: string;
   } | null;
   organizations: Organization[];
+  sellerReportsEnabled?: boolean;
 };
 
 type NavItem = {
@@ -118,7 +119,12 @@ function isNavItemAvailable(
   return true;
 }
 
-export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
+export function AppSidebar({
+  orgSlug,
+  user,
+  organizations,
+  sellerReportsEnabled = false,
+}: AppSidebarProps) {
   const { can } = usePermissions();
   const currentOrganization = organizations.find((org) => org.slug === orgSlug);
 
@@ -157,7 +163,16 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
           title: "Reportes",
           url: `/org/${orgSlug}/reportes`,
           icon: <ChartBarIcon weight="duotone" />,
-          requiredPermission: ["organization.admin", "reports.manage"],
+          requiredPermission: sellerReportsEnabled
+            ? [
+                "organization.admin",
+                "reports.manage",
+                "sales.read",
+                "sales.read.all",
+                "sales.manage",
+                "sales.manage.all",
+              ]
+            : ["organization.admin", "reports.manage"],
         },
         {
           title: "Progreso comercial",

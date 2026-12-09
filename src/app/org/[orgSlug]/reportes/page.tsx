@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { ReportsPage } from "@/components/reports/reports-page";
+import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import {
   availableDatasets,
   resolveReportAccess,
@@ -15,5 +16,12 @@ export default async function ReportesPage({
   if (!(access && availableDatasets(access).length)) {
     redirect(`/org/${orgSlug}`);
   }
-  return <ReportsPage isManager={access.isManager} orgSlug={orgSlug} />;
+  const organization = await getOrganizationBySlug(orgSlug);
+  return (
+    <ReportsPage
+      isManager={access.isManager}
+      orgName={organization?.name ?? orgSlug}
+      orgSlug={orgSlug}
+    />
+  );
 }

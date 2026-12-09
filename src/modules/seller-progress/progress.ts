@@ -1,8 +1,32 @@
 /** Indicadores mensuales independientes del progreso comercial. */
-export const KPI_FIELDS = ["units", "sellingSites", "billing"] as const;
+export const KPI_FIELDS = [
+  "billing",
+  "units",
+  "sellingSites",
+  "kilos",
+  "boxes",
+  "newCustomers",
+  "buyingCustomers",
+  "products",
+  "visitedCustomers",
+] as const;
 
 export type KpiField = (typeof KPI_FIELDS)[number];
 export type KpiValues = Record<KpiField, number>;
+export const PROGRESS_WIDGETS = [...KPI_FIELDS, "brandSales"] as const;
+export type ProgressWidget = (typeof PROGRESS_WIDGETS)[number];
+
+export const KPI_LABELS: Record<KpiField, string> = {
+  billing: "Facturación neta sin IVA ($)",
+  units: "Unidades vendidas",
+  sellingSites: "Puntos de venta con venta",
+  kilos: "KG/LT",
+  boxes: "Cajas/bultos",
+  newCustomers: "Clientes nuevos",
+  buyingCustomers: "Ventas x cliente",
+  products: "Cantidad de productos",
+  visitedCustomers: "Clientes visitados",
+};
 
 export type SaleFact = {
   id: string;
@@ -29,7 +53,17 @@ export type VisitFact = {
 export type VisitSaleLink = { visitId: string; saleId: string };
 
 export function emptyKpis(): KpiValues {
-  return { units: 0, sellingSites: 0, billing: 0 };
+  return {
+    billing: 0,
+    units: 0,
+    sellingSites: 0,
+    kilos: 0,
+    boxes: 0,
+    newCustomers: 0,
+    buyingCustomers: 0,
+    products: 0,
+    visitedCustomers: 0,
+  };
 }
 
 const SOLD_STATUSES = new Set([
@@ -116,4 +150,124 @@ export function sellingSitesBySeller(
 /** CAJA ya guarda unidades individuales; las medidas KG/LT/MT no son unidades. */
 export function soldUnits(quantity: number, unitOfMeasure: string): number {
   return unitOfMeasure === "UN" || unitOfMeasure === "CAJA" ? quantity : 0;
+}
+
+export type SoldLine = {
+  saleId: string;
+  productId: string;
+  quantity: number;
+  unitQuantity: number | null;
+  subtotal: number;
+  unit: string;
+  unitsPerBox: number | null;
+  brand: string | null;
+};
+
+/** Los conteos distintos se hacen por vendedor; las líneas de ajustes se excluyen antes. */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: computes independent counts and totals from scoped monthly facts
+export function salesActivity({
+  sales,
+  lines,
+  visits,
+  firstSales,
+  month,
+}: {
+  sales: SaleFact[];
+  lines: SoldLine[];
+  visits: VisitFact[];
+  firstSales: Map<string, { month: string; sellerId: string }>;
+  month: string;
+}): Map<string, { metrics: KpiValues; brands: Record<string, number> }> {
+  const result = new Map<
+    string,
+    { metrics: KpiValues; brands: Record<string, number> }
+  >();
+  const bySale = new Map(
+    sales
+      .filter(
+        (sale) =>
+          isSoldOrder(sale) && sale.date.slice(0, 7) === month.slice(0, 7)
+      )
+      .map((sale) => [sale.id, sale])
+  );
+  const buyers = new Map<string, Set<string>>();
+  const newcomers = new Map<string, Set<string>>();
+  const products = new Map<string, Set<string>>();
+  const visited = new Map<string, Set<string>>();
+  for (const sale of bySale.values()) {
+    const record = result.get(sale.sellerId) ?? {
+      metrics: emptyKpis(),
+      brands: {},
+    };
+    if (sale.customerId) {
+      const set = buyers.get(sale.sellerId) ?? new Set<string>();
+      set.add(sale.customerId);
+      buyers.set(sale.sellerId, set);
+      const first = firstSales.get(sale.customerId);
+      if (
+        first?.month === month.slice(0, 7) &&
+        first.sellerId === sale.sellerId
+      ) {
+        const newCustomers = newcomers.get(sale.sellerId) ?? new Set<string>();
+        newCustomers.add(sale.customerId);
+        newcomers.set(sale.sellerId, newCustomers);
+      }
+    }
+    result.set(sale.sellerId, record);
+  }
+  for (const line of lines) {
+    const sale = bySale.get(line.saleId);
+    if (!sale) {
+      continue;
+    }
+    const record = result.get(sale.sellerId) ?? {
+      metrics: emptyKpis(),
+      brands: {},
+    };
+    const quantity = Number.isFinite(line.quantity) ? line.quantity : 0;
+    record.metrics.units += soldUnits(quantity, line.unit);
+    if (line.unit === "KG" || line.unit === "LT") {
+      record.metrics.kilos += line.unitQuantity ?? quantity;
+    }
+    if (
+      line.unit === "CAJA" &&
+      line.unitsPerBox !== null &&
+      Number.isSafeInteger(line.unitsPerBox) &&
+      line.unitsPerBox > 0
+    ) {
+      record.metrics.boxes += Math.floor(
+        Math.max(0, quantity) / line.unitsPerBox
+      );
+    }
+    const set = products.get(sale.sellerId) ?? new Set<string>();
+    set.add(line.productId);
+    products.set(sale.sellerId, set);
+    if (line.brand) {
+      record.brands[line.brand] =
+        (record.brands[line.brand] ?? 0) + line.subtotal;
+    }
+    result.set(sale.sellerId, record);
+  }
+  for (const visit of visits) {
+    if (!visit.checkedIn) {
+      continue;
+    }
+    const set = visited.get(visit.sellerId) ?? new Set<string>();
+    set.add(visit.customerId);
+    visited.set(visit.sellerId, set);
+  }
+  for (const [sellerId, record] of result) {
+    record.metrics.buyingCustomers = buyers.get(sellerId)?.size ?? 0;
+    record.metrics.newCustomers = newcomers.get(sellerId)?.size ?? 0;
+    record.metrics.products = products.get(sellerId)?.size ?? 0;
+    record.metrics.visitedCustomers = visited.get(sellerId)?.size ?? 0;
+  }
+  for (const [sellerId, customers] of visited) {
+    if (!result.has(sellerId)) {
+      const metrics = emptyKpis();
+      metrics.visitedCustomers = customers.size;
+      result.set(sellerId, { metrics, brands: {} });
+    }
+  }
+  return result;
 }
