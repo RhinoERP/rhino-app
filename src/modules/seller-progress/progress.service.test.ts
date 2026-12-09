@@ -44,6 +44,7 @@ function setup(
       {
         id: "sale-ana",
         organization_id: "org",
+        sales_channel: "WHOLESALE",
         user_id: USER,
         customer_id: "c",
         sale_date: "2026-11-02",
@@ -60,6 +61,7 @@ function setup(
       {
         id: "sale-beto",
         organization_id: "org",
+        sales_channel: "WHOLESALE",
         user_id: OTHER,
         customer_id: "c",
         sale_date: "2026-11-03",
@@ -481,6 +483,45 @@ describe("acceso al progreso", () => {
     });
   });
 
+  it("excluye la facturación y unidades de Mercado Libre del progreso mayorista", async () => {
+    const { rows } = setup(true);
+    rows.organization_settings = [
+      {
+        organization_id: "org",
+        settings: { seller_progress_brands: ["Sol"] },
+      },
+    ];
+    rows.products[0].brand = "Sol";
+    rows.sales_order_items[0].subtotal = 60;
+    rows.sales_orders.push({
+      ...rows.sales_orders[0],
+      id: "sale-meli",
+      sales_channel: "MERCADO_LIBRE",
+      status: "DELIVERED",
+      arca_status: "authorized",
+      arca_authorized_at: "2026-11-03T13:00:00Z",
+    });
+    rows.sales_order_items.push({
+      ...rows.sales_order_items[0],
+      id: "item-meli",
+      sales_order_id: "sale-meli",
+      quantity: 24,
+    });
+
+    const progress = await getSellerProgress("org");
+    expect(progress.rows[0].actual).toMatchObject({
+      billing: 79,
+      units: 8,
+      boxes: 1,
+      buyingCustomers: 1,
+      newCustomers: 1,
+    });
+    expect(progress.rows[0].brands).toEqual({ Sol: 60 });
+    expect(await getCurrentSellerBillingProgress("org")).toMatchObject({
+      actual: 79,
+    });
+  });
+
   it("solo un administrador puede guardar metas", async () => {
     setup();
     await expect(
@@ -598,6 +639,7 @@ describe("acceso al progreso", () => {
       {
         id: "sale-ana-2",
         organization_id: "org",
+        sales_channel: "WHOLESALE",
         user_id: USER,
         customer_id: "c",
         sale_date: "2026-11-04",
@@ -613,6 +655,7 @@ describe("acceso al progreso", () => {
       {
         id: "sale-ana-3",
         organization_id: "org",
+        sales_channel: "WHOLESALE",
         user_id: USER,
         customer_id: "c",
         sale_date: "2026-11-05",
