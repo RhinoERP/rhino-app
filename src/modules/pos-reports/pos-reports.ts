@@ -530,6 +530,10 @@ const money = (n: number) =>
   }).format(n);
 
 const pct = (n: number) => `${Math.round(n)}%`;
+
+/** "1 producto se vendió" / "3 productos se vendieron". */
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
 const DAY_MS = 86_400_000;
 const TOP_ITEMS = 8;
 
@@ -543,7 +547,7 @@ function belowCost(input: AlertInput): PosAlert | null {
   return {
     id: "bajo-costo",
     level: "alta",
-    title: `${losing.length} productos se vendieron por debajo del costo`,
+    title: `${plural(losing.length, "producto se vendió", "productos se vendieron")} por debajo del costo`,
     detail:
       "El precio de venta (sin IVA) quedó abajo del costo cargado: o el precio está viejo o el costo está mal.",
     items: losing
@@ -562,7 +566,7 @@ function missingCost(input: AlertInput): PosAlert | null {
   return {
     id: "sin-costo",
     level: "media",
-    title: `${missing.length} productos vendidos no tienen costo cargado`,
+    title: `${plural(missing.length, "producto vendido no tiene", "productos vendidos no tienen")} costo cargado`,
     detail: `Solo el ${pct(input.current.costCoverage)} de lo vendido tiene costo: el margen no es confiable hasta cargarlos.`,
     items: missing.slice(0, TOP_ITEMS).map((p) => p.name),
   };
@@ -580,7 +584,7 @@ function stalePrices(input: AlertInput): PosAlert | null {
   return {
     id: "precios-viejos",
     level: "media",
-    title: `${stale.length} productos vendidos tienen el precio sin actualizar hace más de ${input.staleDays ?? 30} días`,
+    title: `${plural(stale.length, "producto vendido tiene", "productos vendidos tienen")} el precio sin actualizar hace más de ${input.staleDays ?? 30} días`,
     detail:
       "Con inflación, un precio viejo es margen que se pierde en cada venta.",
     items: stale.slice(0, TOP_ITEMS).map((p) => p.name),
@@ -630,7 +634,7 @@ function stoppedSelling(input: AlertInput): PosAlert | null {
   return {
     id: "dejaron",
     level: "info",
-    title: `${gone.length} productos que se vendían bien no se vendieron en este período`,
+    title: `${plural(gone.length, "producto que se vendía bien no se vendió", "productos que se vendían bien no se vendieron")} en este período`,
     detail:
       "¿Falta de stock o dejaron de pedirlos? Conviene revisar la góndola.",
     items: gone.map((p) => `${p.name} · antes ${money(p.net)}`),

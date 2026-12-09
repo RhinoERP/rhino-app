@@ -116,7 +116,7 @@ export function DailyBars({
         const prev = previous[i]?.total ?? 0;
         return (
           <div
-            className="flex h-full min-w-4 flex-1 flex-col items-center justify-end gap-1"
+            className="flex h-full min-w-4 max-w-14 flex-1 flex-col items-center justify-end gap-1"
             key={d.day}
             title={`${d.day}: ${money(d.total)} (anterior ${money(prev)})`}
           >
