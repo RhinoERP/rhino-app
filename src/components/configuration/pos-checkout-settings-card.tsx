@@ -36,7 +36,8 @@ import {
 /* Configuración de la caja: listas de precio (F3) y balanza. */
 
 type Product = { id: string; sku: string; name: string };
-type ListDraft = { position: number; name: string; adjustmentPercent: number };
+/** El % se guarda como texto mientras se escribe ("-", "-1", "-10"). */
+type ListDraft = { position: number; name: string; adjustmentPercent: string };
 
 const MAX_RESULTS = 8;
 
@@ -57,7 +58,7 @@ function ListsEditor({
       settings.lists.map((l) => ({
         position: l.position,
         name: l.name,
-        adjustmentPercent: l.adjustmentPercent,
+        adjustmentPercent: String(l.adjustmentPercent),
       }))
     );
   }, [settings.lists]);
@@ -66,7 +67,7 @@ function ListsEditor({
     const used = new Set(drafts.map((d) => d.position));
     const position = [2, 3, 4, 5, 6, 7, 8, 9].find((p) => !used.has(p));
     if (position) {
-      setDrafts([...drafts, { position, name: "", adjustmentPercent: 0 }]);
+      setDrafts([...drafts, { position, name: "", adjustmentPercent: "0" }]);
     }
   };
 
@@ -78,8 +79,9 @@ function ListsEditor({
     const result = await savePosPriceListsAction(
       orgSlug,
       drafts.map((d) => ({
-        ...d,
+        position: d.position,
         name: d.name.trim() || `Lista ${d.position}`,
+        adjustmentPercent: Number(d.adjustmentPercent.replace(",", ".")) || 0,
       }))
     );
     setSaving(false);
@@ -117,11 +119,9 @@ function ListsEditor({
             value={d.name}
           />
           <Input
-            onChange={(e) =>
-              update(i, { adjustmentPercent: Number(e.target.value) || 0 })
-            }
-            step="0.5"
-            type="number"
+            inputMode="decimal"
+            onChange={(e) => update(i, { adjustmentPercent: e.target.value })}
+            placeholder="0"
             value={d.adjustmentPercent}
           />
           <Button
