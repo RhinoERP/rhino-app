@@ -32,7 +32,7 @@ async function getCreditNoteReturnItems(
   const { data } = await supabase
     .from("sales_return_items")
     .select(
-      "quantity, unit_price, credit_amount, unit_quantity, products(name, sku, unit_of_measure)"
+      "quantity, unit_price, credit_amount, unit_quantity, product_name_snapshot, product_sku_snapshot, product_unit_snapshot, products(name, sku, unit_of_measure)"
     )
     .eq("sales_return_id", salesReturnId);
 
@@ -42,9 +42,10 @@ async function getCreditNoteReturnItems(
 
   // biome-ignore lint/suspicious/noExplicitAny: raw Supabase join shape
   return (data as any[]).map((row) => ({
-    productName: row.products?.name ?? "—",
-    productSku: row.products?.sku ?? null,
-    unitOfMeasure: row.products?.unit_of_measure ?? null,
+    productName: row.products?.name ?? row.product_name_snapshot ?? "—",
+    productSku: row.products?.sku ?? row.product_sku_snapshot ?? null,
+    unitOfMeasure:
+      row.products?.unit_of_measure ?? row.product_unit_snapshot ?? null,
     weightQuantity:
       row.unit_quantity === null || row.unit_quantity === undefined
         ? null

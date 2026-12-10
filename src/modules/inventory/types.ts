@@ -3,7 +3,10 @@ import type { PaginatedResult, SortParam } from "@/types/pagination";
 import type { Database } from "@/types/supabase";
 export type { PaginatedResult, SortParam };
 
-export type Product = Database["public"]["Tables"]["products"]["Row"];
+// Campo incorporado por migración; regenerar src/types/supabase.ts al desplegarla.
+export type Product = Database["public"]["Tables"]["products"]["Row"] & {
+  is_invisible?: boolean;
+};
 export type ProductVariant =
   Database["public"]["Tables"]["product_variants"]["Row"];
 export type ProductVariantWithStock = ProductVariant & {
