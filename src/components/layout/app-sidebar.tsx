@@ -343,6 +343,13 @@ export function AppSidebar({
           module: "pos",
           requiresProductionDisabledOrMercadoLibre: true,
         },
+        {
+          title: "Reportes del local",
+          url: `/org/${orgSlug}/venta-directa/reportes`,
+          icon: <ChartBarIcon weight="duotone" />,
+          requiredPermission: ["pos.read", "pos.read.all", "pos.manage"],
+          module: "pos",
+        },
       ],
     },
     {
