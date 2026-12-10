@@ -1517,7 +1517,7 @@ export async function getSaleReturnsSummary(
     .from("sales_returns")
     .select(
       `id, return_date, reason,
-       sales_return_items(quantity, credit_amount, products(name)),
+        sales_return_items(quantity, credit_amount, product_name_snapshot, products(name)),
        credit_notes(amount, status)`
     )
     .eq("sales_order_id", saleId)
@@ -1529,9 +1529,18 @@ export async function getSaleReturnsSummary(
   }
 
   return data.map((ret) => {
-    const items = (ret.sales_return_items ?? []).map((sri) => ({
+    const items = (
+      (ret.sales_return_items ?? []) as unknown as Array<{
+        products: { name?: string | null } | null;
+        product_name_snapshot: string | null;
+        quantity: number;
+        credit_amount: number;
+      }>
+    ).map((sri) => ({
       productName:
-        (sri.products as { name?: string | null } | null)?.name ?? "Producto",
+        (sri.products as { name?: string | null } | null)?.name ??
+        sri.product_name_snapshot ??
+        "Producto",
       quantity: sri.quantity ?? 0,
       creditAmount: Number(sri.credit_amount ?? 0),
     }));

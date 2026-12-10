@@ -273,6 +273,10 @@ type SalesOrderWithCustomerRaw = SalesOrder & {
 type SalesOrderItemRaw = Partial<
   Database["public"]["Tables"]["sales_order_items"]["Row"]
 > & {
+  product_name_snapshot?: string | null;
+  product_unit_snapshot?:
+    | Database["public"]["Enums"]["unit_of_measure_type"]
+    | null;
   unit_quantity?: number | null;
   base_price?: number | null;
   discount_amount?: number | null;
@@ -1885,6 +1889,8 @@ export async function getSalesOrdersByOrgSlug(
           subtotal,
           product_id,
           description,
+          product_name_snapshot,
+          product_unit_snapshot,
           product:products(
             id,
             name,
@@ -1925,7 +1931,7 @@ export async function getSalesOrdersByOrgSlug(
     return [];
   }
 
-  return data.map((order: SalesOrderWithCustomerRaw) => {
+  return (data as unknown as SalesOrderWithCustomerRaw[]).map((order) => {
     const normalizedCustomer = normalizeCustomerFromSale(order);
     const normalizedReceivable = normalizeReceivableFromSale(order);
     const saleItems = (order.items ?? []).map((item) => {
@@ -1940,11 +1946,13 @@ export async function getSalesOrdersByOrgSlug(
           null,
         productName:
           (product?.name as string | null) ??
+          item.product_name_snapshot ??
           (description ? description : null),
         supplierName: normalizeSupplierNameFromProduct(product),
         units: quantities.units,
         kilograms: quantities.kilograms,
-        unitOfMeasure: product?.unit_of_measure ?? null,
+        unitOfMeasure:
+          product?.unit_of_measure ?? item.product_unit_snapshot ?? null,
         tracksStockUnits: Boolean(product?.tracks_stock_units),
         unitsPerBox: product?.units_per_box ?? null,
         subtotal: quantities.subtotal,
@@ -2137,6 +2145,8 @@ function buildSalesQuery(
           subtotal,
           product_id,
           description,
+          product_name_snapshot,
+          product_unit_snapshot,
           product:products(
             id,
             name,
@@ -2242,11 +2252,13 @@ function enrichSalesOrders(
           null,
         productName:
           (product?.name as string | null) ??
+          item.product_name_snapshot ??
           (description ? description : null),
         supplierName: normalizeSupplierNameFromProduct(product),
         units: quantities.units,
         kilograms: quantities.kilograms,
-        unitOfMeasure: product?.unit_of_measure ?? null,
+        unitOfMeasure:
+          product?.unit_of_measure ?? item.product_unit_snapshot ?? null,
         tracksStockUnits: Boolean(product?.tracks_stock_units),
         unitsPerBox: product?.units_per_box ?? null,
         subtotal: quantities.subtotal,
@@ -2340,11 +2352,9 @@ export async function getSalesPaginated(
       const searchSupplierIds = matchingSuppliers.map((s) => s.id);
       const { data: saleItemRows } = await supabase
         .from("sales_order_items")
-        .select(
-          "sales_order_id, product:products!inner(supplier_id, organization_id)"
-        )
-        .eq("product.organization_id", org.id)
-        .in("product.supplier_id", searchSupplierIds)
+        .select("sales_order_id")
+        .eq("organization_id", org.id)
+        .in("product_supplier_id_snapshot", searchSupplierIds)
         .limit(300);
       searchSaleIdsBySupplier = (saleItemRows ?? []).map(
         (i) => i.sales_order_id
@@ -2403,7 +2413,11 @@ export async function getSalesPaginated(
   }
 
   return {
-    data: enrichSalesOrders(data, resolvedSellersByUserId, accessContext),
+    data: enrichSalesOrders(
+      data as unknown as SalesOrderWithCustomerRaw[],
+      resolvedSellersByUserId,
+      accessContext
+    ),
     totalCount: count ?? 0,
     page,
     pageSize,
@@ -2581,6 +2595,8 @@ export async function getAllSalesForExport(
           subtotal,
           product_id,
           description,
+          product_name_snapshot,
+          product_unit_snapshot,
           product:products(
             id,
             name,
@@ -2620,7 +2636,7 @@ export async function getAllSalesForExport(
     return [];
   }
 
-  return data.map((order: SalesOrderWithCustomerRaw) => {
+  return (data as unknown as SalesOrderWithCustomerRaw[]).map((order) => {
     const normalizedCustomer = normalizeCustomerFromSale(order);
     const normalizedReceivable = normalizeReceivableFromSale(order);
     const saleItems = (order.items ?? []).map((item) => {
@@ -2635,11 +2651,13 @@ export async function getAllSalesForExport(
           null,
         productName:
           (product?.name as string | null) ??
+          item.product_name_snapshot ??
           (description ? description : null),
         supplierName: normalizeSupplierNameFromProduct(product),
         units: quantities.units,
         kilograms: quantities.kilograms,
-        unitOfMeasure: product?.unit_of_measure ?? null,
+        unitOfMeasure:
+          product?.unit_of_measure ?? item.product_unit_snapshot ?? null,
         tracksStockUnits: Boolean(product?.tracks_stock_units),
         unitsPerBox: product?.units_per_box ?? null,
         subtotal: quantities.subtotal,
@@ -4836,7 +4854,7 @@ export async function deriveSaleCreditSupplier(
 ): Promise<string | null> {
   const { data: saleItems } = await supabase
     .from("sales_order_items")
-    .select("product_id, products!inner(supplier_id)")
+    .select("product_id, product_supplier_id_snapshot, products(supplier_id)")
     .eq("sales_order_id", saleId)
     .not("product_id", "is", null);
 
@@ -4845,12 +4863,17 @@ export async function deriveSaleCreditSupplier(
   }
 
   const supplierIds = new Set<string>();
-  for (const item of saleItems) {
+  for (const item of saleItems as unknown as Array<{
+    products: { supplier_id: string | null } | null;
+    product_supplier_id_snapshot: string | null;
+  }>) {
     const product = item.products as unknown as {
       supplier_id: string | null;
     } | null;
-    if (product?.supplier_id) {
-      supplierIds.add(product.supplier_id);
+    if (product?.supplier_id ?? item.product_supplier_id_snapshot) {
+      supplierIds.add(
+        (product?.supplier_id ?? item.product_supplier_id_snapshot) as string
+      );
     }
   }
 
@@ -4876,7 +4899,9 @@ export async function deriveSupplierNameFromSale(
 ): Promise<string | null> {
   const { data: saleItems } = await supabase
     .from("sales_order_items")
-    .select("product_id, products!inner(supplier_id, suppliers(name))")
+    .select(
+      "product_id, product_supplier_id_snapshot, products(supplier_id, suppliers(name))"
+    )
     .eq("sales_order_id", saleId)
     .not("product_id", "is", null);
 
@@ -4885,12 +4910,27 @@ export async function deriveSupplierNameFromSale(
   }
 
   const supplierNames = new Set<string>();
-  for (const item of saleItems) {
+  const supplierIds = new Set<string>();
+  for (const item of saleItems as unknown as Array<{
+    products: { suppliers: { name: string } | null } | null;
+    product_supplier_id_snapshot: string | null;
+  }>) {
     const product = item.products as unknown as {
       suppliers: { name: string } | null;
     } | null;
     if (product?.suppliers?.name) {
       supplierNames.add(product.suppliers.name);
+    } else if (item.product_supplier_id_snapshot) {
+      supplierIds.add(item.product_supplier_id_snapshot);
+    }
+  }
+  if (supplierIds.size > 0) {
+    const { data: suppliers } = await supabase
+      .from("suppliers")
+      .select("name")
+      .in("id", [...supplierIds]);
+    for (const supplier of suppliers ?? []) {
+      supplierNames.add(supplier.name);
     }
   }
 

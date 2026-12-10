@@ -288,7 +288,7 @@ export async function getPriceListItems(
     .select(
       `
       *,
-      product:products(name, sku, profit_margin, sale_price)
+      product:products!inner(name, sku, profit_margin, sale_price)
     `
     )
     .eq("price_list_id", priceListId);
@@ -361,7 +361,7 @@ export async function getPriceListItemsBatch(
   const { data, error } = await supabase
     .from("price_list_items")
     .select(
-      "price_list_id, product_id, cost_price, product:products(profit_margin)"
+      "price_list_id, product_id, cost_price, product:products!inner(profit_margin)"
     )
     .in("price_list_id", priceListIds);
 
