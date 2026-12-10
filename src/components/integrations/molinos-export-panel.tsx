@@ -1,20 +1,31 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import type { MolinosKind } from "@/modules/integrations/molinos/format";
+import {
+  type IntegrationFeedback,
+  IntegrationMessage,
+  responseError,
+} from "./integration-feedback";
+import { NoPurchaseCard } from "./no-purchase-card";
 
 const FILE_NAME = /filename="([^"]+)"/;
-const REASONS = [
-  ["001", "Cerrado"],
-  ["002", "Pasar más tarde"],
-  ["003", "Sin dinero"],
-  ["004", "Tiene mercadería"],
-  ["005", "Otros"],
-] as const;
-type Option = { id: string; name: string };
-
+const HINTS: Record<MolinosKind, string> = {
+  pop: "Maestro de clientes a la fecha elegida.",
+  zon: "Maestro de vendedores a la fecha elegida.",
+  sto: "Saldo de stock a la fecha elegida.",
+  sal: "Ventas acumuladas desde el lunes de esa semana hasta la fecha elegida.",
+  mnc: "Motivos de no compra registrados desde el lunes hasta la fecha elegida.",
+};
 export function MolinosExportPanel({
   orgSlug,
   provider = "molinos",
@@ -22,49 +33,41 @@ export function MolinosExportPanel({
   orgSlug: string;
   provider?: "molinos" | "pernod";
 }) {
-  const [date, setDate] = useState(
-    new Date().toLocaleDateString("en-CA", {
-      timeZone: "America/Argentina/Buenos_Aires",
-    })
-  );
+  const today = new Date().toLocaleDateString("en-CA", {
+    timeZone: "America/Argentina/Buenos_Aires",
+  });
+  const [date, setDate] = useState(today);
   const [kind, setKind] = useState<MolinosKind>("sal");
   const [environment, setEnvironment] = useState<"develop" | "secure">(
     "develop"
   );
-  const [status, setStatus] = useState("");
-  const [sending, setSending] = useState(false);
+  const [fileFeedback, setFileFeedback] = useState<IntegrationFeedback | null>(
+    null
+  );
+  const [fileBusy, setFileBusy] = useState<"download" | "upload" | null>(null);
+  const [savingVisit, setSavingVisit] = useState(false);
   const [productionConfirmed, setProductionConfirmed] = useState(false);
-  const [options, setOptions] = useState<{
-    customers: Option[];
-    sellers: Option[];
-  }>({ customers: [], sellers: [] });
-  const [customerId, setCustomerId] = useState("");
-  const [sellerId, setSellerId] = useState("");
-  const [reason, setReason] = useState("001");
+  const [downloadedFor, setDownloadedFor] = useState("");
   const base = `/api/org/${encodeURIComponent(orgSlug)}/integraciones/${provider}`;
   const url = `${base}?kind=${kind}&date=${date}`;
-
-  useEffect(() => {
-    fetch(`${base}/no-compra`)
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error("No se pudieron cargar clientes y vendedores");
-        }
-        return response.json();
-      })
-      .then(setOptions)
-      .catch(() => setOptions({ customers: [], sellers: [] }));
-  }, [base]);
+  const selection = `${kind}:${date}`;
+  const previewReady = downloadedFor === selection;
+  const busy = fileBusy !== null || savingVisit;
 
   const download = async () => {
-    setStatus("");
+    if (busy || !date) {
+      return;
+    }
+    setFileBusy("download");
+    setFileFeedback(null);
+    setDownloadedFor("");
+    setProductionConfirmed(false);
     try {
       const response = await fetch(url);
       if (!response.ok) {
-        setStatus(
-          (await response.json()).error ?? "No se pudo generar el archivo"
+        throw new Error(
+          await responseError(response, "No se pudo generar el archivo")
         );
-        return;
       }
       const content = await response.blob();
       const name =
@@ -76,178 +79,200 @@ export function MolinosExportPanel({
       anchor.download = name;
       anchor.click();
       URL.revokeObjectURL(href);
-    } catch {
-      setStatus("No se pudo descargar el archivo");
+      setDownloadedFor(selection);
+      setFileFeedback({
+        type: "success",
+        message: `Se descargó ${name}. Revisá los registros antes de enviarlo.`,
+      });
+    } catch (error) {
+      setFileFeedback({
+        type: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "No se pudo descargar el TXT",
+      });
+    } finally {
+      setFileBusy(null);
     }
   };
 
   const upload = async () => {
-    if (environment === "secure" && !productionConfirmed) {
+    if (
+      busy ||
+      !date ||
+      (environment === "secure" && !(previewReady && productionConfirmed))
+    ) {
       return;
     }
-    setSending(true);
-    setStatus("");
+    setFileBusy("upload");
+    setFileFeedback(null);
     try {
       const response = await fetch(`${url}&environment=${environment}`, {
         method: "POST",
       });
-      const result = await response.json();
-      setStatus(
-        response.ok
-          ? `Procesado ${result.file}: importación ${result.importNumber}, ${result.rows} líneas`
-          : (result.error ?? "Error de importación")
-      );
-    } catch {
-      setStatus("No se pudo conectar con la API");
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const recordNoPurchase = async () => {
-    setStatus("");
-    try {
-      const response = await fetch(`${base}/no-compra`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ customerId, sellerId, reason, date }),
+      if (!response.ok) {
+        throw new Error(await responseError(response, "Error de importación"));
+      }
+      const result: { file: string; importNumber: number; rows: number } =
+        await response.json();
+      setFileFeedback({
+        type: "success",
+        message: `Procesado ${result.file} en ${environment}: importación ${result.importNumber}, ${result.rows} líneas.`,
       });
-      const result = await response.json();
-      setStatus(
-        response.ok
-          ? "Motivo de no compra guardado"
-          : (result.error ?? "No se pudo guardar")
-      );
-    } catch {
-      setStatus("No se pudo registrar el motivo");
+      setProductionConfirmed(false);
+    } catch (error) {
+      setFileFeedback({
+        type: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "No se pudo conectar con SIG ETL",
+      });
+    } finally {
+      setFileBusy(null);
     }
   };
 
   return (
-    <div className="flex max-w-xl flex-col gap-4">
-      <label htmlFor="molinos-date">
-        Fecha final del acumulado semanal (lunes a fecha elegida)
-      </label>
-      <Input
-        id="molinos-date"
-        onChange={(event) => {
-          setDate(event.target.value);
+    <div className="grid max-w-6xl gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+      <Card className="min-w-0">
+        <CardHeader>
+          <CardTitle>Generar y enviar archivo</CardTitle>
+          <CardDescription>
+            Descargá primero para revisar los datos. El envío a SIG ETL es una
+            acción separada.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <label className="font-medium text-sm" htmlFor="sig-kind">
+                Archivo
+              </label>
+              <select
+                className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                disabled={busy}
+                id="sig-kind"
+                onChange={(event) => {
+                  setKind(event.target.value as MolinosKind);
+                  setProductionConfirmed(false);
+                  setFileFeedback(null);
+                }}
+                value={kind}
+              >
+                <option value="pop">POP · Clientes</option>
+                <option value="zon">ZON · Vendedores</option>
+                <option value="sto">STO · Stock</option>
+                <option value="sal">SAL · Ventas</option>
+                <option value="mnc">MNC · No compra</option>
+              </select>
+            </div>
+            <div className="space-y-2">
+              <label className="font-medium text-sm" htmlFor="sig-date">
+                Fecha del archivo
+              </label>
+              <Input
+                disabled={busy}
+                id="sig-date"
+                max={today}
+                onChange={(event) => {
+                  setDate(event.target.value);
+                  setProductionConfirmed(false);
+                  setFileFeedback(null);
+                }}
+                type="date"
+                value={date}
+              />
+            </div>
+          </div>
+          <p className="text-muted-foreground text-sm">{HINTS[kind]}</p>
+          <div className="space-y-2">
+            <label className="font-medium text-sm" htmlFor="sig-environment">
+              Destino del envío
+            </label>
+            <select
+              className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+              disabled={busy}
+              id="sig-environment"
+              onChange={(event) => {
+                setEnvironment(event.target.value as "develop" | "secure");
+                setProductionConfirmed(false);
+                setFileFeedback(null);
+              }}
+              value={environment}
+            >
+              <option value="develop">Pruebas · develop</option>
+              <option value="secure">Producción · secure</option>
+            </select>
+          </div>
+          <div className="space-y-2 rounded-md border bg-muted/30 p-4 text-sm">
+            <p className="font-medium">
+              {environment === "secure"
+                ? "Revisión obligatoria antes de producción"
+                : "Envío de prueba"}
+            </p>
+            <p className="text-muted-foreground">
+              Cada reenvío reemplaza los datos de esa semana y sucursal en el
+              entorno elegido. Para producción, descargá esta selección, revisá
+              el TXT y confirmá expresamente el reemplazo.
+            </p>
+            {environment === "secure" && (
+              <label className="flex items-start gap-2">
+                <input
+                  checked={productionConfirmed}
+                  className="mt-1"
+                  disabled={!previewReady || busy}
+                  onChange={(event) =>
+                    setProductionConfirmed(event.target.checked)
+                  }
+                  type="checkbox"
+                />
+                Revisé el TXT descargado y confirmo su envío a producción.
+              </label>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Button
+              disabled={!date || busy}
+              loading={fileBusy === "download"}
+              loadingText="Generando…"
+              onClick={download}
+              type="button"
+              variant="outline"
+            >
+              Descargar TXT
+            </Button>
+            <Button
+              disabled={
+                !date ||
+                busy ||
+                (environment === "secure" &&
+                  !(previewReady && productionConfirmed))
+              }
+              loading={fileBusy === "upload"}
+              loadingText="Procesando…"
+              onClick={upload}
+              type="button"
+            >
+              Ingresar y procesar
+            </Button>
+          </div>
+          <IntegrationMessage feedback={fileFeedback} />
+        </CardContent>
+      </Card>
+      <NoPurchaseCard
+        base={base}
+        busy={busy}
+        onSaved={() => {
+          setDownloadedFor("");
           setProductionConfirmed(false);
+          setFileFeedback(null);
         }}
-        type="date"
-        value={date}
+        saving={savingVisit}
+        setSaving={setSavingVisit}
+        today={today}
       />
-      <label htmlFor="molinos-kind">Archivo</label>
-      <select
-        className="rounded-md border bg-background p-2"
-        id="molinos-kind"
-        onChange={(event) => {
-          setKind(event.target.value as MolinosKind);
-          setProductionConfirmed(false);
-        }}
-        value={kind}
-      >
-        <option value="pop">POP · clientes</option>
-        <option value="zon">ZON · vendedores</option>
-        <option value="sto">STO · stock</option>
-        <option value="sal">SAL · ventas</option>
-        <option value="mnc">MNC · no compra</option>
-      </select>
-      <label htmlFor="molinos-environment">Entorno de envío</label>
-      <select
-        className="rounded-md border bg-background p-2"
-        id="molinos-environment"
-        onChange={(event) => {
-          setEnvironment(event.target.value as "develop" | "secure");
-          setProductionConfirmed(false);
-        }}
-        value={environment}
-      >
-        <option value="develop">Pruebas (develop)</option>
-        <option value="secure">Producción (secure)</option>
-      </select>
-      {environment === "secure" && (
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            checked={productionConfirmed}
-            onChange={(event) => setProductionConfirmed(event.target.checked)}
-            type="checkbox"
-          />
-          Confirmo que este archivo reemplazará los datos de la semana en
-          producción.
-        </label>
-      )}
-      <div className="flex gap-3">
-        <Button onClick={download} type="button" variant="outline">
-          Descargar TXT
-        </Button>
-        <Button
-          disabled={
-            sending || (environment === "secure" && !productionConfirmed)
-          }
-          onClick={upload}
-          type="button"
-        >
-          {sending ? "Procesando..." : "Ingresar y procesar"}
-        </Button>
-      </div>
-      <div className="space-y-3 rounded-md border p-4">
-        <h2 className="font-medium">Registrar motivo de no compra</h2>
-        <p className="text-muted-foreground text-sm">
-          Solo registrar un motivo real; no se deduce de visitas sin venta.
-        </p>
-        <select
-          aria-label="Cliente"
-          className="w-full rounded-md border bg-background p-2"
-          onChange={(event) => setCustomerId(event.target.value)}
-          value={customerId}
-        >
-          <option value="">Seleccionar cliente</option>
-          {options.customers.map((customer) => (
-            <option key={customer.id} value={customer.id}>
-              {customer.name}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Vendedor"
-          className="w-full rounded-md border bg-background p-2"
-          onChange={(event) => setSellerId(event.target.value)}
-          value={sellerId}
-        >
-          <option value="">Seleccionar vendedor</option>
-          {options.sellers.map((seller) => (
-            <option key={seller.id} value={seller.id}>
-              {seller.name}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Motivo"
-          className="w-full rounded-md border bg-background p-2"
-          onChange={(event) => setReason(event.target.value)}
-          value={reason}
-        >
-          {REASONS.map(([code, name]) => (
-            <option key={code} value={code}>
-              {code} · {name}
-            </option>
-          ))}
-        </select>
-        <Button
-          disabled={!(customerId && sellerId)}
-          onClick={recordNoPurchase}
-          type="button"
-          variant="outline"
-        >
-          Guardar motivo
-        </Button>
-      </div>
-      {status && (
-        <p aria-live="polite" className="text-sm">
-          {status}
-        </p>
-      )}
     </div>
   );
 }
