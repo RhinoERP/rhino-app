@@ -117,6 +117,9 @@ function buildPermissionTooltip(
   if (resource === "inventory" && key === "inventory.manage") {
     return "Permite crear, editar y eliminar productos, así como ajustar stock manualmente.";
   }
+  if (key === "inventory.invisible") {
+    return "Permite ver productos invisibles en stock, catálogos y selectores (junto con el acceso al módulo correspondiente). Para cambiar su visibilidad también se necesita Gestionar inventario.";
+  }
 
   if (resource === "purchases" && key === "purchases.manage") {
     return "Permite crear, editar y recibir compras.";
@@ -263,6 +266,7 @@ function humanizeAction(
       "inventory.read": "Ver",
       "inventory.read.all": "Ver todas",
       "inventory.manage": "Gestionar inventario",
+      "inventory.invisible": "Productos invisibles",
       "purchases.read": "Ver propias",
       "purchases.read.all": "Ver todas",
       "purchases.manage": "Gestionar compras",

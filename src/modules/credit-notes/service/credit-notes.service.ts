@@ -87,6 +87,9 @@ const CREDIT_NOTE_ITEM_SELECT = `
     sales_order_item_id,
     sales_return_item_id,
     product_id,
+    product_name_snapshot,
+    product_sku_snapshot,
+    product_unit_snapshot,
     description,
     quantity,
     unit_price,
@@ -890,9 +893,10 @@ function mapCreditNoteItem(item: any): CreditNote["items"][number] {
     salesOrderItemId: item.sales_order_item_id ?? null,
     salesReturnItemId: item.sales_return_item_id ?? null,
     productId: item.product_id ?? null,
-    productName: item.products?.name ?? null,
-    productSku: item.products?.sku ?? null,
-    productUnitOfMeasure: item.products?.unit_of_measure ?? null,
+    productName: item.products?.name ?? item.product_name_snapshot ?? null,
+    productSku: item.products?.sku ?? item.product_sku_snapshot ?? null,
+    productUnitOfMeasure:
+      item.products?.unit_of_measure ?? item.product_unit_snapshot ?? null,
     weightQuantity: toNullableNumber(item.sales_order_items?.unit_quantity),
     discountPercent: toNullableNumber(
       item.sales_order_items?.discount_percentage

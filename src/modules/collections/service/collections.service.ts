@@ -123,6 +123,9 @@ type ProductWithSupplierRaw = {
 };
 
 type SaleItemRaw = {
+  product_name_snapshot?: string | null;
+  product_unit_snapshot?: string | null;
+  product_supplier_id_snapshot?: string | null;
   quantity?: number | null;
   unit_quantity?: number | null;
   subtotal?: number | null;
@@ -178,6 +181,9 @@ type PayableWithRelations = PayableRow & {
 };
 
 type PurchaseItemRaw = {
+  product_name_snapshot?: string | null;
+  product_unit_snapshot?: string | null;
+  product_supplier_id_snapshot?: string | null;
   quantity?: number | null;
   unit_quantity?: number | null;
   subtotal?: number | null;
@@ -596,7 +602,8 @@ function deriveItemQuantities(item: SaleItemRaw | PurchaseItemRaw): {
   subtotalCrudo: number | null;
 } {
   const product = Array.isArray(item.product) ? item.product[0] : item.product;
-  const unitOfMeasure = product?.unit_of_measure ?? "UN";
+  const unitOfMeasure =
+    product?.unit_of_measure ?? item.product_unit_snapshot ?? "UN";
   const units = normalizeOptionalNumber(item.quantity);
   const kilograms = normalizeOptionalNumber(item.unit_quantity);
   const subtotal = normalizeOptionalMoney(item.subtotal);
@@ -628,18 +635,24 @@ function deriveItemQuantities(item: SaleItemRaw | PurchaseItemRaw): {
 }
 
 function mapItemToCollectionItem(
-  item: SaleItemRaw | PurchaseItemRaw
+  item: SaleItemRaw | PurchaseItemRaw,
+  supplierMap?: Map<string, { id: string; name: string }>
 ): CollectionExportItem {
   const product = Array.isArray(item.product) ? item.product[0] : item.product;
   const quantities = deriveItemQuantities(item);
+  const supplierId =
+    product?.supplier_id ?? item.product_supplier_id_snapshot ?? null;
   return {
     productId:
       (item.product_id as string | null) ??
       (product?.id as string | null) ??
       null,
-    productName: (product?.name as string | null) ?? null,
-    supplierName: normalizeSupplierNameFromProduct(product ?? null),
-    supplierId: (product?.supplier_id as string | null) ?? null,
+    productName: product?.name ?? item.product_name_snapshot ?? null,
+    supplierName:
+      normalizeSupplierNameFromProduct(product ?? null) ??
+      supplierMap?.get(supplierId ?? "")?.name ??
+      null,
+    supplierId,
     units: quantities.units,
     kilograms: quantities.kilograms,
     subtotal: quantities.subtotal,
@@ -838,8 +851,10 @@ function uniqueSupplierIdsFromItems(items: SaleItemRaw[]): string[] {
     const product = Array.isArray(item.product)
       ? item.product[0]
       : item.product;
-    if (product?.supplier_id) {
-      ids.add(product.supplier_id);
+    const supplierId =
+      product?.supplier_id ?? item.product_supplier_id_snapshot;
+    if (supplierId) {
+      ids.add(supplierId);
     }
   }
   return [...ids];
@@ -863,7 +878,9 @@ function applyItemEnrichment(
   supplierMap: Map<string, { id: string; name: string }>
 ): void {
   if (rawItems.length > 0) {
-    receivable.items = rawItems.map((item) => mapItemToCollectionItem(item));
+    receivable.items = rawItems.map((item) =>
+      mapItemToCollectionItem(item, supplierMap)
+    );
     receivable.suppliers = suppliersFromSaleItems(receivable.items);
   }
 
@@ -904,6 +921,9 @@ async function enrichReceivablesWithItems(
       discount_amount,
       discount_percentage,
       product_id,
+      product_name_snapshot,
+      product_unit_snapshot,
+      product_supplier_id_snapshot,
       product:products(
         id,
         name,
@@ -930,6 +950,29 @@ async function enrichReceivablesWithItems(
   }
 
   const { itemsBySaleId, supplierMap } = buildItemsEnrichmentData(itemsData);
+  const missingSupplierIds = [
+    ...new Set(
+      (itemsData as SaleItemRaw[])
+        .map((item) => item.product_supplier_id_snapshot)
+        .filter(
+          (id): id is string => typeof id === "string" && !supplierMap.has(id)
+        )
+    ),
+  ];
+  if (missingSupplierIds.length) {
+    const { data: suppliers, error: suppliersError } = await supabase
+      .from("suppliers")
+      .select("id, name")
+      .in("id", missingSupplierIds);
+    if (suppliersError) {
+      throw new Error(
+        `Error obteniendo proveedores: ${suppliersError.message}`
+      );
+    }
+    for (const supplier of suppliers ?? []) {
+      supplierMap.set(supplier.id, supplier);
+    }
+  }
 
   for (const receivable of receivables) {
     const rawItems = itemsBySaleId.get(receivable.sales_order_id) ?? [];
@@ -2171,7 +2214,7 @@ export async function deriveReceivableCreditSupplier(
 
   const { data: orderItems } = await supabase
     .from("sales_order_items")
-    .select("product_id, products!inner(supplier_id)")
+    .select("product_id, product_supplier_id_snapshot")
     .eq("sales_order_id", detail.sales_order_id)
     .not("product_id", "is", null);
 
@@ -2180,12 +2223,11 @@ export async function deriveReceivableCreditSupplier(
   }
 
   const supplierIds = new Set<string>();
-  for (const item of orderItems) {
-    const product = item.products as unknown as {
-      supplier_id: string | null;
-    } | null;
-    if (product?.supplier_id) {
-      supplierIds.add(product.supplier_id);
+  for (const item of orderItems as unknown as Array<{
+    product_supplier_id_snapshot: string | null;
+  }>) {
+    if (item.product_supplier_id_snapshot) {
+      supplierIds.add(item.product_supplier_id_snapshot);
     }
   }
 
@@ -2679,12 +2721,9 @@ async function fetchSaleIdsByProductSuppliers(
     const chunk = saleIds.slice(i, i + chunkSize);
     const query = supabase
       .from("sales_order_items")
-      .select(
-        "id, sales_order_id, product:products!inner(supplier_id, organization_id)"
-      )
+      .select("id, sales_order_id")
       .eq("organization_id", orgId)
-      .eq("product.organization_id", orgId)
-      .in("product.supplier_id", supplierIds)
+      .in("product_supplier_id_snapshot", supplierIds)
       .in("sales_order_id", chunk)
       .order("id");
 
