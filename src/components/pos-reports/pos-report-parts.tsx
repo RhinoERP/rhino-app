@@ -9,6 +9,9 @@ import {
   WEEKDAY_LABELS,
 } from "@/modules/pos-reports/pos-reports";
 
+/** "cobros" → "cobro", "tickets" → "ticket". */
+const SINGULAR_S = /s$/;
+
 /* Piezas de los reportes del local. */
 
 const MONEY = new Intl.NumberFormat("es-AR", {
@@ -185,7 +188,7 @@ export function Heatmap({ heat }: { heat: HeatCell[][] }) {
                             ? `color-mix(in oklab, var(--primary) ${Math.round(15 + intensity * 85)}%, transparent)`
                             : "var(--muted)",
                       }}
-                      title={`${WEEKDAY_LABELS[d]} ${h} h: ${money(cell.total)} · ${cell.tickets} tickets`}
+                      title={`${WEEKDAY_LABELS[d]} ${h} h: ${money(cell.total)} · ${cell.tickets} ${cell.tickets === 1 ? "ticket" : "tickets"}`}
                     />
                   </td>
                 );
@@ -217,7 +220,10 @@ export function ShareList({
             <span className="shrink-0 tabular-nums">
               {money(r.amount)}{" "}
               <span className="text-muted-foreground text-xs">
-                {pct(r.share)} · {num(r.count)} {countLabel}
+                {pct(r.share)} · {num(r.count)}{" "}
+                {r.count === 1
+                  ? countLabel.replace(SINGULAR_S, "")
+                  : countLabel}
               </span>
             </span>
           </div>

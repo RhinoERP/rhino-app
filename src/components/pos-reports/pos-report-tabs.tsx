@@ -18,6 +18,9 @@ import {
   ShareList,
 } from "./pos-report-parts";
 
+const count = (n: number, one: string, many: string) =>
+  `${num(n)} ${n === 1 ? one : many}`;
+
 function Section({
   title,
   note,
@@ -93,7 +96,11 @@ export function SummaryTab({ report }: { report: PosReport }) {
           current={k.units}
           label="Unidades vendidas"
           lastYear={y.units}
-          note={`${num(k.distinctProducts)} productos distintos`}
+          note={count(
+            k.distinctProducts,
+            "producto distinto",
+            "productos distintos"
+          )}
           previous={p.units}
           value={num(k.units)}
         />
@@ -113,12 +120,12 @@ export function SummaryTab({ report }: { report: PosReport }) {
         />
         <KpiTile
           label="Devoluciones"
-          note={`${num(k.returnsCount)} ${k.returnsCount === 1 ? "devolución" : "devoluciones"}`}
+          note={count(k.returnsCount, "devolución", "devoluciones")}
           value={money(k.returnsAmount)}
         />
         <KpiTile
           label="Anulados"
-          note={`${num(k.voidedCount)} tickets`}
+          note={count(k.voidedCount, "ticket", "tickets")}
           value={money(k.voidedAmount)}
         />
         <KpiTile
@@ -309,7 +316,7 @@ export function CashTab({ report }: { report: PosReport }) {
                   <span>
                     {c.cashier}
                     <span className="block text-muted-foreground text-xs">
-                      {num(c.closings)} cierres
+                      {count(c.closings, "cierre", "cierres")}
                     </span>
                   </span>
                   <span className="text-right tabular-nums">
