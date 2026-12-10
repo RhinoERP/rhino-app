@@ -124,6 +124,24 @@ const configNavItems: ConfigNavItem[] = [
     requiredPermission: ADMIN_PERMISSION,
   },
   {
+    title: "Exportación Moët",
+    url: (slug: string) => `/org/${slug}/configuracion/moet`,
+    icon: FoldersIcon,
+    requiredPermission: ADMIN_PERMISSION,
+  },
+  {
+    title: "Integración Molinos",
+    url: (slug: string) => `/org/${slug}/configuracion/molinos`,
+    icon: FoldersIcon,
+    requiredPermission: ADMIN_PERMISSION,
+  },
+  {
+    title: "Integración Pernod Ricard",
+    url: (slug: string) => `/org/${slug}/configuracion/pernod`,
+    icon: FoldersIcon,
+    requiredPermission: ADMIN_PERMISSION,
+  },
+  {
     title: "ARCA",
     url: (slug: string) => `/org/${slug}/configuracion/arca`,
     icon: LightningIcon,

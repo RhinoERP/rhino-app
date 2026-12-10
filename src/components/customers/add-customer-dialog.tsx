@@ -111,6 +111,8 @@ const customerSchema = z.object({
   address: z.string().min(1, "La dirección es obligatoria"),
   city: z.string().min(1, "La ciudad es obligatoria"),
   province: z.string().optional(),
+  postal_code: z.string().trim().max(10).optional(),
+  rubro: z.string().trim().max(100).optional(),
   delivery_address: z.string().optional().nullable(),
   delivery_city: z.string().optional().nullable(),
   sales_price_list_id: z.string().optional(),
@@ -213,6 +215,8 @@ const EMPTY_CUSTOMER_FORM_VALUES = {
   address: "",
   city: "",
   province: "",
+  postal_code: "",
+  rubro: "",
   delivery_address: null,
   delivery_city: null,
   sales_price_list_id: "",
@@ -241,6 +245,8 @@ const getDefaultCustomerValues = (customer?: Customer | null) => {
     address,
     city,
     province,
+    postal_code,
+    rubro,
     delivery_address = null,
     delivery_city = null,
     sales_price_list_id,
@@ -264,6 +270,8 @@ const getDefaultCustomerValues = (customer?: Customer | null) => {
     address: toFormString(address),
     city: toFormString(city),
     province: toFormString(province),
+    postal_code: toFormString(postal_code),
+    rubro: toFormString(rubro),
     delivery_address,
     delivery_city,
     sales_price_list_id: toFormString(sales_price_list_id),
@@ -899,6 +907,40 @@ export function AddCustomerDialog({
                         <Input
                           disabled={isSubmitting}
                           placeholder="Buenos Aires"
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="postal_code"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Código postal</FormLabel>
+                      <FormControl>
+                        <Input
+                          disabled={isSubmitting}
+                          maxLength={10}
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="rubro"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Rubro comercial</FormLabel>
+                      <FormControl>
+                        <Input
+                          disabled={isSubmitting}
+                          maxLength={100}
                           {...field}
                         />
                       </FormControl>

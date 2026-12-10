@@ -195,6 +195,12 @@ export function CustomerInfoCard({
             </p>
             <p className="text-sm">{taxConditionLabel}</p>
           </div>
+          <div>
+            <p className="font-semibold text-[11px] text-muted-foreground uppercase tracking-wide">
+              Rubro comercial
+            </p>
+            <p className="text-sm">{customer.rubro || "No informado"}</p>
+          </div>
         </div>
 
         <Separator />
@@ -259,6 +265,11 @@ export function CustomerInfoCard({
                   )}
                   {customer.province && (
                     <p className="text-muted-foreground">{customer.province}</p>
+                  )}
+                  {customer.postal_code && (
+                    <p className="text-muted-foreground">
+                      Código postal: {customer.postal_code}
+                    </p>
                   )}
                 </div>
               </div>

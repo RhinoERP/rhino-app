@@ -25,6 +25,8 @@ export type CreateCustomerActionParams = {
   address?: string;
   city?: string;
   province?: string | null;
+  postal_code?: string | null;
+  rubro?: string | null;
   delivery_address?: string | null;
   delivery_city?: string | null;
   credit_limit?: number;
@@ -53,6 +55,8 @@ export async function createCustomerAction(
       address: params.address,
       city: params.city,
       province: params.province,
+      postal_code: params.postal_code,
+      rubro: params.rubro,
       delivery_address: params.delivery_address,
       delivery_city: params.delivery_city,
       credit_limit: params.credit_limit,

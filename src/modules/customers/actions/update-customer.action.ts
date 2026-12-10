@@ -26,6 +26,8 @@ export type UpdateCustomerActionParams = {
   address?: string;
   city?: string;
   province?: string | null;
+  postal_code?: string | null;
+  rubro?: string | null;
   delivery_address?: string | null;
   delivery_city?: string | null;
   credit_limit?: number;
@@ -57,6 +59,8 @@ export async function updateCustomerAction(
       "address",
       "city",
       "province",
+      "postal_code",
+      "rubro",
       "delivery_address",
       "delivery_city",
       "credit_limit",
