@@ -147,6 +147,15 @@ Se puede abrir una sección o ficha por URL: `?seccion=reportes|rhino|…`,
 - Mostrador en IA Comercial: fuente `mostrador` con hora/caja/cajero/medio de
   pago/cliente, fuente nueva `mostrador_productos`, 6 reportes listos y bloque
   "Mostrador" en el tablero (también en el WhatsApp del gerente).
+- Probado en vivo (09/12) en `prueba-conectando`: F3, F10, lector (SKU + Enter,
+  repetir suma 1), pesables en gramos, fecha de venta atrasada, devolución y
+  cierre con faltante. Arreglos de esa prueba: la "Fecha de venta" ahora se
+  respeta, tras cobrar vuelve a la lista general, el % de listas acepta
+  negativos, las devoluciones en efectivo restan del esperado al cerrar
+  (`modules/pos/utils/cash-refund.ts`) y los medios de pago salen en castellano
+  (`modules/pos/utils/payment-label.ts`, usado en reportes e IA Comercial).
+- Sin probar con hardware: impresora térmica (WebUSB), balanza Web Serial y
+  etiquetas de balanza reales (el PLU tiene que coincidir con código o SKU).
 
 ## Reportes del local (venta directa / PDV)
 
