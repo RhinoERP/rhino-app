@@ -4,7 +4,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Plus, Search, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   useCallback,
   useDeferredValue,
@@ -51,7 +50,25 @@ import {
   splitCaseUnitQuantity,
 } from "@/modules/inventory/utils/case-units";
 import type { DirectSaleConfig } from "@/modules/organizations/types";
+import {
+  getPosCheckoutSettingsAction,
+  type PosCheckoutSettings,
+} from "@/modules/pos/actions/pos-checkout-settings.actions";
 import { useBarcodeScannerInput } from "@/modules/pos/hooks/use-barcode-scanner-input";
+import {
+  type ScaleStatus,
+  useSerialScale,
+} from "@/modules/pos/hooks/use-serial-scale";
+import {
+  DEFAULT_SCALE_LABEL,
+  kilosFromLabel,
+  nextListIndex,
+  type PosPriceList,
+  parseScaleLabel,
+  priceInList,
+  type ScaleLabel,
+  type ScaleReading,
+} from "@/modules/pos/utils/scale";
 import type { CreateDirectSaleActionResult } from "@/modules/sales/actions/create-direct-sale.action";
 import { useDirectSaleCustomers } from "@/modules/sales/hooks/use-direct-sale-customers";
 import { useDirectSaleMutation } from "@/modules/sales/hooks/use-direct-sale-mutation";
@@ -76,6 +93,7 @@ import {
 } from "@/modules/sales/types";
 import { toDateOnlyString } from "@/modules/sales/utils/date";
 import type { Tax } from "@/modules/taxes/types";
+import { PosCheckoutBar, usePosShortcuts } from "./pos-checkout-bar";
 import { PosVariantSelector } from "./pos-variant-selector";
 
 type PosTerminalProps = {
@@ -582,13 +600,26 @@ function useDefaultPaymentMethod(params: {
   }, [enabledPaymentMethodOptions, form]);
 }
 
+function listAt(lists: PosPriceList[], index: number): PosPriceList | null {
+  return lists[index] ?? null;
+}
+
+/** Kilos que marca la balanza conectada (0 si no hay). */
+function currentKg(status: ScaleStatus, reading: ScaleReading | null): number {
+  return status === "conectada" && reading ? reading.kg : 0;
+}
+
+/** Busca por PLU si es etiqueta de balanza; si no, por el código leído. */
+function lookupCode(barcode: string, label: ScaleLabel | null): string {
+  return label ? label.pluCandidates.join("|") : barcode;
+}
+
 export function PosTerminal({
   orgSlug,
   taxes,
   company,
   directSaleConfig,
 }: PosTerminalProps) {
-  const router = useRouter();
   const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState("");
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
@@ -609,6 +640,19 @@ export function PosTerminal({
   const [didInitializeDefaultTax, setDidInitializeDefaultTax] = useState(false);
   const scanFeedbackTimerRef = useRef<number | null>(null);
   const saleConfirmedAtRef = useRef<string | null>(null);
+  const [checkout, setCheckout] = useState<PosCheckoutSettings>({
+    lists: [],
+    scaleLabel: DEFAULT_SCALE_LABEL,
+  });
+  const [activeListIndex, setActiveListIndex] = useState(-1);
+  const activeList = listAt(checkout.lists, activeListIndex);
+  const scale = useSerialScale();
+
+  useEffect(() => {
+    getPosCheckoutSettingsAction(orgSlug)
+      .then(setCheckout)
+      .catch(() => null);
+  }, [orgSlug]);
 
   const deferredSearch = useDeferredValue(searchTerm);
 
@@ -798,6 +842,21 @@ export function PosTerminal({
     };
   }, [cartItems, globalDiscountPercentage, selectedTaxes]);
 
+  // Precio según la lista activa (F3); la lista 1 es la general de siempre.
+  const priceFor = useCallback(
+    (product: DirectSaleProduct) =>
+      priceInList(
+        activeList,
+        product.id,
+        resolveDirectSaleUnitPrice(
+          product,
+          directSaleMarkupPercentage,
+          isConsumerFinalSale
+        )
+      ),
+    [activeList, directSaleMarkupPercentage, isConsumerFinalSale]
+  );
+
   useEffect(() => {
     setCartItems((previous) =>
       previous.map((item) => {
@@ -805,11 +864,7 @@ export function PosTerminal({
           return item;
         }
 
-        const nextUnitPrice = resolveDirectSaleUnitPrice(
-          item.product,
-          directSaleMarkupPercentage,
-          isConsumerFinalSale
-        );
+        const nextUnitPrice = priceFor(item.product);
 
         return nextUnitPrice === item.unitPrice
           ? item
@@ -819,12 +874,44 @@ export function PosTerminal({
             };
       })
     );
-  }, [directSaleMarkupPercentage, isConsumerFinalSale]);
+  }, [priceFor]);
+
+  /** Línea nueva con el peso de la balanza o de la etiqueta. */
+  const addWeighedLine = useCallback(
+    (product: DirectSaleProduct, kg: number) => {
+      const wpu = product.weightPerUnit ?? 0;
+      const tracksUnits = Boolean(product.tracksStockUnits);
+      setCartItems((previous) => [
+        ...previous,
+        {
+          lineId: `${product.id}-${crypto.randomUUID()}`,
+          product,
+          variant: null,
+          quantity: tracksUnits && wpu > 0 ? kg / wpu : kg,
+          weightQuantity: tracksUnits ? kg : null,
+          baseUnitPrice: product.price,
+          unitPrice: priceFor(product),
+          isUnitPriceEdited: false,
+          discountPercentage: 0,
+          isWholeWheel: false,
+          wholeWheelCount: 0,
+        },
+      ]);
+      setErrorMessage(null);
+    },
+    [priceFor]
+  );
+
+  const scaleKg = currentKg(scale.status, scale.reading);
 
   const addProductToCart = useCallback(
     (product: DirectSaleProduct) => {
       if (product.hasVariants) {
         setVariantProduct(product);
+        return;
+      }
+      if (isWeightOrVolumeProduct(product) && scaleKg > 0) {
+        addWeighedLine(product, scaleKg);
         return;
       }
       setCartItems((previous) => {
@@ -849,11 +936,7 @@ export function PosTerminal({
         }
 
         const quantity = 1;
-        const unitPrice = resolveDirectSaleUnitPrice(
-          product,
-          directSaleMarkupPercentage,
-          isConsumerFinalSale
-        );
+        const unitPrice = priceFor(product);
 
         return [
           ...previous,
@@ -875,7 +958,7 @@ export function PosTerminal({
 
       setErrorMessage(null);
     },
-    [directSaleMarkupPercentage, isConsumerFinalSale]
+    [addWeighedLine, priceFor, scaleKg]
   );
 
   const addVariantToCart = (
@@ -886,11 +969,7 @@ export function PosTerminal({
       return;
     }
     const product = variantProduct;
-    const unitPrice = resolveDirectSaleUnitPrice(
-      product,
-      directSaleMarkupPercentage,
-      isConsumerFinalSale
-    );
+    const unitPrice = priceFor(product);
     setCartItems((previous) => [
       ...previous,
       {
@@ -967,8 +1046,10 @@ export function PosTerminal({
       setScanFeedback(null);
 
       try {
+        // Etiqueta de balanza: busca el producto por su PLU y trae el peso.
+        const label = parseScaleLabel(barcode, checkout.scaleLabel);
         const urlParams = new URLSearchParams();
-        urlParams.set("barcode", barcode);
+        urlParams.set("barcode", lookupCode(barcode, label));
         urlParams.set("limit", "1");
         urlParams.set("terminalId", selectedTerminalId);
 
@@ -1012,7 +1093,11 @@ export function PosTerminal({
           return;
         }
 
-        addProductToCart(product);
+        if (label) {
+          addWeighedLine(product, kilosFromLabel(label, priceFor(product)));
+        } else {
+          addProductToCart(product);
+        }
         setErrorMessage(null);
         setScanFeedback(null);
       } catch {
@@ -1025,8 +1110,11 @@ export function PosTerminal({
     },
     [
       addProductToCart,
+      addWeighedLine,
+      checkout.scaleLabel,
       orgSlug,
       playScanErrorBeep,
+      priceFor,
       selectedTerminalId,
       showScanFeedback,
     ]
@@ -1210,6 +1298,19 @@ export function PosTerminal({
     }
   };
 
+  const resetForNextSale = () => {
+    setCartItems([]);
+    setSearchTerm("");
+    form.setValue("customerId", null);
+    form.setValue("paymentReference", null);
+    form.setValue("cardBrand", null);
+    form.setValue("globalDiscountPercentage", 0);
+    form.setValue("shouldPrintTicket", true);
+    setActiveListIndex(-1);
+    toast.success("Venta registrada. Caja lista para el próximo cliente.");
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  };
+
   const onSubmit = form.handleSubmit(async (values) => {
     const validationError = getSaleSubmissionError(
       activeTerminals.length,
@@ -1223,7 +1324,14 @@ export function PosTerminal({
     setErrorMessage(null);
 
     try {
-      saleConfirmedAtRef.current = new Date().toISOString();
+      const now = new Date();
+      // Si se eligió otra fecha (venta cargada después), se respeta.
+      saleConfirmedAtRef.current =
+        values.saleDate && values.saleDate !== toDateOnlyString(now)
+          ? new Date(
+              `${values.saleDate}T${now.toTimeString().slice(0, 8)}`
+            ).toISOString()
+          : now.toISOString();
 
       const taxesPayload = selectedTaxes.map((tax) => ({
         taxId: tax.id,
@@ -1234,9 +1342,7 @@ export function PosTerminal({
       await createDirectSale.mutateAsync({
         terminalId: values.terminalId,
         customerId: values.customerId ?? null,
-        saleDate:
-          saleConfirmedAtRef.current ??
-          `${values.saleDate}T${new Date().toTimeString().slice(0, 8)}`,
+        saleDate: saleConfirmedAtRef.current,
         paymentMethod: values.paymentMethod,
         paymentReference: values.paymentReference ?? null,
         cardBrand: values.cardBrand ?? null,
@@ -1255,13 +1361,67 @@ export function PosTerminal({
         taxes: taxesPayload.length ? taxesPayload : undefined,
       });
 
-      router.push(`/org/${orgSlug}/venta-directa`);
+      // La caja queda lista para el próximo cliente.
+      resetForNextSale();
     } catch (error) {
       await handleSaleError(error);
     }
   });
 
   const isSubmitting = createDirectSale.isPending;
+
+  const cycleList = () => {
+    if (!checkout.lists.length) {
+      toast.info(
+        "No hay listas de precio extra. Se cargan en Configuración → Venta directa."
+      );
+      return;
+    }
+    setActiveListIndex((index) => nextListIndex(index, checkout.lists.length));
+  };
+
+  // F4: pesa la última línea pesable con lo que marca la balanza.
+  const weighLastLine = () => {
+    const line = [...cartItems]
+      .reverse()
+      .find((item) => !item.variant && isWeightOrVolumeProduct(item.product));
+    if (!line) {
+      toast.info("No hay productos pesables en el carrito.");
+      return;
+    }
+    if (scaleKg <= 0) {
+      toast.info("La balanza no marca peso (o no está conectada).");
+      return;
+    }
+    const wpu = line.product.weightPerUnit ?? 0;
+    const tracksUnits = Boolean(line.product.tracksStockUnits);
+    setCartItems((previous) =>
+      previous.map((item) =>
+        item.lineId === line.lineId
+          ? {
+              ...item,
+              quantity: tracksUnits && wpu > 0 ? scaleKg / wpu : scaleKg,
+              weightQuantity: tracksUnits ? scaleKg : null,
+            }
+          : item
+      )
+    );
+  };
+
+  const confirmAndPrint = () => {
+    if (isSubmitting || cartItems.length === 0) {
+      return;
+    }
+    form.setValue("shouldPrintTicket", true);
+    onSubmit();
+  };
+
+  usePosShortcuts({
+    onSearch: () => searchInputRef.current?.focus(),
+    onCycleList: cycleList,
+    onWeigh: weighLastLine,
+    onConfirm: () => confirmAndPrint(),
+  });
 
   return (
     <div className="space-y-6">
@@ -1324,8 +1484,17 @@ export function PosTerminal({
                 </div>
                 <p className="text-muted-foreground text-xs">
                   Escáner USB/HID: escaneá con foco en este campo y Enter agrega
-                  +1 al carrito.
+                  +1 al carrito. Las etiquetas de balanza traen el peso solas.
                 </p>
+                <PosCheckoutBar
+                  activeIndex={activeListIndex}
+                  lists={checkout.lists}
+                  onConnectScale={scale.connect}
+                  onCycleList={cycleList}
+                  reading={scale.reading}
+                  scaleError={scale.error}
+                  scaleStatus={scale.status}
+                />
                 {scanFeedback && (
                   <p className="text-destructive text-xs">{scanFeedback}</p>
                 )}
