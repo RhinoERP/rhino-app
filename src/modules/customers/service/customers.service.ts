@@ -67,6 +67,8 @@ export type CreateCustomerInput = {
   address?: string;
   city?: string;
   province?: string | null;
+  postal_code?: string | null;
+  rubro?: string | null;
   delivery_address?: string | null;
   delivery_city?: string | null;
   credit_limit?: number;
@@ -298,6 +300,8 @@ export function buildCustomerInsert(
     address: sanitize(input.address),
     city: sanitize(input.city),
     province: sanitize(input.province),
+    postal_code: sanitize(input.postal_code),
+    rubro: sanitize(input.rubro),
     delivery_address: sanitize(input.delivery_address),
     delivery_city: sanitize(input.delivery_city),
     credit_limit: input.credit_limit,
@@ -452,6 +456,8 @@ function buildCustomerUpdateData(
     "address",
     "city",
     "province",
+    "postal_code",
+    "rubro",
     "delivery_address",
     "delivery_city",
     "client_number",

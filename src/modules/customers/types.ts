@@ -3,7 +3,10 @@ import type { PaginatedResult, SortParam } from "@/types/pagination";
 import type { Database } from "@/types/supabase";
 export type { PaginatedResult, SortParam };
 
-export type Customer = Database["public"]["Tables"]["customers"]["Row"];
+export type Customer = Database["public"]["Tables"]["customers"]["Row"] & {
+  postal_code?: string | null;
+  rubro?: string | null;
+};
 
 export type CustomerSale = {
   id: string;
