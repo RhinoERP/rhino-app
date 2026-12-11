@@ -369,7 +369,10 @@ export function buildCreditNotePDFData(
     issueDate: creditNote.issueDate,
     invoiceType: creditNote.invoiceType,
     originType: creditNote.originType,
-    reason: creditNote.reason,
+    reason:
+      creditNote.reasonCode != null && creditNote.reason
+        ? `${creditNote.reasonCode} — ${creditNote.reason}`
+        : creditNote.reason,
     issuer: {
       organizationName: issuerName || businessName,
       businessName,

@@ -3,11 +3,13 @@ import {
   createSaleReturn,
   type SaleReturnItemInput,
 } from "@/modules/sales/service/sale-return.service";
+import { getCreditNoteReasonByCode } from "./credit-note-reasons.service";
 
 export type CreateReturnCreditNoteInput = {
   orgSlug: string;
   saleId: string;
   reason: string;
+  reasonCode: number;
   notes?: string | null;
   items: SaleReturnItemInput[];
 };
@@ -20,10 +22,12 @@ export type CreateReturnCreditNoteResult = CreateSaleReturnResult & {
 export async function createReturnCreditNoteFromCreditNotesSection(
   input: CreateReturnCreditNoteInput
 ): Promise<CreateReturnCreditNoteResult> {
+  await getCreditNoteReasonByCode(input.reasonCode);
   const result = await createSaleReturn({
     orgSlug: input.orgSlug,
     saleId: input.saleId,
     reason: input.reason,
+    reasonCode: input.reasonCode,
     notes: input.notes ?? null,
     items: input.items,
     emitCreditNote: true,

@@ -321,6 +321,22 @@ function FiscalBreakdown({ creditNote }: { creditNote: CreditNote }) {
   ));
 }
 
+function CreditNoteReasonDetail({ creditNote }: { creditNote: CreditNote }) {
+  if (!creditNote.reason) {
+    return null;
+  }
+  return (
+    <div className="flex justify-between gap-4">
+      <dt className="text-muted-foreground">Motivo</dt>
+      <dd className="text-right">
+        {creditNote.reasonCode != null
+          ? `${creditNote.reasonCode} — ${creditNote.reason}`
+          : creditNote.reason}
+      </dd>
+    </div>
+  );
+}
+
 export function CreditNoteDetailView({
   creditNote,
   orgSlug,
@@ -387,6 +403,7 @@ export function CreditNoteDetailView({
                     creditNote.originType}
                 </dd>
               </div>
+              <CreditNoteReasonDetail creditNote={creditNote} />
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">Fecha</dt>
                 <dd>{formatDateOnly(creditNote.issueDate)}</dd>
