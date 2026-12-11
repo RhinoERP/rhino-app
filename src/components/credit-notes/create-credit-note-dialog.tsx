@@ -549,6 +549,87 @@ function SupplierPicker({
   );
 }
 
+function ReasonPicker({
+  reasons,
+  reasonCode,
+  onChange,
+}: {
+  reasons: CreditNoteReasonOption[];
+  reasonCode: string;
+  onChange: (code: string) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const selected = reasons.find((reason) => String(reason.code) === reasonCode);
+
+  return (
+    <Popover
+      onOpenChange={(open) => {
+        setIsOpen(open);
+        if (!open) {
+          setSearch("");
+        }
+      }}
+      open={isOpen}
+    >
+      <PopoverTrigger asChild>
+        <Button
+          aria-expanded={isOpen}
+          className="w-full justify-between text-left font-normal"
+          disabled={reasons.length === 0}
+          id="nc-reason-code"
+          role="combobox"
+          variant="outline"
+        >
+          <span className="truncate">
+            {selected?.description ?? "Seleccioná un motivo..."}
+          </span>
+          <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-[var(--radix-popover-trigger-width)] max-w-[90vw] p-0"
+        onWheel={(event) => event.stopPropagation()}
+        sideOffset={8}
+      >
+        <Command>
+          <CommandInput
+            onValueChange={setSearch}
+            placeholder="Buscar motivo..."
+            value={search}
+          />
+          <CommandList key={search}>
+            <CommandEmpty>Sin resultados.</CommandEmpty>
+            <CommandGroup>
+              {reasons.map((reason) => (
+                <CommandItem
+                  key={reason.code}
+                  onSelect={() => {
+                    onChange(String(reason.code));
+                    setIsOpen(false);
+                  }}
+                  value={normalizeSearchValue(reason.description)}
+                >
+                  <span className="min-w-0 flex-1">{reason.description}</span>
+                  <Check
+                    className={cn(
+                      "size-4 shrink-0 text-primary transition-opacity",
+                      reasonCode === String(reason.code)
+                        ? "opacity-100"
+                        : "opacity-0"
+                    )}
+                  />
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function ReturnItemRow({
   item,
   currency,
@@ -1244,21 +1325,11 @@ export function CreateCreditNoteDialog({
               <Label htmlFor="nc-reason-code">
                 Motivo de la nota de crédito *
               </Label>
-              <select
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                disabled={reasonOptions.length === 0}
-                id="nc-reason-code"
-                onChange={(event) => setReasonCode(event.target.value)}
-                required
-                value={reasonCode}
-              >
-                <option value="">Seleccioná un motivo</option>
-                {reasonOptions.map((option) => (
-                  <option key={option.code} value={option.code}>
-                    {option.code} — {option.description}
-                  </option>
-                ))}
-              </select>
+              <ReasonPicker
+                onChange={setReasonCode}
+                reasonCode={reasonCode}
+                reasons={reasonOptions}
+              />
               {reasonOptions.length === 0 && (
                 <p className="text-destructive text-sm" role="alert">
                   No se cargaron los motivos. Revisá la migración y los permisos
