@@ -16,12 +16,19 @@ import type {
   ProcessPosSaleReturnResult,
 } from "../types";
 import { processPosSaleReturnSchema } from "../types";
+import {
+  calculatePosSaleReturnableAmount,
+  calculatePosSaleReturnTaxAmount,
+  calculatePosSaleReturnTotalAmount,
+  type PosSaleReturnTaxSnapshot,
+} from "./pos-sale-return-tax";
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
 
 type PosReturnSourceItem =
   Database["public"]["Tables"]["pos_sale_items"]["Row"] & {
     product?: { unit_of_measure?: string | null } | null;
+    taxes?: PosSaleReturnTaxSnapshot[] | null;
   };
 
 function getReturnUnitPrice(item: PosReturnSourceItem): number {
@@ -48,6 +55,7 @@ type PosSaleWithProductRaw =
             unit_of_measure?: string | null;
           } | null;
           variant?: { talle: string; color: string } | null;
+          taxes?: PosSaleReturnTaxSnapshot[] | null;
         })[]
       | null;
   };
@@ -71,6 +79,9 @@ type ResolvedReturnLine = {
   quantity: number;
   unitPrice: number;
   subtotalAmount: number;
+  taxAmount: number;
+  totalAmount: number;
+  taxRate: number | null;
   discountAmount: number;
   reason: string | null;
   unitQuantity: number | null;
@@ -512,6 +523,98 @@ function resolveItemGlobalDiscountShare(params: {
   );
 }
 
+function resolveReturnLine(params: {
+  requestedLine: NormalizedReturnLineInput;
+  saleItem: PosReturnSourceItem | undefined;
+  returnedQuantity: number;
+  pricingDistribution: PosSaleDiscountDistribution;
+}): ResolvedReturnLine {
+  const { requestedLine, saleItem, returnedQuantity, pricingDistribution } =
+    params;
+
+  if (!saleItem?.id) {
+    throw new Error(
+      `El ítem ${requestedLine.posSaleItemId} no pertenece a la venta POS seleccionada.`
+    );
+  }
+
+  if (!saleItem.product_id) {
+    throw new Error(
+      `El ítem ${saleItem.id} no tiene un producto asociado y no se puede devolver.`
+    );
+  }
+
+  const soldQuantity = truncateQuantity(Math.max(0, Number(saleItem.quantity)));
+  const availableToReturn = truncateQuantity(
+    Math.max(0, soldQuantity - returnedQuantity)
+  );
+
+  if (requestedLine.quantity - availableToReturn > STOCK_EPSILON) {
+    throw new Error(
+      `La cantidad solicitada para el ítem ${saleItem.id} excede lo disponible para devolver (${availableToReturn.toFixed(2)}).`
+    );
+  }
+
+  const unitPrice = getReturnUnitPrice(saleItem);
+  const grossAmount = truncateMoney(requestedLine.quantity * unitPrice);
+  const soldSubtotalBeforeGlobalDiscount = truncateMoney(
+    Math.max(0, Number(saleItem.subtotal ?? 0))
+  );
+  const itemGlobalDiscountShare = resolveItemGlobalDiscountShare({
+    itemSubtotal: soldSubtotalBeforeGlobalDiscount,
+    distribution: pricingDistribution,
+  });
+  const totalItemLineDiscount = truncateMoney(
+    Math.max(0, Number(saleItem.discount_amount ?? 0))
+  );
+  const lineDiscountPerUnit =
+    soldQuantity > STOCK_EPSILON ? totalItemLineDiscount / soldQuantity : 0;
+  const lineDiscountAmount = truncateMoney(
+    Math.min(grossAmount, lineDiscountPerUnit * requestedLine.quantity)
+  );
+  const subtotalBeforeGlobalDiscount = truncateMoney(
+    Math.max(0, grossAmount - lineDiscountAmount)
+  );
+  const globalDiscountPerUnit =
+    soldQuantity > STOCK_EPSILON ? itemGlobalDiscountShare / soldQuantity : 0;
+  const globalDiscountAmount = truncateMoney(
+    Math.min(
+      subtotalBeforeGlobalDiscount,
+      globalDiscountPerUnit * requestedLine.quantity
+    )
+  );
+  const discountAmount = truncateMoney(
+    lineDiscountAmount + globalDiscountAmount
+  );
+  const subtotalAmount = truncateMoney(
+    Math.max(0, subtotalBeforeGlobalDiscount - globalDiscountAmount)
+  );
+  const taxAmount = calculatePosSaleReturnTaxAmount({
+    taxSnapshots: saleItem.taxes ?? [],
+    soldQuantity,
+    previouslyReturnedQuantity: returnedQuantity,
+    returnQuantity: requestedLine.quantity,
+  });
+
+  return {
+    posSaleItemId: saleItem.id,
+    productId: saleItem.product_id,
+    lotId: saleItem.lot_id ?? null,
+    quantity: requestedLine.quantity,
+    unitPrice,
+    subtotalAmount,
+    taxAmount,
+    totalAmount: calculatePosSaleReturnTotalAmount(subtotalAmount, taxAmount),
+    taxRate:
+      saleItem.taxes?.length === 1
+        ? Number(saleItem.taxes[0]?.rate ?? 0)
+        : null,
+    discountAmount,
+    reason: requestedLine.reason,
+    unitQuantity: requestedLine.unitQuantity,
+  };
+}
+
 export async function getPosSaleReturnableItems(params: {
   orgSlug: string;
   posSaleId: string;
@@ -544,6 +647,7 @@ export async function getPosSaleReturnableItems(params: {
         unit_price,
         subtotal,
         discount_amount,
+        taxes:pos_sale_item_taxes(rate, tax_amount),
         product:products(id, name, sku, tracks_stock_units, unit_of_measure),
         variant:product_variants!pos_sale_items_product_variant_id_fkey(talle, color)
       )
@@ -618,15 +722,23 @@ export async function getPosSaleReturnableItems(params: {
         soldQuantity > STOCK_EPSILON
           ? soldSubtotalAfterGlobalDiscount / soldQuantity
           : 0;
-      const maxReturnAmount = truncateMoney(
+      const availableNetAmount = truncateMoney(
         Math.max(
           0,
           Math.min(
-            soldSubtotalAfterGlobalDiscount,
+            soldSubtotalAfterGlobalDiscount -
+              truncateMoney(subtotalPerUnit * returnedQuantity),
             subtotalPerUnit * availableToReturn
           )
         )
       );
+      const maxReturnAmount = calculatePosSaleReturnableAmount({
+        netAmount: availableNetAmount,
+        taxSnapshots: item.taxes ?? [],
+        soldQuantity,
+        previouslyReturnedQuantity: returnedQuantity,
+        availableQuantity: availableToReturn,
+      });
 
       return {
         posSaleItemId: item.id,
@@ -670,7 +782,7 @@ export async function getPosSaleReturnableItems(params: {
   };
 }
 
-function resolveReturnLines(params: {
+export function resolveReturnLines(params: {
   requestedItems: NormalizedReturnLineInput[];
   saleItems: PosReturnSourceItem[];
   returnedByItemId: Map<string, number>;
@@ -713,81 +825,16 @@ function resolveReturnLines(params: {
 
   return params.requestedItems.map((requestedLine) => {
     const saleItem = saleItemsById.get(requestedLine.posSaleItemId);
-
-    if (!saleItem?.id) {
-      throw new Error(
-        `El ítem ${requestedLine.posSaleItemId} no pertenece a la venta POS seleccionada.`
-      );
-    }
-
-    if (!saleItem.product_id) {
-      throw new Error(
-        `El ítem ${saleItem.id} no tiene un producto asociado y no se puede devolver.`
-      );
-    }
-
-    const soldQuantity = truncateQuantity(
-      Math.max(0, Number(saleItem.quantity))
-    );
     const returnedQuantity = truncateQuantity(
-      Math.max(0, params.returnedByItemId.get(saleItem.id) ?? 0)
-    );
-    const availableToReturn = truncateQuantity(
-      Math.max(0, soldQuantity - returnedQuantity)
+      Math.max(0, params.returnedByItemId.get(requestedLine.posSaleItemId) ?? 0)
     );
 
-    if (requestedLine.quantity - availableToReturn > STOCK_EPSILON) {
-      throw new Error(
-        `La cantidad solicitada para el ítem ${saleItem.id} excede lo disponible para devolver (${availableToReturn.toFixed(2)}).`
-      );
-    }
-
-    const unitPrice = getReturnUnitPrice(saleItem);
-    const grossAmount = truncateMoney(requestedLine.quantity * unitPrice);
-    const soldSubtotalBeforeGlobalDiscount = truncateMoney(
-      Math.max(0, Number(saleItem.subtotal ?? 0))
-    );
-    const itemGlobalDiscountShare = resolveItemGlobalDiscountShare({
-      itemSubtotal: soldSubtotalBeforeGlobalDiscount,
-      distribution: pricingDistribution,
+    return resolveReturnLine({
+      requestedLine,
+      saleItem,
+      returnedQuantity,
+      pricingDistribution,
     });
-    const totalItemLineDiscount = truncateMoney(
-      Math.max(0, Number(saleItem.discount_amount ?? 0))
-    );
-    const lineDiscountPerUnit =
-      soldQuantity > STOCK_EPSILON ? totalItemLineDiscount / soldQuantity : 0;
-    const lineDiscountAmount = truncateMoney(
-      Math.min(grossAmount, lineDiscountPerUnit * requestedLine.quantity)
-    );
-    const subtotalBeforeGlobalDiscount = truncateMoney(
-      Math.max(0, grossAmount - lineDiscountAmount)
-    );
-    const globalDiscountPerUnit =
-      soldQuantity > STOCK_EPSILON ? itemGlobalDiscountShare / soldQuantity : 0;
-    const globalDiscountAmount = truncateMoney(
-      Math.min(
-        subtotalBeforeGlobalDiscount,
-        globalDiscountPerUnit * requestedLine.quantity
-      )
-    );
-    const discountAmount = truncateMoney(
-      lineDiscountAmount + globalDiscountAmount
-    );
-    const subtotalAmount = truncateMoney(
-      Math.max(0, subtotalBeforeGlobalDiscount - globalDiscountAmount)
-    );
-
-    return {
-      posSaleItemId: saleItem.id,
-      productId: saleItem.product_id,
-      lotId: saleItem.lot_id ?? null,
-      quantity: requestedLine.quantity,
-      unitPrice,
-      subtotalAmount,
-      discountAmount,
-      reason: requestedLine.reason,
-      unitQuantity: requestedLine.unitQuantity,
-    };
   });
 }
 
@@ -1337,11 +1384,12 @@ export async function processPosSaleReturn(
         product_id,
         product_variant_id,
         lot_id,
-        quantity,
-        unit_price,
-        subtotal,
-        discount_amount,
-        product:products(unit_of_measure)
+      quantity,
+      unit_price,
+      subtotal,
+      discount_amount,
+      taxes:pos_sale_item_taxes(rate, tax_amount),
+      product:products(unit_of_measure)
       ),
       payments:pos_payments(
         id,
@@ -1396,7 +1444,7 @@ export async function processPosSaleReturn(
   }
 
   const totalReturnedAmount = truncateMoney(
-    resolvedLines.reduce((sum, line) => sum + line.subtotalAmount, 0)
+    resolvedLines.reduce((sum, line) => sum + line.totalAmount, 0)
   );
 
   if (totalReturnedAmount <= 0) {
@@ -1516,7 +1564,7 @@ export async function processPosSaleReturn(
       unit_price: line.unitPrice,
       subtotal: line.subtotalAmount,
       discount_amount: line.discountAmount,
-      tax_rate: 0,
+      tax_rate: line.taxRate,
       reason: line.reason,
     }));
 

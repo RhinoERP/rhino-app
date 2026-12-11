@@ -318,6 +318,10 @@ export function PosSaleReturnDialog({
       values.resolution === "refund"
         ? truncateMoney(values.refundAmount ?? selectedReturnAmount)
         : 0;
+    const refundAmount =
+      values.resolution === "refund" && typeof values.refundAmount === "number"
+        ? requestedRefundAmount
+        : null;
 
     if (values.resolution === "refund") {
       if (requestedRefundAmount <= 0) {
@@ -345,8 +349,7 @@ export function PosSaleReturnDialog({
           values.resolution === "refund"
             ? (values.refundMethod ?? "original_payment")
             : null,
-        refundAmount:
-          values.resolution === "refund" ? requestedRefundAmount : null,
+        refundAmount,
         items: selectedLines.map((line) => ({
           posSaleItemId: line.posSaleItemId,
           quantity: line.quantity,
