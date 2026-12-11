@@ -133,6 +133,7 @@ export type CreditNote = {
   purchaseTargetCreditId: string | null;
   originType: CreditNoteOriginType;
   reason: string | null;
+  reasonCode?: number | null;
   creditNoteNumber: string | null;
   issueDate: string;
   amount: number;
@@ -214,6 +215,7 @@ export type CreateCreditNoteInput = {
   invoiceType?: string;
   originType?: CreditNoteOriginType;
   reason?: string | null;
+  reasonCode?: number | null;
   purchaseTargetCreditId?: string | null;
   skipAccountingEntryRegistration?: boolean;
   applyToReceivable?: boolean;

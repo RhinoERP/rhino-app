@@ -15,6 +15,12 @@ export async function createCreditNoteAction(
   input: CreateCreditNoteInput
 ): Promise<ActionResult> {
   await ensure("creditnotes.manage", input.orgSlug);
+  if (input.reasonCode == null) {
+    return {
+      success: false,
+      error: "Seleccioná un motivo de nota de crédito",
+    };
+  }
   try {
     const result = await createCreditNote(input);
     revalidatePath(`/org/${input.orgSlug}/notas-de-credito`);
