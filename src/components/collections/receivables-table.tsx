@@ -235,16 +235,16 @@ export function ReceivablesTable({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       <Tabs
-        className="w-full"
+        className="w-full min-w-0"
         onValueChange={handleStatusChange}
         value={currentStatus}
       >
-        <TabsList>
+        <TabsList className="h-auto w-full max-w-full flex-wrap justify-start gap-1 sm:w-fit">
           {Object.entries(STATUS_CONFIG).map(([key, config]) => (
             <TabsTrigger
-              className="cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
+              className="h-9 flex-none cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
               key={key}
               value={key}
             >
@@ -258,14 +258,18 @@ export function ReceivablesTable({
       {isPending ? (
         <DataTableSkeleton columnCount={7} filterCount={1} rowCount={8} />
       ) : (
-        <DataTable table={table}>
+        <DataTable
+          className="min-w-0 [&_[data-slot=table]]:min-w-[1500px]"
+          table={table}
+        >
           <DataTableToolbar
+            className="max-w-full flex-col flex-wrap items-stretch sm:flex-row sm:items-start [&>div:last-child]:max-w-full [&>div:last-child]:flex-wrap [&>div]:min-w-0 max-sm:[&>div]:w-full max-sm:[&>div]:flex-none"
             searchSlot={
               <>
-                <div className="relative">
+                <div className="relative w-full sm:w-auto">
                   <MagnifyingGlassIcon className="-translate-y-1/2 pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 text-muted-foreground" />
                   <Input
-                    className="h-8 w-48 pl-8 lg:w-72"
+                    className="h-8 w-full pl-8 sm:w-48 lg:w-72"
                     onChange={(event) => {
                       setSearch(event.target.value || null);
                     }}

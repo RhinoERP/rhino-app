@@ -82,11 +82,15 @@ export function CollectionsTabs({
   };
 
   return (
-    <Tabs className="w-full" onValueChange={handleTabChange} value={currentTab}>
-      <TabsList>
+    <Tabs
+      className="w-full min-w-0"
+      onValueChange={handleTabChange}
+      value={currentTab}
+    >
+      <TabsList className="h-auto w-full max-w-full flex-wrap justify-start gap-1 sm:w-fit">
         {wholesaleEnabled ? (
           <TabsTrigger
-            className="cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
+            className="h-9 flex-none cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
             value="receivables"
           >
             <PiggyBankIcon
@@ -97,7 +101,7 @@ export function CollectionsTabs({
           </TabsTrigger>
         ) : null}
         <TabsTrigger
-          className="cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
+          className="h-9 flex-none cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
           value="payables"
         >
           <HandCoinsIcon
@@ -108,7 +112,7 @@ export function CollectionsTabs({
         </TabsTrigger>
         {wholesaleEnabled ? (
           <TabsTrigger
-            className="cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
+            className="h-9 flex-none cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
             value="current-customers"
           >
             <UsersThreeIcon
@@ -119,7 +123,7 @@ export function CollectionsTabs({
           </TabsTrigger>
         ) : null}
         <TabsTrigger
-          className="cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
+          className="h-9 flex-none cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
           value="current-suppliers"
         >
           <FactoryIcon
@@ -130,7 +134,7 @@ export function CollectionsTabs({
         </TabsTrigger>
       </TabsList>
       {wholesaleEnabled ? (
-        <TabsContent className="mt-2" value="receivables">
+        <TabsContent className="mt-2 min-w-0" value="receivables">
           {isLoading ? (
             <DataTableSkeleton columnCount={7} filterCount={1} rowCount={8} />
           ) : (
@@ -147,7 +151,7 @@ export function CollectionsTabs({
           )}
         </TabsContent>
       ) : null}
-      <TabsContent className="mt-2" value="payables">
+      <TabsContent className="mt-2 min-w-0" value="payables">
         {isLoading ? (
           <DataTableSkeleton columnCount={7} filterCount={1} rowCount={8} />
         ) : (
@@ -163,7 +167,7 @@ export function CollectionsTabs({
         )}
       </TabsContent>
       {wholesaleEnabled ? (
-        <TabsContent className="mt-2" value="current-customers">
+        <TabsContent className="mt-2 min-w-0" value="current-customers">
           {isLoading ? (
             <DataTableSkeleton columnCount={7} filterCount={1} rowCount={8} />
           ) : (
@@ -175,7 +179,7 @@ export function CollectionsTabs({
           )}
         </TabsContent>
       ) : null}
-      <TabsContent className="mt-2" value="current-suppliers">
+      <TabsContent className="mt-2 min-w-0" value="current-suppliers">
         {isLoading ? (
           <DataTableSkeleton columnCount={7} filterCount={1} rowCount={8} />
         ) : (
