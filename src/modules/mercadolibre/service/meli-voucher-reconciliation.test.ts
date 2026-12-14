@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  assertMeliFiscalIdentity,
-  reserveMeliVoucherNumber,
-  verifyMeliReservedVoucher,
-} from "./meli-voucher-reconciliation";
+  assertFiscalVoucherIdentity as assertMeliFiscalIdentity,
+  reserveNextFiscalVoucher as reserveMeliVoucherNumber,
+  verifyReservedFiscalVoucher as verifyMeliReservedVoucher,
+} from "@/modules/arca/server/voucher-reconciliation";
 
 vi.mock("server-only", () => ({}));
 

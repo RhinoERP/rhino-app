@@ -3,6 +3,7 @@ import { readMeliAccountingFiscalSnapshot } from "@/modules/mercadolibre/utils/a
 import {
   buildArcaVoucherRequestFromSale,
   emitSaleInvoice,
+  reconcileSaleInvoice,
   validateSaleForArcaInvoicing,
 } from "./sale-invoicing.service";
 
@@ -74,6 +75,12 @@ const receiver = {
   address: "Calle 123",
 };
 const updatedAt = "2026-11-15T12:00:00+00:00";
+const wholesaleCustomer = {
+  id: "customer",
+  cuit: "30711833397",
+  business_name: "Cliente mayorista",
+  tax_condition: "RESPONSABLE_INSCRIPTO",
+};
 const params = {
   orgSlug: "org",
   saleId: "00000000-0000-4000-8000-000000000001",
@@ -81,7 +88,7 @@ const params = {
 };
 let row: Record<string, unknown>;
 
-describe("Meli through the shared A/B/C fiscal engine", () => {
+describe("Shared A/B/C fiscal engine", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     row = {
@@ -192,6 +199,114 @@ describe("Meli through the shared A/B/C fiscal engine", () => {
       return query;
     });
     mocks.admin.mockReturnValue({ from: mocks.from });
+  });
+
+  it("recovers an authorized wholesale invoice without issuing again", async () => {
+    mocks.normal.mockResolvedValue({ from: mocks.from });
+    row.customer = wholesaleCustomer;
+    const wsfeRequest = {
+      Concepto: 1,
+      DocTipo: 80,
+      DocNro: 30_711_833_397,
+      CondicionIVAReceptorId: 1,
+      CbteFch: 20_261_115,
+      PtoVta: 2,
+      CbteTipo: 1,
+      CbteDesde: 7,
+      CbteHasta: 7,
+      ImpTotal: 121,
+      ImpNeto: 100,
+      ImpIVA: 21,
+      ImpTrib: 0,
+      ImpOpEx: 0,
+      ImpTotConc: 0,
+      MonId: "DOL",
+      MonCotiz: 1350,
+      CanMisMonExt: "S",
+      Iva: [{ Id: 5, BaseImp: 100, Importe: 21 }],
+    };
+    row.arca_status = "pending";
+    row.arca_request_json = {
+      saleId: params.saleId,
+      arcaEnvironment: "dev",
+      issuerCuit: "30711833397",
+      wsfeRequest,
+    };
+    mocks.info.mockResolvedValue({
+      ...wsfeRequest,
+      Resultado: "A",
+      CodAutorizacion: "86462382117559",
+      FchVto: "20261125",
+      Iva: { AlicIva: wsfeRequest.Iva },
+    });
+
+    const result = await reconcileSaleInvoice(params.orgSlug, params.saleId);
+
+    expect(mocks.info).toHaveBeenCalledWith(7, 2, 1);
+    expect(mocks.authorize).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      status: "authorized",
+      cae: "86462382117559",
+    });
+    expect(row).toMatchObject({
+      arca_cae_expires_at: "2026-11-25T00:00:00.000Z",
+      exchange_rate: 1350,
+      arca_request_json: {
+        fiscalCurrency: {
+          code: "DOL",
+          rate: 1350,
+          sameCurrencySettlement: true,
+        },
+      },
+    });
+    expect(mocks.eq).toHaveBeenCalledWith("arca_status", "pending");
+  });
+
+  it("persists the exact wholesale reservation before calling ARCA", async () => {
+    mocks.normal.mockResolvedValue({ from: mocks.from });
+    row.customer = wholesaleCustomer;
+    row.invoice_type = "FACTURA_A";
+    mocks.authorize.mockImplementationOnce((request) => {
+      expect(request).toMatchObject({ CbteDesde: 7, CbteHasta: 7 });
+      expect(row).toMatchObject({
+        arca_status: "pending",
+        arca_request_json: {
+          saleId: params.saleId,
+          fiscalReservation: true,
+          arcaEnvironment: "dev",
+          issuerCuit: "30711833397",
+          wsfeRequest: request,
+        },
+      });
+      return { CAE: "86462382117559", CAEFchVto: "2026-11-25" };
+    });
+
+    const invoice = await emitSaleInvoice({
+      orgSlug: params.orgSlug,
+      saleId: params.saleId,
+    });
+
+    expect(invoice.status).toBe("authorized");
+    expect(invoice.voucherNumber).toBe(7);
+    expect(mocks.authorize).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a legacy wholesale attempt without an issuer and series for manual reconciliation", async () => {
+    mocks.normal.mockResolvedValue({ from: mocks.from });
+    row.customer = wholesaleCustomer;
+    row.arca_status = "pending";
+    row.arca_request_json = {
+      saleId: params.saleId,
+      wsfeRequest: { PtoVta: 2 },
+    };
+
+    await expect(
+      reconcileSaleInvoice(params.orgSlug, params.saleId)
+    ).rejects.toThrow("conciliación manual");
+
+    expect(mocks.info).not.toHaveBeenCalled();
+    expect(mocks.authorize).not.toHaveBeenCalled();
+    expect(row.arca_status).toBe("pending");
   });
   it("uses a real DNI and no synthetic customer for the occasional CF", async () => {
     const result = await validateSaleForArcaInvoicing(params);

@@ -1108,22 +1108,25 @@ async function getVoucherInfoResponseJson(params: {
 }
 
 function buildRequestJson(params: {
-  sale: LoadedPosSale;
-  invoiceType: PosArcaInvoiceType;
+  context: ValidatedPosSaleContext;
   request: ArcaPosVoucherRequest;
 }): Json {
+  const { sale, invoiceType, organizationCuit, resolvedCredentials } =
+    params.context;
   return (
     toJsonValue({
-      posSaleId: params.sale.id,
-      invoiceType: params.invoiceType,
-      customer: params.sale.customer
+      posSaleId: sale.id,
+      arcaEnvironment: resolvedCredentials.environment,
+      issuerCuit: organizationCuit,
+      invoiceType,
+      customer: sale.customer
         ? {
-            id: params.sale.customer.id,
-            cuit: params.sale.customer.cuit,
+            id: sale.customer.id,
+            cuit: sale.customer.cuit,
           }
         : null,
-      items: params.sale.items,
-      taxes: params.sale.taxes,
+      items: sale.items,
+      taxes: sale.taxes,
       wsfeRequest: params.request,
     }) ?? {}
   );
@@ -1202,8 +1205,7 @@ async function reserveAvailablePosVoucherNumber(params: {
       CbteHasta: voucherNumber,
     };
     const requestJson = buildRequestJson({
-      sale: params.context.sale,
-      invoiceType: params.context.invoiceType,
+      context: params.context,
       request: requestWithVoucher,
     });
 
@@ -1290,8 +1292,7 @@ async function resolvePosVoucherReservation(params: {
     return {
       requestWithVoucher,
       requestJson: buildRequestJson({
-        sale: params.context.sale,
-        invoiceType: params.context.invoiceType,
+        context: params.context,
         request: requestWithVoucher,
       }),
       voucherNumber: existingVoucherNumber,
@@ -1371,8 +1372,7 @@ export async function emitPosSaleInvoice(params: {
       sanitizeArcaErrorMessage(error) ||
       "No se pudo obtener el último comprobante autorizado en ARCA.";
     const requestJson = buildRequestJson({
-      sale: context.sale,
-      invoiceType: context.invoiceType,
+      context,
       request,
     });
 

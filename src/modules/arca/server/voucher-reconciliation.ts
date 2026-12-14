@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
-import { ArcaValidationError } from "@/modules/arca/errors";
-import type { createArcaClientFromCredentials } from "@/modules/arca/server/client-factory";
+import { ArcaConnectionError, ArcaValidationError } from "../errors";
+import type { createArcaClientFromCredentials } from "./client-factory";
 
 type Client = {
   ElectronicBilling: Pick<
@@ -10,15 +10,19 @@ type Client = {
   >;
 };
 
-export function assertMeliFiscalIdentity(
+export function assertFiscalVoucherIdentity(
   snapshot: unknown,
   expected: { environment: string; issuerCuit: string }
 ) {
   const identity = z
     .object({ arcaEnvironment: z.string(), issuerCuit: z.string() })
     .safeParse(snapshot);
+  if (!identity.success) {
+    throw new ArcaValidationError(
+      "El intento no tiene emisor y ambiente guardados. Requiere conciliación manual."
+    );
+  }
   if (
-    !identity.success ||
     identity.data.arcaEnvironment !== expected.environment ||
     identity.data.issuerCuit !== expected.issuerCuit
   ) {
@@ -72,7 +76,10 @@ const infoSchema = fields.extend({
     .union([z.string(), z.number()])
     .transform(String)
     .pipe(z.string().regex(/^\d{14}$/)),
-  FchVto: z.union([z.string(), z.number()]).transform(String),
+  FchVto: z
+    .union([z.string(), z.number()])
+    .transform(String)
+    .pipe(z.string().regex(/^(?:\d{8}|\d{4}-\d{2}-\d{2})$/)),
   Iva: z.object({ AlicIva: z.union([vat, z.array(vat)]) }).optional(),
   Tributos: z
     .object({ Tributo: z.union([tribute, z.array(tribute)]) })
@@ -82,15 +89,18 @@ const infoSchema = fields.extend({
     .optional(),
 });
 
-export async function reserveMeliVoucherNumber<
+export async function reserveNextFiscalVoucher<
   T extends { PtoVta: number; CbteTipo: number },
 >(client: Client, request: T) {
-  const last = Number(
-    await client.ElectronicBilling.getLastVoucher(
-      request.PtoVta,
-      request.CbteTipo
-    )
+  const response: unknown = await client.ElectronicBilling.getLastVoucher(
+    request.PtoVta,
+    request.CbteTipo
   );
+  const last =
+    typeof response === "number" ||
+    (typeof response === "string" && response.trim())
+      ? Number(response)
+      : Number.NaN;
   if (!Number.isSafeInteger(last) || last < 0 || last >= 99_999_999) {
     throw new ArcaValidationError(
       "ARCA no devolvió un último número de comprobante válido."
@@ -99,8 +109,42 @@ export async function reserveMeliVoucherNumber<
   return { ...request, CbteDesde: last + 1, CbteHasta: last + 1 };
 }
 
+export class FiscalReservationConflictError extends ArcaConnectionError {}
+
+export function isFiscalReservationConflict(code: string): boolean {
+  return code === "PCA01" || code === "PCA02";
+}
+
+export async function claimNextFiscalVoucher<
+  T extends { PtoVta: number; CbteTipo: number },
+  Reservation,
+>(
+  client: Client,
+  request: T,
+  claim: (
+    numbered: T & { CbteDesde: number; CbteHasta: number }
+  ) => Promise<Reservation>
+): Promise<Reservation> {
+  for (const delay of [0, 200, 500, 1000, 1800]) {
+    if (delay) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+    const numbered = await reserveNextFiscalVoucher(client, request);
+    try {
+      return await claim(numbered);
+    } catch (error) {
+      if (!(error instanceof FiscalReservationConflictError)) {
+        throw error;
+      }
+    }
+  }
+  throw new ArcaConnectionError(
+    "La numeración fiscal sigue ocupada por otra emisión. Volvé a intentar."
+  );
+}
+
 /** Match the reserved voucher, never guess a number or reset an uncertain attempt. */
-export async function verifyMeliReservedVoucher(
+export async function verifyReservedFiscalVoucher(
   client: Client,
   savedRequest: unknown
 ) {

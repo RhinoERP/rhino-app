@@ -18,10 +18,12 @@ import { RouteSheetCarrierGroup } from "./route-sheet-carrier-group";
 import { RouteSheetDialog } from "./route-sheet-dialog";
 
 export function RouteSheetView({
+  canIssueInvoices,
   canManage,
   canRead,
   orgSlug,
 }: {
+  canIssueInvoices: boolean;
   canManage: boolean;
   canRead: boolean;
   orgSlug: string;
@@ -66,6 +68,7 @@ export function RouteSheetView({
       <div className="space-y-4">
         {data.routeSheets.map((routeSheet) => (
           <RouteSheetCarrierGroup
+            canIssueInvoices={canIssueInvoices}
             canManage={canManage}
             canRead={canRead}
             key={routeSheet.id}
@@ -100,6 +103,7 @@ export function RouteSheetView({
       {content}
 
       <CompletedRouteSheetsSection
+        canIssueInvoices={canIssueInvoices}
         canManage={canManage}
         canRead={canRead}
         orgSlug={orgSlug}

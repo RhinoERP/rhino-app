@@ -494,11 +494,13 @@ export async function emitManualFiscalInvoice(params: {
   };
   const requestJson = {
     manualFiscalInvoiceId: invoice.id,
+    arcaEnvironment: credentials.environment,
+    issuerCuit: credentials.organizationCuit,
     customer: invoice.customer,
     items: invoice.items,
     wsfeRequest: request,
   };
-  const { data: locked } = await table(supabase)
+  const { data: locked, error: lockError } = await table(supabase)
     .update({
       status: "pending",
       exchange_rate: invoice.currency === "USD" ? fiscalCurrency.rate : null,
@@ -509,6 +511,11 @@ export async function emitManualFiscalInvoice(params: {
     .in("status", ["draft", "error"])
     .select("id")
     .maybeSingle();
+  if (lockError) {
+    throw new ArcaConnectionError(
+      `No se pudo reservar la emisión fiscal: ${lockError.message}`
+    );
+  }
   if (!locked) {
     throw new ArcaValidationError(
       "La factura cambió de estado. Actualizá la pantalla."

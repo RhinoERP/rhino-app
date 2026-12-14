@@ -5,11 +5,6 @@ import { createTypedAdminClient } from "@/lib/supabase/admin-client";
 import { createClient } from "@/lib/supabase/server";
 import { getMeliCreditNoteContext } from "@/modules/mercadolibre/service/meli-credit-note-read.service";
 import { resolveMeliFiscalReceiver } from "@/modules/mercadolibre/service/meli-fiscal-receiver";
-import {
-  assertMeliFiscalIdentity,
-  reserveMeliVoucherNumber,
-  verifyMeliReservedVoucher,
-} from "@/modules/mercadolibre/service/meli-voucher-reconciliation";
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 import type { Database, Json } from "@/types/supabase";
 import {
@@ -40,6 +35,11 @@ import {
   resolveArcaOrganizationCredentials,
 } from "./client-factory";
 import { toArcaStatus } from "./settings.service";
+import {
+  assertFiscalVoucherIdentity,
+  reserveNextFiscalVoucher,
+  verifyReservedFiscalVoucher,
+} from "./voucher-reconciliation";
 
 type InvoiceType = Database["public"]["Enums"]["invoice_type"];
 
@@ -1087,7 +1087,7 @@ export async function reconcileMeliCreditNote(
     organizationCuit,
     actor: "system",
   });
-  assertMeliFiscalIdentity(creditNote.arcaRequestJson, {
+  assertFiscalVoucherIdentity(creditNote.arcaRequestJson, {
     environment: credentials.environment,
     issuerCuit: cuit,
   });
@@ -1097,7 +1097,7 @@ export async function reconcileMeliCreditNote(
     key: credentials.key,
     environment: credentials.environment,
   });
-  const verified = await verifyMeliReservedVoucher(
+  const verified = await verifyReservedFiscalVoucher(
     client,
     creditNote.arcaRequestJson
   );
@@ -1138,7 +1138,7 @@ async function buildCreditNoteEmissionRequest(
 ) {
   const request = buildArcaCreditNoteRequest(context);
   return context.creditNote.salesChannel === "MERCADO_LIBRE"
-    ? await reserveMeliVoucherNumber(client, request)
+    ? await reserveNextFiscalVoucher(client, request)
     : request;
 }
 

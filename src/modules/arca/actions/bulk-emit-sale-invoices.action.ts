@@ -1,31 +1,21 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { toArcaUserMessage } from "../errors";
-import { emitSaleInvoice } from "../server/sale-invoicing.service";
+import {
+  type BulkArcaInvoiceActionResult,
+  type BulkArcaInvoiceInput,
+  emitSaleInvoiceBatch,
+} from "../server/sale-invoice-batch";
+import { SALE_INVOICE_BATCH_SIZE } from "../types";
 
-export type BulkArcaInvoiceResult = {
-  saleId: string;
-  saleNumber: string;
-  ok: boolean;
-  error?: string;
-  invoiceNumber?: string | null;
-  idempotent?: boolean;
-};
-
-export type BulkArcaInvoiceActionResult = {
-  success: boolean;
-  results: BulkArcaInvoiceResult[];
-  error?: string;
-};
+export type {
+  BulkArcaInvoiceActionResult,
+  BulkArcaInvoiceResult,
+} from "../server/sale-invoice-batch";
 
 export async function bulkEmitSaleInvoicesAction(
   orgSlug: string,
-  sales: Array<{
-    saleId: string;
-    saleNumber: string;
-    fiscalExchangeRate?: number;
-  }>
+  sales: BulkArcaInvoiceInput[]
 ): Promise<BulkArcaInvoiceActionResult> {
   if (sales.length === 0) {
     return {
@@ -35,7 +25,7 @@ export async function bulkEmitSaleInvoicesAction(
     };
   }
 
-  if (sales.length > 20) {
+  if (sales.length > SALE_INVOICE_BATCH_SIZE) {
     return {
       success: false,
       results: [],
@@ -43,31 +33,7 @@ export async function bulkEmitSaleInvoicesAction(
     };
   }
 
-  const results: BulkArcaInvoiceResult[] = [];
-
-  for (const { saleId, saleNumber, fiscalExchangeRate } of sales) {
-    try {
-      const result = await emitSaleInvoice({
-        orgSlug,
-        saleId,
-        fiscalExchangeRate,
-      });
-      results.push({
-        saleId,
-        saleNumber,
-        ok: true,
-        invoiceNumber: result.invoiceNumber,
-        idempotent: result.idempotent,
-      });
-    } catch (error) {
-      results.push({
-        saleId,
-        saleNumber,
-        ok: false,
-        error: toArcaUserMessage(error),
-      });
-    }
-  }
+  const results = await emitSaleInvoiceBatch(orgSlug, sales);
 
   revalidatePath(`/org/${orgSlug}/ventas`);
 
