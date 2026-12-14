@@ -45,4 +45,22 @@ describe("createDocumentSignedUrl", () => {
       createDocumentSignedUrl("acme/sale/remittos/file.pdf", client)
     ).rejects.toThrow("Unauthorized");
   });
+
+  it("requests download disposition when a filename is provided", async () => {
+    createSignedUrl.mockResolvedValue({
+      data: {
+        signedUrl: "https://project.supabase.co/signed?download=invoice.pdf",
+      },
+      error: null,
+    });
+
+    await expect(
+      createDocumentSignedUrl("acme/history/invoice.pdf", client, "invoice.pdf")
+    ).resolves.toContain("download=invoice.pdf");
+    expect(createSignedUrl).toHaveBeenCalledWith(
+      "acme/history/invoice.pdf",
+      300,
+      { download: "invoice.pdf" }
+    );
+  });
 });
