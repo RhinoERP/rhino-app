@@ -15,6 +15,20 @@ const ACCENTS = /[\u0300-\u036f]/g;
 const NOT_ALNUM = /[^a-zA-Z0-9]+/g;
 const EDGE_DASHES = /(^-|-$)/g;
 const THOUSAND = 1000;
+const EXCEL_MIN_WIDTH = 12;
+const EXCEL_MAX_WIDTH = 48;
+const EXCEL_WIDTH_PADDING = 3;
+const ARGENTINA_TIME_ZONE = "America/Argentina/Buenos_Aires";
+
+/** El timestamp del archivo no depende de la zona horaria del navegador. */
+export function generatedAtArgentina(date = new Date()): string {
+  return new Intl.DateTimeFormat("es-AR", {
+    dateStyle: "short",
+    timeStyle: "short",
+    hour12: false,
+    timeZone: ARGENTINA_TIME_ZONE,
+  }).format(date);
+}
 
 export function formatValue(value: number, format: MeasureFormat): string {
   if (format === "money") {
@@ -94,6 +108,8 @@ function fileName(report: ReportResult, extension: string): string {
   return `${safe || "reporte"}.${extension}`;
 }
 
+// XLSX usa tokens de formato invariantes. Excel/WPS muestran los separadores
+// según su configuración regional; no convertir las cifras a texto es-AR.
 const EXCEL_FORMATS: Record<MeasureFormat, string> = {
   money: '"$" #,##0',
   number: "#,##0",
@@ -104,7 +120,6 @@ const EXCEL_FORMATS: Record<MeasureFormat, string> = {
 type ExcelColumn = {
   header: string;
   format: string | null;
-  width: number;
   value: (row: ReportResult["rows"][number]) => string | number;
   total: string | number;
 };
@@ -114,7 +129,6 @@ function excelColumns(report: ReportResult): ExcelColumn[] {
     {
       header: report.groupLabel ?? "Total",
       format: null,
-      width: 34,
       value: (r) => r.label,
       total: "Total",
     },
@@ -123,7 +137,6 @@ function excelColumns(report: ReportResult): ExcelColumn[] {
     cols.push({
       header: m.label,
       format: EXCEL_FORMATS[m.format],
-      width: 18,
       value: (r) => r.values[m.key] ?? 0,
       total: report.totals[m.key] ?? 0,
     });
@@ -132,14 +145,12 @@ function excelColumns(report: ReportResult): ExcelColumn[] {
       cols.push({
         header: `${m.label} (anterior)`,
         format: EXCEL_FORMATS[m.format],
-        width: 18,
         value: (r) => prev[r.key]?.[m.key] ?? 0,
         total: report.previousTotals?.[m.key] ?? 0,
       });
       cols.push({
         header: "Variación %",
         format: EXCEL_FORMATS.percent,
-        width: 13,
         value: (r) => delta(r.values[m.key] ?? 0, prev[r.key]?.[m.key]) ?? "",
         total:
           delta(report.totals[m.key] ?? 0, report.previousTotals?.[m.key]) ??
@@ -152,12 +163,49 @@ function excelColumns(report: ReportResult): ExcelColumn[] {
     cols.push({
       header: `${main?.label} · ${series}`,
       format: main ? EXCEL_FORMATS[main.format] : null,
-      width: 16,
       value: (r) => r.split?.[series] ?? 0,
       total: report.rows.reduce((sum, r) => sum + (r.split?.[series] ?? 0), 0),
     });
   }
   return cols;
+}
+
+const WIDTH_NUMBER = new Intl.NumberFormat("es-AR", {
+  maximumFractionDigits: 2,
+});
+
+function columnValueWidth(
+  value: string | number,
+  format: string | null
+): number {
+  if (typeof value === "string") {
+    return Array.from(value).length;
+  }
+  const formatted = WIDTH_NUMBER.format(value);
+  return (
+    formatted.length +
+    (format?.includes('"$"') ? 2 : 0) +
+    (format?.includes('"%"') ? 1 : 0)
+  );
+}
+
+function excelColumnWidth(
+  column: ExcelColumn,
+  body: (string | number)[][],
+  totals: (string | number)[][],
+  index: number
+): number {
+  let longest = Array.from(column.header).length;
+  for (const row of [...body, ...totals]) {
+    longest = Math.max(
+      longest,
+      columnValueWidth(row[index] ?? "", column.format)
+    );
+  }
+  return Math.min(
+    EXCEL_MAX_WIDTH,
+    Math.max(EXCEL_MIN_WIDTH, longest + EXCEL_WIDTH_PADDING)
+  );
 }
 
 function filtersLine(report: ReportResult): string {
@@ -176,7 +224,7 @@ export async function downloadExcel(report: ReportResult): Promise<void> {
     [report.title],
     [[report.datasetLabel, report.periodLabel].filter(Boolean).join(" · ")],
     [`Filtros: ${filtersLine(report)}`],
-    [`Generado el ${new Date().toLocaleString("es-AR")} · RhinosApp`],
+    [`Generado el ${generatedAtArgentina()} (hora de Argentina) · RhinosApp`],
     [],
     cols.map((c) => c.header),
   ];
@@ -196,7 +244,9 @@ export async function downloadExcel(report: ReportResult): Promise<void> {
       }
     }
   });
-  sheet["!cols"] = cols.map((c) => ({ wch: c.width }));
+  sheet["!cols"] = cols.map((c, index) => ({
+    wch: excelColumnWidth(c, body, totals, index),
+  }));
   sheet["!merges"] = [0, 1, 2, 3].map((r) => ({
     s: { r, c: 0 },
     e: { r, c: Math.max(0, cols.length - 1) },

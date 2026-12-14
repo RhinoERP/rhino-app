@@ -1,6 +1,6 @@
 "use client";
 
-import { PencilSimpleIcon, TargetIcon } from "@phosphor-icons/react";
+import { PencilSimpleIcon } from "@phosphor-icons/react";
 import { useRouter } from "next/navigation";
 import {
   type ReactNode,
@@ -30,8 +30,6 @@ import {
 import type { DashboardData } from "@/modules/reports/dashboard.service";
 import type { DashboardWidgetKey } from "@/modules/reports/dashboard-layout";
 import { BuyersPanel } from "./buyers-panel";
-import { DashboardDeliveryBox } from "./dashboard-delivery-box";
-import { DashboardGoalsDialog } from "./dashboard-goals-dialog";
 import {
   CategoryList,
   EvolutionChart,
@@ -55,11 +53,12 @@ const MONTH_LONG = new Intl.DateTimeFormat("es-AR", {
   timeZone: "UTC",
 });
 
-type Measure = "units" | "revenue" | "outlets";
+type Measure = "units" | "revenue" | "outlets" | "kilos";
 const MEASURES: { key: Measure; label: string }[] = [
   { key: "units", label: "Unidades" },
   { key: "outlets", label: "Puntos de venta" },
   { key: "revenue", label: "Facturación" },
+  { key: "kilos", label: "KG" },
 ];
 const BREAKDOWNS: { key: BreakdownKind; label: string }[] = [
   { key: "categoria", label: "Categoría" },
@@ -273,33 +272,43 @@ export function DashboardView({ orgSlug }: { orgSlug: string }) {
   const [breakdownKind, setBreakdownKind] =
     useState<BreakdownKind>("categoria");
   const [breakdownMeasure, setBreakdownMeasure] = useState<Measure>("units");
-  const [goalsOpen, setGoalsOpen] = useState(false);
   const [savingFlag, setSavingFlag] = useState(false);
+  const [volumetricChange, setVolumetricChange] = useState<{
+    id: string;
+    checked: boolean;
+  } | null>(null);
   const [sellerView, setSellerView] = useState(false);
   const [hiddenWidgets, setHiddenWidgets] = useState<DashboardWidgetKey[]>([]);
   const [draftHidden, setDraftHidden] = useState<DashboardWidgetKey[]>([]);
   const [editing, setEditing] = useState(false);
   const [savingLayout, setSavingLayout] = useState(false);
   const requestId = useRef(0);
+  const savingVolumetric = useRef(false);
 
-  const load = useCallback(async () => {
-    requestId.current += 1;
-    const id = requestId.current;
-    setLoading(true);
-    const result = await getDashboardAction(orgSlug, { sellerId, supplier });
-    if (id !== requestId.current) {
-      return;
-    }
-    setLoading(false);
-    if (result.success) {
-      setData(result.data);
-      setSellerView(result.sellerView);
-      setHiddenWidgets(result.hiddenWidgets);
-      setError("");
-    } else {
+  const load = useCallback(
+    async (silent = false): Promise<boolean> => {
+      requestId.current += 1;
+      const id = requestId.current;
+      if (!silent) {
+        setLoading(true);
+      }
+      const result = await getDashboardAction(orgSlug, { sellerId, supplier });
+      if (id !== requestId.current) {
+        return false;
+      }
+      setLoading(false);
+      if (result.success) {
+        setData(result.data);
+        setSellerView(result.sellerView);
+        setHiddenWidgets(result.hiddenWidgets);
+        setError("");
+        return true;
+      }
       setError(result.error);
-    }
-  }, [orgSlug, sellerId, supplier]);
+      return false;
+    },
+    [orgSlug, sellerId, supplier]
+  );
 
   useEffect(() => {
     load();
@@ -357,6 +366,44 @@ export function DashboardView({ orgSlug }: { orgSlug: string }) {
     setEditing(false);
     toast.success("Diseño del tablero guardado.");
   };
+  const refreshVolumetric = async () => {
+    try {
+      if (await load(true)) {
+        setVolumetricChange(null);
+        return;
+      }
+    } catch {
+      // La escritura ya se confirmó: conservar el switch optimista.
+    }
+    toast.error(
+      "Se guardó el cambio, pero no se pudo actualizar el tablero. Recargá la página."
+    );
+  };
+  const changeVolumetric = async (id: string, value: boolean) => {
+    if (savingVolumetric.current) {
+      return;
+    }
+    savingVolumetric.current = true;
+    requestId.current += 1;
+    setLoading(false);
+    setVolumetricChange({ id, checked: value });
+    setSavingFlag(true);
+    try {
+      const result = await setVolumetricAction(orgSlug, id, value);
+      if (!result.success) {
+        toast.error(result.error);
+        setVolumetricChange(null);
+        return;
+      }
+      await refreshVolumetric();
+    } catch {
+      setVolumetricChange(null);
+      toast.error("No se pudo actualizar el cliente volumétrico.");
+    } finally {
+      savingVolumetric.current = false;
+      setSavingFlag(false);
+    }
+  };
 
   return (
     <div className={cn("space-y-4", loading && "opacity-60")}>
@@ -392,25 +439,9 @@ export function DashboardView({ orgSlug }: { orgSlug: string }) {
             onSave={saveLayout}
             saving={savingLayout}
           />
-          {data.isManager && !sellerView ? (
-            <Button onClick={() => setGoalsOpen(true)} variant="outline">
-              <TargetIcon />
-              Objetivos
-            </Button>
-          ) : null}
           {loading ? <Spinner /> : null}
         </div>
       </div>
-
-      {sellerView ? null : (
-        <DashboardWidget {...widget("whatsapp")} label="WhatsApp">
-          <DashboardDeliveryBox
-            isManager={data.isManager}
-            orgSlug={orgSlug}
-            sellers={data.sellers}
-          />
-        </DashboardWidget>
-      )}
 
       {hasVisible(["units", "kilos", "boxes", "outlets", "revenue"]) ? (
         <div
@@ -433,7 +464,7 @@ export function DashboardView({ orgSlug }: { orgSlug: string }) {
           <DashboardWidget {...widget("kilos")} label="Kilos">
             <KpiCard
               expected={expected}
-              format={fmtUnits}
+              format={(value) => formatValue(value, "decimal")}
               hint="Peso vendido de productos medidos en KG."
               progress={data.kilos}
               title="Kilos"
@@ -594,24 +625,8 @@ export function DashboardView({ orgSlug }: { orgSlug: string }) {
                   )
                 }
                 onToggle={toggleWidget}
-                onVolumetric={
-                  data.isManager
-                    ? async (id, value) => {
-                        setSavingFlag(true);
-                        const result = await setVolumetricAction(
-                          orgSlug,
-                          id,
-                          value
-                        );
-                        setSavingFlag(false);
-                        if (!result.success) {
-                          toast.error(result.error);
-                          return;
-                        }
-                        await load();
-                      }
-                    : undefined
-                }
+                onVolumetric={data.isManager ? changeVolumetric : undefined}
+                volumetricChange={volumetricChange}
                 volumetricPending={savingFlag}
               />
             </div>
@@ -644,17 +659,6 @@ export function DashboardView({ orgSlug }: { orgSlug: string }) {
           {n}
         </p>
       ))}
-
-      {data.isManager && !sellerView ? (
-        <DashboardGoalsDialog
-          data={data}
-          onOpenChange={setGoalsOpen}
-          onSaved={load}
-          open={goalsOpen}
-          orgSlug={orgSlug}
-          sellers={data.sellers}
-        />
-      ) : null}
     </div>
   );
 }

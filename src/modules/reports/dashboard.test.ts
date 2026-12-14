@@ -70,10 +70,10 @@ describe("desglose mensual", () => {
     for (const kind of ["categoria", "producto", "proveedor"] as const) {
       expect(breakdown[kind]).toHaveLength(1);
       expect(breakdown[kind][0]?.months).toEqual([
-        { units: 10, revenue: 100, outlets: 1 },
-        { units: 6, revenue: 80, outlets: 2 },
-        { units: 0, revenue: 60, outlets: 0 },
-        { units: 0, revenue: 0, outlets: 0 },
+        { units: 10, kilos: 0, revenue: 100, outlets: 1 },
+        { units: 6, kilos: 0, revenue: 80, outlets: 2 },
+        { units: 0, kilos: 0, revenue: 60, outlets: 0 },
+        { units: 0, kilos: 0, revenue: 0, outlets: 0 },
       ]);
     }
   });
@@ -165,6 +165,38 @@ describe("comprador / no comprador", () => {
       month: "2026-11",
       units: 4,
     });
+  });
+
+  it("resume todas las ventas de un volumétrico sin duplicar un pedido con varias líneas", () => {
+    const result = buyerAnalysis(
+      [
+        line("2026-12-01", "v", 3, {
+          venta_id: "s1",
+          importe: 120,
+          volumetrico: 1,
+        }),
+        line("2026-12-01", "v", 2, {
+          venta_id: "s1",
+          importe: 80,
+          volumetrico: 1,
+        }),
+        line("2026-12-09", "v", 4, {
+          venta_id: "s2",
+          importe: 200,
+          volumetrico: 1,
+        }),
+      ],
+      TODAY
+    );
+    const customer = result.customers[0];
+    expect(customer?.sales).toBe(2);
+    expect(customer?.unitsSold).toBe(9);
+    expect(customer?.revenue).toBe(400);
+    expect(customer?.lastSale).toBe("2026-12-09");
+    expect(customer?.salesDetail).toEqual([
+      { id: "s2", date: "2026-12-09", units: 4, amount: 200 },
+      { id: "s1", date: "2026-12-01", units: 5, amount: 200 },
+    ]);
   });
 });
 

@@ -3,6 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin-client";
 import { createClient } from "@/lib/supabase/server";
+import { organizationSettingsSchema } from "@/modules/organizations/types/organization-settings";
 import type { FactRow } from "./aggregate";
 import {
   buildDashboard,
@@ -15,6 +16,7 @@ import {
   type ZoneRow,
   zoneSummary,
 } from "./dashboard";
+import { excludeReportRows } from "./exclusions";
 import { createDatasetReader, MAX_ROWS } from "./loaders";
 import {
   availableDatasets,
@@ -249,16 +251,35 @@ export async function loadDashboard(
     today,
     restrictToUserId: isManager ? null : access.userId,
   });
-  const [loaded, { goals, revenue }, flagsResult, members] = await Promise.all([
-    read(DATASET, { from: dashboardFrom(today), to: today }),
-    loadKpiGoals(admin, access.organizationId, monthStart(today)),
-    admin
-      .from("report_dashboard_customer_flags" as never)
-      .select("customer_id")
-      .eq("organization_id", access.organizationId)
-      .eq("volumetric", true),
-    isManager ? activeSellers(admin, access.organizationId) : [],
-  ]);
+  const [loaded, { goals, revenue }, flagsResult, members, settingsResult] =
+    await Promise.all([
+      read(DATASET, { from: dashboardFrom(today), to: today }),
+      loadKpiGoals(admin, access.organizationId, monthStart(today)),
+      admin
+        .from("report_dashboard_customer_flags" as never)
+        .select("customer_id")
+        .eq("organization_id", access.organizationId)
+        .eq("volumetric", true),
+      isManager ? activeSellers(admin, access.organizationId) : [],
+      admin
+        .from("organization_settings")
+        .select("settings")
+        .eq("organization_id", access.organizationId)
+        .maybeSingle(),
+    ]);
+  if (settingsResult.error) {
+    throw new ReportError("No se pudieron leer las exclusiones de reportes.");
+  }
+  const exclusions = organizationSettingsSchema.parse(
+    settingsResult.data?.settings ?? {}
+  );
+  const excludedSellers = new Set(exclusions.report_excluded_seller_ids);
+  const visibleGoals = goals.filter(
+    (goal) => !(goal.sellerId && excludedSellers.has(goal.sellerId))
+  );
+  const visibleRevenue = new Map(
+    [...revenue].filter(([seller]) => !excludedSellers.has(seller))
+  );
   if (flagsResult.error) {
     throw new ReportError(flagsResult.error.message);
   }
@@ -267,7 +288,7 @@ export async function loadDashboard(
       (row) => row.customer_id
     )
   );
-  const allRows = loaded.rows.map((row) => ({
+  const allRows = excludeReportRows(loaded.rows, exclusions).map((row) => ({
     ...row,
     vendedor_id: row.vendedor_id,
     unidades:
@@ -288,23 +309,24 @@ export async function loadDashboard(
   const dashboard = buildDashboard({
     rows,
     today,
-    goals,
-    revenueTarget: revenueTargetFor(revenue, sellerIds),
+    goals: visibleGoals,
+    revenueTarget: revenueTargetFor(visibleRevenue, sellerIds),
     sellerIds,
     supplier,
   });
   const sellers = isManager
     ? [
         ...new Map(
-          [...sellersFrom(allRows, goals, [...revenue.keys()]), ...members].map(
-            (s) => [s.id, s]
-          )
+          [
+            ...sellersFrom(allRows, visibleGoals, [...visibleRevenue.keys()]),
+            ...members.filter((m) => !excludedSellers.has(m.id)),
+          ].map((s) => [s.id, s])
         ).values(),
       ].sort((a, b) => a.name.localeCompare(b.name, "es"))
     : [{ id: access.userId, name: access.userName }];
   const scopedGoals = sellerId
-    ? goals.filter((g) => g.sellerId === sellerId)
-    : goals;
+    ? visibleGoals.filter((g) => g.sellerId === sellerId)
+    : visibleGoals;
   const notes: string[] = [];
   if (loaded.truncated) {
     notes.push(
@@ -316,26 +338,31 @@ export async function loadDashboard(
     isManager,
     sellerId,
     hasGoals:
-      scopedGoals.length > 0 || revenueTargetFor(revenue, sellerIds) !== null,
+      scopedGoals.length > 0 ||
+      revenueTargetFor(visibleRevenue, sellerIds) !== null,
     zones:
       isManager && !sellerId
         ? zoneSummary(allRows, {
             today,
-            goals,
-            revenueTargets: revenue,
+            goals: visibleGoals,
+            revenueTargets: visibleRevenue,
             sellers: sellers.filter(
               (s) =>
                 allRows.some((r) => r.vendedor_id === s.id) ||
-                goalTarget(goals, [s.id], () => true) !== null ||
-                revenue.has(s.id)
+                goalTarget(visibleGoals, [s.id], () => true) !== null ||
+                visibleRevenue.has(s.id)
             ),
           })
         : null,
     sellers,
-    options: optionsFrom(loaded.rows),
+    options: optionsFrom(allRows),
+    // Keep excluded-zone goals editable in Configuración; calculations above
+    // use only visibleGoals. Saving a draft must not silently delete them.
     goals: isManager ? goals : scopedGoals,
     revenueGoals: Object.fromEntries(
-      isManager ? revenue : [...revenue].filter(([id]) => id === access.userId)
+      isManager
+        ? visibleRevenue
+        : [...visibleRevenue].filter(([id]) => id === access.userId)
     ),
     notes,
   };

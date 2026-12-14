@@ -1,11 +1,76 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { BuyerAnalysis } from "@/modules/reports/dashboard";
-import { BuyersPanel } from "./buyers-panel";
+import { BuyersPanel, CustomerTable, VolumetricTable } from "./buyers-panel";
 import { EvolutionChart, MonthlyBreakdownChart } from "./dashboard-parts";
 import { DashboardWidget } from "./dashboard-widget";
 
 describe("detalle del tablero", () => {
+  it("cambia el switch visual antes de mover la fila regular y lo mantiene bloqueado durante el guardado", () => {
+    const row = {
+      id: "c1",
+      name: "Cliente regular",
+      seller: "Ana",
+      status: "nuevo" as const,
+      monthly: [4],
+      delta: 4,
+      volumetric: false,
+      lastBuys: [],
+    };
+    const props = {
+      rows: [row],
+      months: ["2026-12"],
+      onOpen: vi.fn(),
+      onVolumetric: vi.fn(),
+    };
+    const pending = renderToStaticMarkup(
+      <CustomerTable
+        {...props}
+        volumetricChange={{ id: row.id, checked: true }}
+        volumetricPending
+      />
+    );
+    expect(pending).toContain("Cliente regular");
+    expect(pending).toContain('aria-checked="true"');
+    expect(pending).toContain("disabled:opacity-100");
+    expect(pending).toContain("disabled");
+    const failed = renderToStaticMarkup(<CustomerTable {...props} />);
+    expect(failed).toContain("Cliente regular");
+    expect(failed).toContain('aria-checked="false"');
+  });
+
+  it("muestra gris el switch volumétrico antes de retirarlo del listado al confirmar", () => {
+    const row = {
+      id: "v1",
+      name: "Cliente volumétrico",
+      seller: "Ana",
+      status: "en_alza" as const,
+      monthly: [8],
+      delta: 0,
+      volumetric: true,
+      lastBuys: [],
+    };
+    const props = {
+      rows: [row],
+      onOpen: vi.fn(),
+      onVolumetric: vi.fn(),
+    };
+    const pending = renderToStaticMarkup(
+      <VolumetricTable
+        {...props}
+        volumetricChange={{ id: row.id, checked: false }}
+        volumetricPending
+      />
+    );
+    expect(pending).toContain("Cliente volumétrico");
+    expect(pending).toContain('aria-checked="false"');
+    expect(pending).toContain("disabled:opacity-100");
+    expect(pending).toContain("disabled");
+    expect(renderToStaticMarkup(<VolumetricTable {...props} />)).toContain(
+      'aria-checked="true"'
+    );
+  });
+
   it("muestra títulos legibles y conserva el detalle de clientes por mes", () => {
     const buyers: BuyerAnalysis = {
       months: ["2026-09", "2026-10", "2026-11", "2026-12"],
@@ -71,7 +136,7 @@ describe("detalle del tablero", () => {
     expect(editing).toContain("Mostrar Volumétricos");
   });
 
-  it("ocultar volumétricos no quita sus clientes del detalle", () => {
+  it("mantiene los volumétricos separados del detalle regular", () => {
     const buyers: BuyerAnalysis = {
       months: ["2026-12"],
       counts: {
@@ -105,7 +170,54 @@ describe("detalle del tablero", () => {
       />
     );
     expect(html).not.toContain('data-dashboard-widget="buyer_volumetricos"');
-    expect(html).toContain("Cliente volumen");
+    expect(html).toContain("Detalle de clientes por mes · 0");
+  });
+
+  it.each([
+    { count: 0, pages: 1, visible: 0 },
+    { count: 5, pages: 1, visible: 5 },
+    { count: 6, pages: 2, visible: 5 },
+    { count: 20, pages: 4, visible: 5 },
+  ])("muestra $visible de $count clientes en la primera página", ({
+    count,
+    pages,
+    visible,
+  }) => {
+    const buyers: BuyerAnalysis = {
+      months: ["2026-12"],
+      counts: {
+        dejo_de_comprar: 0,
+        no_compro_mes: 0,
+        en_baja: 0,
+        nuevo: count,
+        en_alza: 0,
+      },
+      volumetric: 0,
+      customers: Array.from({ length: count }, (_, i) => ({
+        id: `c${i}`,
+        name: `Cliente ${i}`,
+        seller: "Ana",
+        status: "nuevo" as const,
+        monthly: [1],
+        delta: 1,
+        volumetric: false,
+        lastBuys: [],
+      })),
+      topUp: [],
+      topDown: [],
+    };
+    const html = renderToStaticMarkup(
+      <BuyersPanel buyers={buyers} onOpenCustomer={vi.fn()} />
+    );
+    expect(html).toContain(`Detalle de clientes por mes · ${count}`);
+    expect(html.match(/Cliente \d+<\/button>/g) ?? []).toHaveLength(visible);
+    if (count > 5) {
+      expect(html).toContain(`Página 1 de ${pages}`);
+      expect(html).toContain('aria-label="Páginas de clientes"');
+      expect(html).not.toContain("Cliente 5</button>");
+    } else {
+      expect(html).not.toContain('aria-label="Páginas de clientes"');
+    }
   });
 
   it("presenta cada mes aunque el actual tenga cero ventas", () => {

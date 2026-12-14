@@ -539,6 +539,45 @@ const loadVentasProductos: Loader = async (ctx, lookups, range) => {
   return { rows, truncated: items.truncated, notes: [] };
 };
 
+const loadFacturas: Loader = async (ctx, lookups, range) => {
+  const [invoices, customers, members] = await Promise.all([
+    fetchAll<Record<string, unknown>>((from, to) => {
+      let query = ctx.db
+        .from("sales_orders")
+        .select(
+          "id, customer_id, user_id, invoice_type, arca_authorized_at, total_amount, currency, exchange_rate"
+        )
+        .eq("organization_id", ctx.organizationId)
+        .eq("arca_status", "authorized")
+        .gte("arca_authorized_at", range.from)
+        .lte("arca_authorized_at", `${range.to}T23:59:59`);
+      if (ctx.restrictToUserId) {
+        query = query.eq("user_id", ctx.restrictToUserId);
+      }
+      return query.order("id").range(from, to);
+    }),
+    lookups.customerMap(),
+    lookups.memberMap(),
+  ]);
+  const rows: FactRow[] = invoices.rows.map((invoice) => ({
+    fecha: String(invoice.arca_authorized_at).slice(0, DAY),
+    ...customerFields(
+      customers.get(String(invoice.customer_id)),
+      members,
+      invoice.customer_id as string
+    ),
+    comprobante:
+      COMPROBANTE[String(invoice.invoice_type)] ??
+      String(invoice.invoice_type ?? ""),
+    total: toArs(
+      invoice.total_amount,
+      invoice.currency as string,
+      invoice.exchange_rate
+    ),
+  }));
+  return { rows, truncated: invoices.truncated, notes: [] };
+};
+
 const loadNotasCredito: Loader = async (ctx, lookups, range) => {
   const [notes, customers, members] = await Promise.all([
     fetchAll<Record<string, unknown>>((from, to) => {
@@ -627,6 +666,8 @@ const loadClientes: Loader = async (ctx, lookups) => {
       continue;
     }
     rows.push({
+      cliente_id: c.id as string,
+      vendedor_id: sellerId,
       vendedor: sellerId
         ? (members.get(sellerId) ?? "Sin asignar")
         : "Sin asignar",
@@ -954,6 +995,7 @@ const loadStock: Loader = async (ctx, lookups) => {
 const LOADERS: Record<string, Loader> = {
   ventas: loadVentas,
   ventas_productos: loadVentasProductos,
+  facturas: loadFacturas,
   notas_credito: loadNotasCredito,
   mostrador: loadMostrador,
   clientes: loadClientes,
