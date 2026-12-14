@@ -153,6 +153,9 @@ export function normalizeFieldName(spanishName: string): string {
     Ciudad: "city",
     Provincia: "province",
     "Condición fiscal": "tax_condition",
+    "Plazo de pago": "due_days",
+    "Días de vencimiento": "due_days",
+    "Dias de vencimiento": "due_days",
 
     // Suppliers
     "Persona de contacto": "contact_name",

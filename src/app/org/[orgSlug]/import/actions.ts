@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { normalizeData, parseExcelFile } from "@/lib/excel-parser";
 import { createClient } from "@/lib/supabase/server";
+import { parseCustomerPaymentDays } from "@/modules/customers/utils/customer-payment-days";
 import { createProductForOrg } from "@/modules/inventory/service/inventory.service";
 import { setWarehouseStockBalance } from "@/modules/inventory/service/stock-maintenance.service";
 import { getAvailableWarehouses } from "@/modules/inventory/service/warehouse-stock.service";
@@ -1193,6 +1194,13 @@ async function processCustomerRow(
     carriers
   );
   const assignedSellerId = findSellerId(row.seller as string | null, sellers);
+  const dueDays = parseCustomerPaymentDays(row.due_days);
+  if (dueDays === undefined) {
+    return {
+      success: false,
+      error: `Fila ${index + 3}: El plazo de pago debe ser un número entero mayor o igual a 0.`,
+    };
+  }
 
   const { error: insertError } = await supabase.from("customers").insert({
     organization_id: orgId,
@@ -1210,6 +1218,7 @@ async function processCustomerRow(
       ? String(row.delivery_address).trim()
       : null,
     delivery_city: row.delivery_city ? String(row.delivery_city).trim() : null,
+    due_days: dueDays,
     preferred_carrier_id: preferredCarrierId,
     assigned_seller_id: assignedSellerId,
   });
@@ -1225,10 +1234,12 @@ async function processCustomerRow(
 /**
  * Server action to import customers from Excel file
  */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: validates legacy spreadsheet headers and individual customer rows before importing
 export async function importCustomers(
   formData: FormData,
   orgSlug: string
 ): Promise<ImportResult> {
+  await ensure("customers.manage", orgSlug);
   try {
     const file = formData.get("file") as File;
     if (!file) {
@@ -1241,6 +1252,16 @@ export async function importCustomers(
     }
 
     const normalizedData = normalizeData(parseResult.data);
+    if (
+      normalizedData.length > 0 &&
+      !Object.hasOwn(normalizedData[0], "business_name")
+    ) {
+      return {
+        success: false,
+        message:
+          "El archivo no tiene la columna 'Razón social' en la primera fila. Convertí el maestro de clientes a la plantilla de importación antes de cargarlo.",
+      };
+    }
     const org = await getOrganizationBySlug(orgSlug);
     if (!org?.id) {
       return { success: false, message: "Organización no encontrada" };
@@ -1315,7 +1336,7 @@ export async function importCustomers(
     revalidatePath(`/org/${orgSlug}/customers`);
     return {
       success: true,
-      message: `Proceso finalizado: ${imported} importados, ${skipped.length} omitidos por duplicidad.`,
+      message: `Proceso finalizado: ${imported} importados, ${skipped.length} omitidos por duplicidad o datos inválidos.`,
       imported,
       errors: [...errors, ...skipped],
     };
