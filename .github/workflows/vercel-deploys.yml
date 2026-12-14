@@ -1,0 +1,171 @@
+name: Vercel Monorepo Deploy
+
+on:
+  push:
+    branches:
+      - '**'
+
+env:
+  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+
+jobs:
+  accounting-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check accounting changes across the push
+        id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          # New branches and unavailable previous commits need an initial deploy.
+          if [[ -z "$BEFORE" || "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$BEFORE" "$AFTER" -- \
+            services/accounting \
+            package.json pnpm-lock.yaml pnpm-workspace.yaml \
+            .npmrc .pnpmfile.cjs patches .vercelignore \
+            .github/workflows/vercel-deploys.yml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            if [[ "$status" -ne 1 ]]; then
+              exit "$status"
+            fi
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # ==========================================
+  # 1. PROD APP (solo rama main)
+  # ==========================================
+  deploy-prod-app:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_APP_PROD }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --global vercel@latest
+      - name: Deploy Prod App
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          vercel deploy --prod --yes \
+            --meta githubDeployment=1 \
+            --meta githubCommitRef="$GITHUB_REF_NAME" \
+            --meta githubCommitSha="$GITHUB_SHA"
+
+  # ==========================================
+  # 2. PROD ACCOUNTING (main + cambios del servicio o configuración compartida)
+  # ==========================================
+  deploy-prod-acc:
+    needs: accounting-changes
+    if: github.ref == 'refs/heads/main' && needs.accounting-changes.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_ACC_PROD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Accounting project root directory
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          node --input-type=module - <<'NODE'
+          const { VERCEL_PROJECT_ID, VERCEL_ORG_ID, VERCEL_TOKEN } = process.env;
+          const url = new URL(`https://api.vercel.com/v9/projects/${VERCEL_PROJECT_ID}`);
+          url.searchParams.set('teamId', VERCEL_ORG_ID);
+          const response = await fetch(url, { headers: { Authorization: `Bearer ${VERCEL_TOKEN}` } });
+          if (!response.ok) throw new Error(`Cannot verify Accounting project: HTTP ${response.status}`);
+          const project = await response.json();
+          if (project.rootDirectory !== 'services/accounting') {
+            throw new Error('Set Accounting Root Directory to services/accounting in Vercel before deploying.');
+          }
+          NODE
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+      - name: Deploy Prod Accounting
+        # Upload the monorepo; Vercel applies the validated Root Directory and its vercel.json.
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          vercel deploy --cwd "$GITHUB_WORKSPACE" --prod --yes \
+            --meta githubDeployment=1 \
+            --meta githubCommitRef="$GITHUB_REF_NAME" \
+            --meta githubCommitSha="$GITHUB_SHA"
+
+  # ==========================================
+  # 3. DEV APP (cualquier rama excepto main)
+  # ==========================================
+  deploy-dev-app:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_APP_DEV }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --global vercel@latest
+      - name: Deploy Dev App
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          if [[ "$GITHUB_REF" == "refs/heads/develop" ]]; then
+            vercel deploy --prod --yes \
+              --meta githubDeployment=1 \
+              --meta githubCommitRef="$GITHUB_REF_NAME" \
+              --meta githubCommitSha="$GITHUB_SHA"
+          else
+            vercel deploy --yes \
+              --meta githubDeployment=1 \
+              --meta githubCommitRef="$GITHUB_REF_NAME" \
+              --meta githubCommitSha="$GITHUB_SHA"
+          fi
+
+  # ==========================================
+  # 4. DEV ACCOUNTING (otras ramas + cambios del servicio o configuración compartida)
+  # ==========================================
+  deploy-dev-acc:
+    needs: accounting-changes
+    if: github.ref != 'refs/heads/main' && needs.accounting-changes.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_ACC_DEV }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Accounting project root directory
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          node --input-type=module - <<'NODE'
+          const { VERCEL_PROJECT_ID, VERCEL_ORG_ID, VERCEL_TOKEN } = process.env;
+          const url = new URL(`https://api.vercel.com/v9/projects/${VERCEL_PROJECT_ID}`);
+          url.searchParams.set('teamId', VERCEL_ORG_ID);
+          const response = await fetch(url, { headers: { Authorization: `Bearer ${VERCEL_TOKEN}` } });
+          if (!response.ok) throw new Error(`Cannot verify Accounting project: HTTP ${response.status}`);
+          const project = await response.json();
+          if (project.rootDirectory !== 'services/accounting') {
+            throw new Error('Set Accounting Root Directory to services/accounting in Vercel before deploying.');
+          }
+          NODE
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+      - name: Deploy Dev Accounting
+        # Run from the monorepo root, not services/accounting/services/accounting.
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          if [[ "$GITHUB_REF" == "refs/heads/develop" ]]; then
+            vercel deploy --cwd "$GITHUB_WORKSPACE" --prod --yes \
+              --meta githubDeployment=1 \
+              --meta githubCommitRef="$GITHUB_REF_NAME" \
+              --meta githubCommitSha="$GITHUB_SHA"
+          else
+            vercel deploy --cwd "$GITHUB_WORKSPACE" --yes \
+              --meta githubDeployment=1 \
+              --meta githubCommitRef="$GITHUB_REF_NAME" \
+              --meta githubCommitSha="$GITHUB_SHA"
+          fi
