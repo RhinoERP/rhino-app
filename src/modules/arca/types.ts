@@ -2,6 +2,8 @@ import type Afip from "@afipsdk/afip.js";
 import type { AnyEvento } from "@/modules/accounting/types";
 import type { Database, Json } from "@/types/supabase";
 
+export const SALE_INVOICE_BATCH_SIZE = 20;
+
 export type ArcaEnvironment = "dev" | "prod";
 export type ArcaConnectionStatus = "pending" | "connected" | "error";
 export type ArcaConnectionMode = "manual" | "delegated";
@@ -235,6 +237,7 @@ export type ArcaSaleInvoiceStatus =
   | "error";
 
 export type ArcaSaleInvoiceReadiness = ArcaSettingsSummary & {
+  canIssueInvoices: boolean;
   canManageSettings: boolean;
   isActive: boolean;
 };

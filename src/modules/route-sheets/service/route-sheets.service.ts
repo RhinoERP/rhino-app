@@ -40,6 +40,10 @@ type SalesOrderSale = Pick<
   | "sale_number"
   | "total_amount"
   | "remittance_number"
+  | "invoice_number"
+  | "invoice_type"
+  | "arca_status"
+  | "currency"
   | "status"
   | "user_id"
   | "dispatched_at"
@@ -49,24 +53,18 @@ type SalesOrderSale = Pick<
   delivery_site_name?: string | null;
   delivery_site_address?: string | null;
   delivery_site_city?: string | null;
-  customer:
-    | {
-        business_name?: string | null;
-        fantasy_name?: string | null;
-        city?: string | null;
-        delivery_city?: string | null;
-        province?: string | null;
-        preferred_carrier_id?: string | null;
-      }
-    | Array<{
-        business_name?: string | null;
-        fantasy_name?: string | null;
-        city?: string | null;
-        delivery_city?: string | null;
-        province?: string | null;
-        preferred_carrier_id?: string | null;
-      }>
-    | null;
+  customer: RouteSheetCustomer | RouteSheetCustomer[] | null;
+};
+
+type RouteSheetCustomer = {
+  business_name?: string | null;
+  fantasy_name?: string | null;
+  city?: string | null;
+  delivery_city?: string | null;
+  province?: string | null;
+  preferred_carrier_id?: string | null;
+  cuit?: string | null;
+  tax_condition?: string | null;
 };
 
 type CustomerSalesOrderSale = SalesOrderSale & { customer_id: string };
@@ -84,13 +82,17 @@ const SALES_SELECT = `
   sale_number,
   total_amount,
   remittance_number,
+  invoice_number,
+  invoice_type,
+  arca_status,
+  currency,
   status,
   user_id,
   dispatched_at,
   sale_date,
   carrier_id,
   route_sheet_id,
-  customer:customers(business_name, fantasy_name, city, delivery_city, province, preferred_carrier_id)
+  customer:customers(business_name, fantasy_name, city, delivery_city, province, preferred_carrier_id, cuit, tax_condition)
 `;
 
 function normalizeCustomerName(customer: SalesOrderSale["customer"]): string {
@@ -107,6 +109,9 @@ function normalizeCustomerField(
 }
 
 function toRouteSheetSale(sale: CustomerSalesOrderSale): RouteSheetSale {
+  const customer = Array.isArray(sale.customer)
+    ? sale.customer[0]
+    : sale.customer;
   return {
     id: sale.id,
     customer_id: sale.customer_id,
@@ -114,6 +119,13 @@ function toRouteSheetSale(sale: CustomerSalesOrderSale): RouteSheetSale {
     customer_name: normalizeCustomerName(sale.customer),
     total_amount: Number(sale.total_amount ?? 0),
     remittance_number: sale.remittance_number,
+    invoice_number: sale.invoice_number,
+    invoice_type: sale.invoice_type,
+    arca_status: sale.arca_status,
+    currency: sale.currency,
+    customer_has_fiscal_data: Boolean(
+      customer?.cuit?.trim() && customer.tax_condition?.trim()
+    ),
     status: sale.status as SalesOrderStatus,
     user_id: sale.user_id,
     dispatched_at: sale.dispatched_at,
@@ -468,7 +480,8 @@ export async function searchCompletedRouteSheets(
 
 export async function getRouteSheetWithSales(
   orgSlug: string,
-  routeSheetId: string
+  routeSheetId: string,
+  saleId?: string
 ): Promise<RouteSheetWithSales> {
   const org = await getOrganizationBySlug(orgSlug);
 
@@ -492,6 +505,9 @@ export async function getRouteSheetWithSales(
   if (accessContext.scope === "own" && accessContext.userId) {
     salesQuery = salesQuery.eq("user_id", accessContext.userId);
   }
+  if (saleId) {
+    salesQuery = salesQuery.eq("id", saleId);
+  }
 
   const [
     { data: sheet, error: sheetError },
@@ -506,12 +522,11 @@ export async function getRouteSheetWithSales(
     salesQuery,
   ]);
 
-  if (sheetError || !sheet) {
-    throw new Error(
-      sheetError
-        ? `Error al obtener la hoja de ruta: ${sheetError.message}`
-        : "Hoja de ruta no encontrada"
-    );
+  if (sheetError) {
+    throw new Error(`Error al obtener la hoja de ruta: ${sheetError.message}`);
+  }
+  if (!sheet) {
+    throw new Error("Hoja de ruta no encontrada");
   }
 
   if (salesError) {

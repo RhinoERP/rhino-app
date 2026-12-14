@@ -6,7 +6,7 @@ import {
   DownloadSimpleIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { truncateMoney } from "@/lib/decimal";
 import { formatCurrency, formatDateOnly } from "@/lib/format";
+import { needsRouteSheetInvoice } from "@/modules/route-sheets/route-sheet-invoicing";
 import type {
   RouteSheetStatus,
   RouteSheetWithSales,
@@ -55,6 +56,7 @@ type RouteSheetHeaderProps = {
   isUpdatingStatus: boolean;
   isDeleting: boolean;
   isDownloading: boolean;
+  invoiceActions: ReactNode;
   onToggleExpand: () => void;
   onUpdateStatus: (status: RouteSheetStatus) => void;
   onDelete: () => void;
@@ -101,6 +103,7 @@ export function RouteSheetHeader({
   isUpdatingStatus,
   isDeleting,
   isDownloading,
+  invoiceActions,
   onToggleExpand,
   onUpdateStatus,
   onDelete,
@@ -116,6 +119,9 @@ export function RouteSheetHeader({
     )
   );
   const saleCount = routeSheet.sales.length;
+  const pendingInvoiceCount = routeSheet.sales.filter(
+    needsRouteSheetInvoice
+  ).length;
   const statusMeta = STATUS_META[routeSheet.status];
 
   const nextStatus = STATUS_ACTION[routeSheet.status] ?? null;
@@ -162,7 +168,7 @@ export function RouteSheetHeader({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-4">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-4">
         <div className="text-right">
           <p className="font-medium text-sm tabular-nums">
             {formatCurrency(totalAmount)}
@@ -171,6 +177,8 @@ export function RouteSheetHeader({
             {saleCount} venta{saleCount !== 1 ? "s" : ""}
           </p>
         </div>
+
+        {invoiceActions}
 
         <StatusActionButton
           canManage={canManage}
@@ -189,7 +197,7 @@ export function RouteSheetHeader({
             variant="outline"
           >
             <DownloadSimpleIcon className="mr-1 h-4 w-4" weight="bold" />
-            {isDownloading ? "Descargando..." : "Descargar"}
+            {isDownloading ? "Descargando..." : "Descargar hoja de ruta"}
           </Button>
         )}
 
@@ -234,10 +242,21 @@ export function RouteSheetHeader({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>¿Comenzar hoja de ruta?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Se despacharán todas las ventas confirmadas de esta hoja
-              utilizando el transporte de la hoja. Esta acción no se puede
-              deshacer.
+            <AlertDialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  Se despacharán todas las ventas confirmadas de esta hoja
+                  utilizando el transporte de la hoja. Esta acción no se puede
+                  deshacer.
+                </p>
+                {pendingInvoiceCount > 0 && (
+                  <p className="font-medium">
+                    {pendingInvoiceCount === 1
+                      ? "Queda 1 venta con facturación pendiente de resolver."
+                      : `Quedan ${pendingInvoiceCount} ventas con facturación pendiente de resolver.`}
+                  </p>
+                )}
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

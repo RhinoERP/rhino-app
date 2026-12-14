@@ -22,6 +22,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AsientoModal } from "@/components/accounting/asiento-modal";
 import { FiscalExchangeRateInput } from "@/components/arca/fiscal-exchange-rate-input";
+import { ReconcileSaleInvoiceButton } from "@/components/arca/reconcile-sale-invoice-button";
 import { PreSaleCustomerAccount } from "@/components/collections/pre-sale-customer-account";
 import { CaseUnitQuantityFields } from "@/components/products/case-unit-quantity-fields";
 import { PreSaleCreationComparison } from "@/components/sales/detail/pre-sale-creation-comparison";
@@ -1408,6 +1409,7 @@ export function SaleDetail({
     isDispatchedSale ||
     isDeliveredSale ||
     isArcaAuthorized ||
+    persistedArcaStatus === "pending" ||
     canIssueArcaInvoiceForPreventa(sale.status, allowPreventaArcaInvoicing);
   const hasCustomerCuit = Boolean(sale.customer.cuit?.trim());
   const hasCustomerTaxCondition = Boolean(sale.customer.tax_condition?.trim());
@@ -2809,6 +2811,13 @@ export function SaleDetail({
                   {isEmittingInvoice ? "Emitiendo..." : "Emitir factura"}
                 </Button>
               ) : null}
+              {persistedArcaStatus === "pending" &&
+                arcaReadiness.canIssueInvoices && (
+                  <ReconcileSaleInvoiceButton
+                    orgSlug={orgSlug}
+                    saleId={sale.id}
+                  />
+                )}
             </div>
           </CardHeader>
           <CardContent className="space-y-4">

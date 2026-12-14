@@ -13,6 +13,11 @@ export type RouteSheetSale = {
   customer_name: string;
   total_amount: number;
   remittance_number: string | null;
+  invoice_number: string | null;
+  invoice_type: Database["public"]["Enums"]["invoice_type"];
+  arca_status: Database["public"]["Tables"]["sales_orders"]["Row"]["arca_status"];
+  currency: string | null;
+  customer_has_fiscal_data: boolean;
   status: Database["public"]["Enums"]["order_status"];
   user_id: string | null;
   dispatched_at: string | null;

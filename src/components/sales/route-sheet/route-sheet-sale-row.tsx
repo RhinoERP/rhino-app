@@ -3,6 +3,7 @@
 import { TrashIcon } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useState } from "react";
+import { ReconcileSaleInvoiceButton } from "@/components/arca/reconcile-sale-invoice-button";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -16,13 +17,16 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/format";
+import { getRouteSheetInvoiceState } from "@/modules/route-sheets/route-sheet-invoicing";
 import type { RouteSheetSale } from "@/modules/route-sheets/types";
 
 type RouteSheetSaleRowProps = {
+  canIssueInvoices: boolean;
   canManage: boolean;
   isPending: boolean;
   canRetryDispatch: boolean;
   orgSlug: string;
+  routeSheetId: string;
   sale: RouteSheetSale;
   isRemoving: boolean;
   isRetryingDispatch: boolean;
@@ -31,10 +35,12 @@ type RouteSheetSaleRowProps = {
 };
 
 export function RouteSheetSaleRow({
+  canIssueInvoices,
   canManage,
   isPending,
   canRetryDispatch,
   orgSlug,
+  routeSheetId,
   sale,
   isRemoving,
   isRetryingDispatch,
@@ -44,6 +50,7 @@ export function RouteSheetSaleRow({
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const canRemove = canManage && isPending;
+  const invoice = getRouteSheetInvoiceState(sale);
 
   return (
     <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
@@ -56,6 +63,10 @@ export function RouteSheetSaleRow({
         </Link>
         <span className="min-w-0 flex-1 text-sm">
           {sale.customer_name}
+          <span className="block text-muted-foreground text-xs">
+            {sale.invoice_number ? `Factura ${sale.invoice_number} · ` : ""}
+            {invoice.label}
+          </span>
           {sale.delivery_site_name && (
             <span className="block text-muted-foreground text-xs">
               {sale.delivery_site_name} · {sale.delivery_site_address},{" "}
@@ -68,10 +79,17 @@ export function RouteSheetSaleRow({
         </Badge>
       </div>
 
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <span className="font-medium text-sm tabular-nums">
           {formatCurrency(sale.total_amount)}
         </span>
+        {canIssueInvoices && sale.arca_status === "pending" && (
+          <ReconcileSaleInvoiceButton
+            orgSlug={orgSlug}
+            routeSheetId={routeSheetId}
+            saleId={sale.id}
+          />
+        )}
         {canManage && canRetryDispatch && (
           <Button
             disabled={isRetryingDispatch}
