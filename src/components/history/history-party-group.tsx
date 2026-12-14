@@ -18,6 +18,8 @@ import {
   historyGroupDate,
 } from "@/modules/history/grouped-history";
 import { loadHistoryGroupDocumentsAction } from "@/modules/history/grouped-history.actions";
+import { historyOptionalAmount } from "@/modules/purchases/historical/chess-history";
+import { purchaseAppliedAmount } from "@/modules/purchases/historical/purchase-settlement";
 import { HistoryPartyExportButton } from "./history-party-export-button";
 
 export function HistoryPartyGroupPanel({
@@ -72,7 +74,7 @@ export function HistoryPartyGroupPanel({
       }}
       open={open}
     >
-      <div className="flex items-center gap-3 rounded-lg p-4 hover:bg-muted/30">
+      <div className="flex flex-wrap items-center gap-3 rounded-lg p-4 hover:bg-muted/30">
         <CollapsibleTrigger className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left">
           <div className="min-w-0">
             <p className="truncate font-semibold">{group.party_name}</p>
@@ -89,6 +91,14 @@ export function HistoryPartyGroupPanel({
             {open ? <CaretDownIcon /> : <CaretRightIcon />}
           </span>
         </CollapsibleTrigger>
+        {kind === "purchases" ? (
+          <Link
+            className="text-primary text-sm hover:underline"
+            href={`/org/${orgSlug}/compras/historicas/movimientos?proveedor=${encodeURIComponent(group.party_key.slice(5))}`}
+          >
+            Pagos y anticipos
+          </Link>
+        ) : null}
         <HistoryPartyExportButton
           filters={filters}
           kind={kind}
@@ -110,6 +120,9 @@ export function HistoryPartyGroupPanel({
                       ? "Importe con signo"
                       : "Movimiento de deuda",
                     "Estado de cuenta",
+                    ...(kind === "purchases"
+                      ? ["Importe aplicado", "Diferencia por conciliar"]
+                      : []),
                   ].map((label) => (
                     <th
                       className="whitespace-nowrap px-3 py-2 font-medium"
@@ -142,6 +155,22 @@ export function HistoryPartyGroupPanel({
                       {historyGroupAmount(doc.signed_amount, doc.currency)}
                     </td>
                     <td className="px-3 py-2">{doc.settlement_label}</td>
+                    {kind === "purchases" ? (
+                      <>
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                          {historyOptionalAmount(
+                            purchaseAppliedAmount(doc),
+                            doc.currency
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                          {historyOptionalAmount(
+                            doc.unexplained_amount,
+                            doc.currency
+                          )}
+                        </td>
+                      </>
+                    ) : null}
                   </tr>
                 ))}
               </tbody>

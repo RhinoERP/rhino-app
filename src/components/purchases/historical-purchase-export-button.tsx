@@ -46,6 +46,9 @@ async function download(
     "Compras netas",
     "Órdenes de pago (referencias)",
     "Estado de cuenta",
+    "Importe aplicado",
+    "Diferencia por conciliar",
+    "Importe emitido sin cancelar",
   ];
   const rows = purchaseHistoryExportRows(documents);
   const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);

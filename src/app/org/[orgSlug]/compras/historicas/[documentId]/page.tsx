@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
+import { HistoricalPurchaseSettlement } from "@/components/purchases/historical-purchase-settlement";
 import { Button } from "@/components/ui/button";
 import {
   historyAmount,
@@ -10,6 +11,7 @@ import {
   type PurchaseHistoryDocument,
   type PurchaseHistoryItem,
 } from "@/modules/purchases/historical/chess-history";
+import { purchaseSettlementLabel } from "@/modules/purchases/historical/purchase-settlement";
 import { getPurchaseHistoryDetail } from "@/modules/purchases/historical/service/chess-purchase-history.service";
 
 const AMOUNTS: { key: keyof PurchaseHistoryDocument; label: string }[] = [
@@ -106,7 +108,7 @@ export default async function PurchaseHistoryDetailPage({
   if (!result) {
     notFound();
   }
-  const { document, items } = result;
+  const { document, items, applications, applicationCount } = result;
   const debt = Math.abs(Number(document.total_amount)) * document.debt_sign;
   return (
     <main className="min-w-0 space-y-6">
@@ -151,9 +153,15 @@ export default async function PurchaseHistoryDetailPage({
         </div>
         <div>
           <p className="text-muted-foreground text-xs">Estado de cuenta</p>
-          <p>Sin conciliar</p>
+          <p>{purchaseSettlementLabel(document.settlement_status)}</p>
         </div>
       </section>
+      <HistoricalPurchaseSettlement
+        applicationCount={applicationCount}
+        applications={applications}
+        document={document}
+        orgSlug={orgSlug}
+      />
       {document.document_code === "MI" ? (
         <p className="rounded-lg border p-3 text-sm">
           La minuta de ingreso reduce deuda y representa un ingreso o saldo a
@@ -185,8 +193,9 @@ export default async function PurchaseHistoryDetailPage({
       <section className="space-y-2 rounded-lg border bg-card p-4">
         <h2 className="font-semibold">Referencias de pago</h2>
         <p className="text-muted-foreground text-sm">
-          Estas referencias no permiten determinar importes pagados ni saldo
-          pendiente.
+          Referencias originales del Excel de compras. Las aplicaciones
+          verificadas se muestran en la conciliación; una referencia textual no
+          confirma por sí sola un pago.
         </p>
         <p className="break-words text-sm">
           Órdenes de pago:{" "}

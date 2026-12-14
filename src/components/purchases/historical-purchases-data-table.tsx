@@ -21,11 +21,17 @@ import {
   historyAmount,
   historyClassification,
   historyDate,
+  historyOptionalAmount,
   PURCHASE_HISTORY_TYPES,
   type PurchaseHistoryDocument,
   type PurchaseHistoryFilters,
 } from "@/modules/purchases/historical/chess-history";
+import {
+  purchaseAppliedAmount,
+  purchaseSettlementLabel,
+} from "@/modules/purchases/historical/purchase-settlement";
 import { HistoricalPurchaseExportButton } from "./historical-purchase-export-button";
+import { PurchaseSettlementFilter } from "./purchase-settlement-filter";
 
 export function HistoricalPurchasesDataTable({
   orgSlug,
@@ -100,7 +106,29 @@ export function HistoricalPurchasesDataTable({
         id: "settlement",
         header: "Estado de cuenta",
         meta: { label: "Estado de cuenta" },
-        cell: () => "Sin conciliar",
+        accessorFn: (doc) => purchaseSettlementLabel(doc.settlement_status),
+        enableSorting: false,
+      },
+      {
+        id: "applied",
+        header: "Importe aplicado",
+        meta: { label: "Importe aplicado" },
+        cell: ({ row }) =>
+          historyOptionalAmount(
+            purchaseAppliedAmount(row.original),
+            row.original.currency
+          ),
+        enableSorting: false,
+      },
+      {
+        id: "unexplained",
+        header: "Diferencia por conciliar",
+        meta: { label: "Diferencia por conciliar" },
+        cell: ({ row }) =>
+          historyOptionalAmount(
+            row.original.unexplained_amount,
+            row.original.currency
+          ),
         enableSorting: false,
       },
     ],
@@ -125,6 +153,7 @@ export function HistoricalPurchasesDataTable({
       tipo: parseAsString,
       desde: parseAsString,
       hasta: parseAsString,
+      estado: parseAsString,
       page: parseAsInteger.withDefault(1),
     },
     { shallow: false, startTransition }
@@ -142,7 +171,7 @@ export function HistoricalPurchasesDataTable({
     return () => window.clearTimeout(timer);
   }, [input, query.search, setQuery]);
   const hasFilters = Boolean(
-    query.search || query.tipo || query.desde || query.hasta
+    query.search || query.tipo || query.desde || query.hasta || query.estado
   );
   return (
     <DataTable table={table}>
@@ -177,6 +206,12 @@ export function HistoricalPurchasesDataTable({
                 )}
               </SelectContent>
             </Select>
+            <PurchaseSettlementFilter
+              onChange={(value) =>
+                setQuery({ estado: value === "all" ? null : value, page: 1 })
+              }
+              value={query.estado}
+            />
             <Input
               aria-label="Fecha desde"
               className="h-8 w-36"
@@ -204,6 +239,7 @@ export function HistoricalPurchasesDataTable({
                     tipo: null,
                     desde: null,
                     hasta: null,
+                    estado: null,
                     page: 1,
                   });
                 }}

@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  type PurchaseSettlement,
+  purchaseAppliedAmount,
+  purchaseSettlementLabel,
+  purchaseSettlementStatusSchema,
+} from "./purchase-settlement";
 
 export const PURCHASE_HISTORY_TYPES = {
   FC: "Factura",
@@ -14,6 +20,7 @@ export const purchaseHistoryFiltersSchema = z
     documentCode: z.enum(["FC", "NC", "ND", "ME", "MI"]).optional(),
     dateFrom: z.iso.date().optional(),
     dateTo: z.iso.date().optional(),
+    settlementStatus: purchaseSettlementStatusSchema.optional(),
     sort: z
       .array(
         z.object({
@@ -33,7 +40,7 @@ export const purchaseHistoryFiltersSchema = z
 export type PurchaseHistoryFilters = z.infer<
   typeof purchaseHistoryFiltersSchema
 >;
-export type PurchaseHistoryDocument = {
+export type PurchaseHistoryDocument = PurchaseSettlement & {
   id: string;
   source_key: string;
   company_code: string;
@@ -103,6 +110,13 @@ export function historyAmount(value: number, currency = "ARS") {
   );
 }
 
+export function historyOptionalAmount(
+  value: number | null | undefined,
+  currency = "ARS"
+) {
+  return value == null ? "—" : historyAmount(value, currency);
+}
+
 export function historyClassification(document: PurchaseHistoryDocument) {
   if (document.is_mipyme) {
     return "Fiscal · MiPyME";
@@ -141,7 +155,10 @@ export function purchaseHistoryExportRows(
     Math.abs(Number(doc.total_amount)) * doc.debt_sign,
     Math.abs(Number(doc.total_amount)) * doc.purchase_sign,
     doc.payment_order_references.join("; "),
-    "Sin conciliar",
+    purchaseSettlementLabel(doc.settlement_status),
+    purchaseAppliedAmount(doc),
+    doc.unexplained_amount ?? null,
+    doc.issued_amount ?? null,
   ]);
 }
 

@@ -56,7 +56,7 @@ describe("purchase history search and export", () => {
       -100,
       0,
       "OP-1; OP-2",
-      "Sin conciliar",
+      "Sin evidencia de cancelación",
     ]);
   });
 });
