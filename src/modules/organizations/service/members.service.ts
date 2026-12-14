@@ -4,6 +4,7 @@ import type { Database } from "@/types/supabase";
 
 type OrganizationMemberRow =
   Database["public"]["Tables"]["organization_members"]["Row"];
+type MemberWithAliasRow = OrganizationMemberRow & { alias: string | null };
 type RoleRow = Database["public"]["Tables"]["roles"]["Row"];
 type OrganizationRow = Database["public"]["Tables"]["organizations"]["Row"];
 type MemberRole = Pick<RoleRow, "id" | "key" | "name" | "description">;
@@ -13,6 +14,7 @@ type MemberWithRole = OrganizationMemberRow & {
 };
 
 export type OrganizationMember = MemberWithRole & {
+  alias: string | null;
   user: {
     id: string;
     email: string | undefined;
@@ -51,6 +53,7 @@ function mapUser(row: RpcResult): OrganizationMember["user"] {
 
 function mapMemberRow(row: RpcResult): OrganizationMember {
   return {
+    alias: null,
     user_id: row.user_id,
     organization_id: row.organization_id,
     role_id: row.role_id,
@@ -69,7 +72,7 @@ function mapMemberRow(row: RpcResult): OrganizationMember {
 }
 
 function mapAdminMemberRow(params: {
-  member: OrganizationMemberRow;
+  member: MemberWithAliasRow;
   role: MemberRole | null;
   user: {
     id: string;
@@ -80,6 +83,7 @@ function mapAdminMemberRow(params: {
   const { member, role, user } = params;
 
   return {
+    alias: member.alias,
     user_id: member.user_id,
     organization_id: member.organization_id,
     role_id: member.role_id,
@@ -127,7 +131,7 @@ export async function getOrganizationMembersWithUsersAdmin(
   const { data: members, error: membersError } = await supabaseAdmin
     .from("organization_members")
     .select(
-      "user_id, organization_id, role_id, is_owner, is_active, created_at, disabled_at, disabled_by, base_commission_rate"
+      "user_id, organization_id, role_id, is_owner, is_active, created_at, disabled_at, disabled_by, base_commission_rate, alias"
     )
     .eq("organization_id", organizationRow.id)
     .order("created_at", { ascending: true });
@@ -139,7 +143,7 @@ export async function getOrganizationMembersWithUsersAdmin(
     return [];
   }
 
-  const memberRows = (members ?? []) as OrganizationMemberRow[];
+  const memberRows = (members ?? []) as MemberWithAliasRow[];
   if (memberRows.length === 0) {
     return [];
   }
@@ -265,6 +269,7 @@ export async function getOrganizationMembersBySlug(
     : memberData.roles;
 
   const myself: OrganizationMember = {
+    alias: null,
     user_id: memberData.user_id,
     organization_id: memberData.organization_id,
     role_id: memberData.role_id,
@@ -483,6 +488,35 @@ export async function updateMemberCommission(
 
   if (updateError) {
     throw new Error(`Error actualizando comisión base: ${updateError.message}`);
+  }
+}
+
+export async function updateMemberAlias(params: {
+  userId: string;
+  organizationId: string;
+  alias: string | null;
+}): Promise<void> {
+  const alias = params.alias?.trim() || null;
+  if (alias && alias.length > 80) {
+    throw new Error("El alias no puede superar los 80 caracteres");
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("organization_members")
+    .update({
+      alias,
+    } as Database["public"]["Tables"]["organization_members"]["Update"])
+    .eq("user_id", params.userId)
+    .eq("organization_id", params.organizationId)
+    .select("user_id")
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(`Error actualizando alias: ${error.message}`);
+  }
+  if (!data) {
+    throw new Error("Miembro no encontrado o sin permiso para editarlo");
   }
 }
 /**

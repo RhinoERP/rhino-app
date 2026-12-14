@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/select";
 import { formatDateTime } from "@/lib/utils";
 import { toggleMemberStatusAction } from "@/modules/organizations/actions/toggle-member-status.action";
+import { updateMemberAliasAction } from "@/modules/organizations/actions/update-member-alias.action";
 import { updateMemberCommissionAction } from "@/modules/organizations/actions/update-member-commission.action";
 import { updateMemberRoleAction } from "@/modules/organizations/actions/update-member-role.action";
 import type { OrganizationMember } from "@/modules/organizations/service/members.service";
@@ -318,6 +319,109 @@ function CommissionRateCell({ member, orgSlug }: CommissionRateCellProps) {
   );
 }
 
+function MemberAliasCell({
+  member,
+  orgSlug,
+}: {
+  member: OrganizationMember;
+  orgSlug: string;
+}) {
+  const router = useRouter();
+  const [currentAlias, setCurrentAlias] = useState(member.alias);
+  const [value, setValue] = useState(member.alias ?? "");
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const cancel = () => {
+    setValue(currentAlias ?? "");
+    setEditing(false);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const result = await updateMemberAliasAction({
+        orgSlug,
+        userId: member.user_id,
+        alias: value,
+      });
+      if (!result.success) {
+        toast.error(result.error ?? "Error al actualizar el alias");
+        return;
+      }
+      setCurrentAlias(value.trim() || null);
+      setEditing(false);
+      toast.success("Alias actualizado");
+      router.refresh();
+    } catch {
+      toast.error("Error al actualizar el alias");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <form
+        className="flex items-center gap-1"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save();
+        }}
+      >
+        <Input
+          aria-label={`Alias de ${member.user?.name ?? member.user?.email ?? "usuario"}`}
+          autoFocus
+          className="h-8 w-36"
+          disabled={saving}
+          maxLength={80}
+          onChange={(event) => setValue(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              cancel();
+            }
+          }}
+          placeholder="Sin alias"
+          value={value}
+        />
+        <Button
+          aria-label="Guardar alias"
+          disabled={saving}
+          size="sm"
+          type="submit"
+          variant="ghost"
+        >
+          Guardar
+        </Button>
+        <Button
+          aria-label="Cancelar edición"
+          disabled={saving}
+          onClick={cancel}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          Cancelar
+        </Button>
+      </form>
+    );
+  }
+
+  return (
+    <button
+      aria-label={`Editar alias de ${member.user?.name ?? member.user?.email ?? "usuario"}`}
+      className="cursor-pointer rounded px-1.5 py-0.5 text-sm hover:bg-muted"
+      onClick={() => {
+        setValue(currentAlias ?? "");
+        setEditing(true);
+      }}
+      type="button"
+    >
+      {currentAlias || <span className="text-muted-foreground">Sin alias</span>}
+    </button>
+  );
+}
+
 export function createMembersColumns(
   roles: OrganizationRole[],
   orgSlug: string,
@@ -356,16 +460,32 @@ export function createMembersColumns(
       enableSorting: true,
       enableHiding: false,
     },
-    {
-      id: "role",
-      header: "Rol",
-      cell: ({ row }) => {
-        const member = row.original;
-        return <RoleSelector member={member} orgSlug={orgSlug} roles={roles} />;
-      },
-      enableHiding: false,
-    },
   ];
+
+  if (orgSlug) {
+    baseColumns.push({
+      id: "alias",
+      accessorFn: (row) => row.alias ?? "",
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} label="Alias" />
+      ),
+      cell: ({ row }) => (
+        <MemberAliasCell member={row.original} orgSlug={orgSlug} />
+      ),
+      enableSorting: true,
+      enableHiding: false,
+    });
+  }
+
+  baseColumns.push({
+    id: "role",
+    header: "Rol",
+    cell: ({ row }) => {
+      const member = row.original;
+      return <RoleSelector member={member} orgSlug={orgSlug} roles={roles} />;
+    },
+    enableHiding: false,
+  });
 
   if (commissionsEnabled) {
     baseColumns.push({
