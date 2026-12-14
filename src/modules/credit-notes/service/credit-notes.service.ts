@@ -35,6 +35,7 @@ import type {
   SortParam,
 } from "../types";
 import { resolveCreditNoteFiscalBreakdown } from "./credit-note-fiscal-breakdown";
+import { getCreditNoteReasonByCode } from "./credit-note-reasons.service";
 
 type AccessContext = {
   scope: "all" | "own";
@@ -475,7 +476,12 @@ export async function createCreditNote(
     applyToReceivable = false,
   } = input;
   const originType = resolveOriginType(input);
-  const reason = input.reason ?? observations ?? null;
+  const selectedReason =
+    input.reasonCode != null
+      ? await getCreditNoteReasonByCode(input.reasonCode)
+      : null;
+  const reason =
+    selectedReason?.description ?? input.reason ?? observations ?? null;
 
   const org = await getOrganizationBySlug(orgSlug);
   if (!org?.id) {
@@ -512,6 +518,7 @@ export async function createCreditNote(
         customer_id: customerId,
         supplier_id: supplierId ?? null,
         origin_type: originType,
+        reason_code: selectedReason?.code ?? null,
         reason,
         purchase_target_credit_id: input.purchaseTargetCreditId ?? null,
         credit_note_number: ncNum,
@@ -657,6 +664,7 @@ export async function createCreditNote(
       sales_return_id: salesReturnId ?? null,
       supplier_id: creditSupplierId,
       origin_type: originType,
+      reason_code: selectedReason?.code ?? null,
       reason,
       purchase_target_credit_id: input.purchaseTargetCreditId ?? null,
       credit_note_number: creditNoteNumber,
@@ -959,6 +967,7 @@ function mapCreditNoteRow(row: any): CreditNote {
     purchaseTargetCreditId: row.purchase_target_credit_id ?? null,
     originType: normalizeCreditNoteOriginType(row.origin_type),
     reason: row.reason ?? null,
+    reasonCode: row.reason_code,
     creditNoteNumber: row.credit_note_number,
     issueDate: row.issue_date,
     amount: Number(row.amount),

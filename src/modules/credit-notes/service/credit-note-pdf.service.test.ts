@@ -141,6 +141,16 @@ function renderHtml(creditNote: CreditNote): Promise<string> {
 }
 
 describe("credit note PDF HTML", () => {
+  it("incluye código y descripción del motivo elegido", async () => {
+    const html = await renderHtml(
+      createCreditNote({
+        reasonCode: 8,
+        reason: "DEVOLUCION DE MERCADERIA",
+      })
+    );
+    expect(html).toContain("8 — DEVOLUCION DE MERCADERIA");
+  });
+
   it("renders an explicit Meli DNI without labeling it as CUIT", async () => {
     const data = buildCreditNotePDFData({
       creditNote: createCreditNote({ invoiceType: "FACTURA_B" }),
