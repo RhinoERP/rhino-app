@@ -7,6 +7,32 @@ import type { MeliLot, MeliProduct, ValidatedMeliSale } from "../types";
 import { assertMeliFiscalTaxPlan } from "../utils/fiscal-tax-plan";
 import { sumMeliMoney } from "../utils/money";
 
+function resolveShippingTaxes(
+  lines: { product_id: string }[],
+  productTaxes: ReadonlyMap<string, ItemTaxInput[]>,
+  fallbackTaxes: ItemTaxInput[]
+): ItemTaxInput[] {
+  const taxesByLine = lines.map((line) => {
+    const assigned = productTaxes.get(line.product_id);
+    return (assigned?.length ? assigned : fallbackTaxes).filter((tax) =>
+      tax.taxCodeSnapshot?.startsWith("IVA_")
+    );
+  });
+  const signature = (taxes: ItemTaxInput[]) =>
+    JSON.stringify(
+      taxes
+        .map((tax) => [tax.taxId, tax.rate, tax.taxCodeSnapshot])
+        .sort((left, right) => String(left[0]).localeCompare(String(right[0])))
+    );
+  const selected = taxesByLine[0] ?? [];
+  if (taxesByLine.some((taxes) => signature(taxes) !== signature(selected))) {
+    throw new Error(
+      "El envío requiere que los productos compartan el mismo IVA. Revisá los impuestos de la venta."
+    );
+  }
+  return selected;
+}
+
 function compareLots(a: MeliLot, b: MeliLot): number {
   for (const field of ["expiration_date", "created_at"] as const) {
     const left = a[field] ?? "9999-12-31";
@@ -177,21 +203,47 @@ export function buildMeliSalePlan(params: {
   if (subtotal > Number.MAX_SAFE_INTEGER / 100) {
     throw new Error("El subtotal supera la precisión monetaria admitida.");
   }
-  const globalDiscount = truncateMoney(
-    (subtotal * input.globalDiscountPercentage) / 100
-  );
+  const shippingAmount = input.shippingAmount ?? 0;
+  const subtotalWithShipping = sumMeliMoney([subtotal, shippingAmount]);
+  if (subtotalWithShipping > Number.MAX_SAFE_INTEGER / 100) {
+    throw new Error(
+      "El subtotal con envío supera la precisión monetaria admitida."
+    );
+  }
+  const globalDiscount =
+    input.globalDiscountAmount ??
+    truncateMoney((subtotal * input.globalDiscountPercentage) / 100);
+  if (globalDiscount > subtotalWithShipping) {
+    throw new Error(
+      "El descuento supera el importe de los productos y el envío."
+    );
+  }
+  const taxableLines = lines.map((line) => ({
+    lineId: line.lineId,
+    productId: line.product_id as string | null,
+    netAmount: line.subtotal,
+    taxes: params.productTaxes.get(line.product_id),
+  }));
+  if (shippingAmount > 0) {
+    taxableLines.push({
+      lineId: "shipping",
+      productId: null,
+      netAmount: shippingAmount,
+      taxes: resolveShippingTaxes(
+        lines,
+        params.productTaxes,
+        params.fallbackTaxes
+      ),
+    });
+  }
   const taxPlan = buildItemizedTaxPlan({
-    lines: lines.map((line) => ({
-      lineId: line.lineId,
-      productId: line.product_id,
-      netAmount: line.subtotal,
-      taxes: params.productTaxes.get(line.product_id),
-    })),
+    lines: taxableLines,
     globalDiscountAmount: globalDiscount,
     fallbackTaxes: params.fallbackTaxes,
   });
   const total = sumMeliMoney([
     subtotal,
+    shippingAmount,
     -globalDiscount,
     taxPlan.totalTaxAmount,
   ]);
@@ -210,6 +262,17 @@ export function buildMeliSalePlan(params: {
     commercial_exchange_rate:
       input.currency === "USD" ? input.commercialExchangeRate : null,
     observations: input.observations,
+    shipping_amount: shippingAmount,
+    shipping_taxes: taxPlan.itemTaxes
+      .filter((tax) => tax.lineId === "shipping")
+      .map((tax) => ({
+        tax_id: tax.taxId,
+        name: tax.name,
+        rate: tax.rate,
+        base_amount: tax.baseAmount,
+        tax_amount: tax.taxAmount,
+        tax_code_snapshot: tax.taxCodeSnapshot,
+      })),
     global_discount_amount: globalDiscount,
     total_amount: total,
     items: lines.map(({ lineId, ...line }) => ({

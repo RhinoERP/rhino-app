@@ -77,6 +77,9 @@ export const createMeliSaleSchema = z
       .default(null),
     observations: z.string().trim().max(2000).default(""),
     expectedTotal: money.optional(),
+    shippingAmount: money.optional(),
+    globalDiscountAmount: money.optional(),
+    // Kept for older checkouts and idempotent retries; new sales use a fixed amount.
     globalDiscountPercentage: z.number().finite().min(0).max(100).default(0),
     taxIds: z.array(z.uuid()).max(30).default([]),
     items: z
@@ -94,6 +97,16 @@ export const createMeliSaleSchema = z
       .max(500),
   })
   .superRefine((input, context) => {
+    if (
+      input.globalDiscountAmount !== undefined &&
+      input.globalDiscountPercentage !== 0
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["globalDiscountAmount"],
+        message: "Indicá un descuento fijo o porcentual, no ambos.",
+      });
+    }
     if (
       input.invoiceType === "FACTURA_A" &&
       input.receiver.tax_condition !== "RESPONSABLE_INSCRIPTO"

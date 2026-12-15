@@ -74,6 +74,7 @@ export type FiscalInvoicePrintableSale = Pick<
     | "city"
   >;
   receiverDocument?: { type: "DNI" | "CUIT"; number: string };
+  shippingAmount?: number;
 };
 
 type StoredWsfeRequest = {
@@ -398,6 +399,13 @@ function generateTaxesRows(
     .join("");
 }
 
+function generateShippingRow(amount: number, currency: string): string {
+  if (amount <= 0) {
+    return "";
+  }
+  return `<tr><td>Costo de envío (neto)</td><td class="cell-right">${formatCurrency(amount, currency)}</td></tr>`;
+}
+
 function getFiscalSummaryAmounts(
   sale: FiscalInvoicePrintableSale,
   request: StoredWsfeRequest | null
@@ -691,9 +699,10 @@ export async function generateFiscalInvoiceHtml(params: {
             <table class="totals-table">
               <tbody>
                 <tr>
-                  <td>Importe neto gravado</td>
-                  <td class="cell-right">${formatCurrency(fiscalSummaryAmounts.taxableBase, displayCurrency)}</td>
+                  <td>${sale.shippingAmount ? "Productos (neto)" : "Importe neto gravado"}</td>
+                  <td class="cell-right">${formatCurrency(truncateMoney(fiscalSummaryAmounts.taxableBase - (sale.shippingAmount ?? 0)), displayCurrency)}</td>
                 </tr>
+                ${generateShippingRow(sale.shippingAmount ?? 0, displayCurrency)}
                 ${
                   fiscalSummaryAmounts.hasExemptAmount
                     ? `

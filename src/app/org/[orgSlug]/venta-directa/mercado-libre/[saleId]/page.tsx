@@ -253,9 +253,13 @@ export default async function MeliSalePage({
             </span>
           </div>
           <div className="flex justify-between">
+            <span>Costo de envío (neto)</span>
+            <span>{formatCurrency(sale.shippingAmount, sale.currency)}</span>
+          </div>
+          <div className="flex justify-between">
             <span>Descuento global</span>
             <span>
-              {formatCurrency(sale.global_discount_amount, sale.currency)}
+              −{formatCurrency(sale.global_discount_amount, sale.currency)}
             </span>
           </div>
           {sale.taxes.map((tax) => (

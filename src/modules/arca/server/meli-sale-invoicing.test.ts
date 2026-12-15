@@ -330,6 +330,39 @@ describe("Shared A/B/C fiscal engine", () => {
     });
     expect(mocks.eq).toHaveBeenCalledWith("sales_channel", "MERCADO_LIBRE");
   });
+  it("sends the taxable products-plus-shipping-minus-discount base to ARCA", async () => {
+    row.sub_total = 19_990;
+    row.global_discount_amount = 950;
+    row.total_amount = 23_038.4;
+    row.total_tax_amount = 3998.4;
+    row.taxes = [
+      {
+        id: "tax",
+        tax_id: "vat",
+        name: "IVA",
+        rate: 21,
+        base_amount: 19_040,
+        tax_amount: 3998.4,
+        tax_code_snapshot: "IVA_21",
+        tax: { code: "IVA_21" },
+      },
+    ];
+    const result = await validateSaleForArcaInvoicing(params);
+    if (!result.context) {
+      throw new Error("Missing context");
+    }
+    const request = buildArcaVoucherRequestFromSale(result.context, {
+      code: "PES",
+      rate: 1,
+      sameCurrencySettlement: false,
+    });
+    expect(request).toMatchObject({
+      ImpTotal: 23_038.4,
+      ImpNeto: 19_040,
+      ImpIVA: 3998.4,
+      Iva: [{ Id: 5, BaseImp: 19_040, Importe: 3998.4 }],
+    });
+  });
   it("ignores changed permanent-customer fields and keeps the sale snapshot", async () => {
     row.customer_id = "registered";
     row.customer = {

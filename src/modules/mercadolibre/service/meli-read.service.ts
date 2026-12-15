@@ -20,6 +20,7 @@ import {
   summarizeMeliCommercialPeriod,
 } from "../utils/commercial-report";
 import { readMeliLineSnapshots } from "../utils/line-snapshots";
+import { readMeliShippingAmount } from "../utils/sale-charges";
 import { loadMeliLots, loadMeliPrices } from "./meli-catalog.repository";
 import { loadMeliIssuerInvoiceTypes } from "./meli-fiscal-settings.service";
 
@@ -398,6 +399,7 @@ export async function getMeliSale(orgSlug: string, saleId: string) {
   return {
     ...sale,
     organizationId: orgId,
+    shippingAmount: readMeliShippingAmount(commercial_snapshot),
     items: sale.items.map((item) => {
       const snapshot = snapshots?.[item.id];
       if (snapshots && !snapshot) {

@@ -17,6 +17,7 @@ import {
   type MeliSaleResult,
   type ValidatedMeliSale,
 } from "../types";
+import { sumMeliMoney } from "../utils/money";
 import { loadMeliLots, loadMeliPrices } from "./meli-catalog.repository";
 import { assertMeliInvoiceChoice } from "./meli-fiscal-settings.service";
 import { buildMeliSalePlan } from "./meli-sale-plan";
@@ -253,13 +254,16 @@ export async function previewMercadoLibreSale(rawInput: CreateMeliSaleInput) {
   return {
     total: plan.total_amount,
     globalDiscount: plan.global_discount_amount,
-    taxes: plan.items
-      .flatMap((item) => item.taxes)
-      .map((tax) => ({
-        name: tax.name,
-        rate: tax.rate,
-        amount: tax.tax_amount,
-      })),
+    productsSubtotal: sumMeliMoney(plan.items.map((item) => item.subtotal)),
+    shippingAmount: plan.shipping_amount,
+    taxes: [
+      ...plan.items.flatMap((item) => item.taxes),
+      ...plan.shipping_taxes,
+    ].map((tax) => ({
+      name: tax.name,
+      rate: tax.rate,
+      amount: tax.tax_amount,
+    })),
   };
 }
 

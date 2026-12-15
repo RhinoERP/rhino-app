@@ -18,6 +18,7 @@ import {
 import { meliReceiverSchema } from "../types";
 import { readMeliLineSnapshots } from "../utils/line-snapshots";
 import { sumMeliMoney } from "../utils/money";
+import { readMeliShippingAmount } from "../utils/sale-charges";
 import { resolveMeliFiscalReceiver } from "./meli-fiscal-receiver";
 import { getMeliSale } from "./meli-read.service";
 
@@ -85,7 +86,11 @@ export async function generateMeliInvoiceHtml(orgSlug: string, saleId: string) {
   );
   const sale: FiscalInvoicePrintableSale = {
     ...row,
-    sub_total: sumMeliMoney(row.items.map((item) => item.subtotal)),
+    shippingAmount: readMeliShippingAmount(row.commercial_snapshot),
+    sub_total: sumMeliMoney([
+      ...row.items.map((item) => item.subtotal),
+      readMeliShippingAmount(row.commercial_snapshot),
+    ]),
     receiverDocument: receiver.document,
     customer: {
       business_name: receiver.businessName,

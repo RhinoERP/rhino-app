@@ -164,6 +164,116 @@ describe("Meli commercial and stock plan", () => {
     });
     expect(result.total_amount).toBe(196.02);
   });
+  it("adds net shipping and subtracts a fixed amount before IVA, without allocating shipping stock", () => {
+    const result = plan({
+      items: [{ productId, quantity: 1, unitPrice: 19_000 }],
+      shippingAmount: 990,
+      globalDiscountAmount: 950,
+    });
+    expect(result.shipping_amount).toBe(990);
+    expect(result.global_discount_amount).toBe(950);
+    expect(result.total_amount).toBe(23_038.4);
+    const taxes = [
+      ...result.items.flatMap((item) => item.taxes),
+      ...result.shipping_taxes,
+    ];
+    expect(
+      taxes.reduce(
+        (sum, tax) => sum + Number(tax.tax_amount.toFixed(2).replace(".", "")),
+        0
+      )
+    ).toBe(399_840);
+    expect(
+      taxes.reduce(
+        (sum, tax) => sum + Number(tax.base_amount.toFixed(2).replace(".", "")),
+        0
+      )
+    ).toBe(1_904_000);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].allocations).toEqual([
+      { lot_id: lot.id, quantity: 1, unit_quantity: 0 },
+    ]);
+    expect(result.shipping_taxes[0]).toMatchObject({
+      tax_id: taxId,
+      rate: 21,
+      tax_code_snapshot: "IVA_21",
+    });
+    expect(lot.quantity_available).toBe(10);
+  });
+  it("accepts a fixed discount greater than product net but not greater than products plus shipping", () => {
+    expect(
+      plan({ shippingAmount: 100, globalDiscountAmount: 250 }).total_amount
+    ).toBe(60.5);
+    expect(() =>
+      plan({ shippingAmount: 100, globalDiscountAmount: 301 })
+    ).toThrow("descuento supera");
+    expect(() =>
+      plan({ shippingAmount: 100, globalDiscountAmount: 300 })
+    ).toThrow("mayor a cero");
+  });
+  it("keeps fixed discount amounts in sale currency and uses no shipping taxes for a zero charge", () => {
+    const result = plan({
+      currency: "USD",
+      commercialExchangeRate: 1000,
+      shippingAmount: 0,
+      globalDiscountAmount: 20,
+    });
+    expect(result.total_amount).toBe(217.8);
+    expect(result.shipping_taxes).toEqual([]);
+    expect(result.global_discount_amount).toBe(20);
+  });
+  it("validates charge amounts and prevents applying a fixed and percentage discount together", () => {
+    for (const charges of [
+      { shippingAmount: -1 },
+      { shippingAmount: 1.001 },
+      { globalDiscountAmount: -1 },
+      { globalDiscountAmount: Number.POSITIVE_INFINITY },
+      { globalDiscountAmount: 10, globalDiscountPercentage: 5 },
+    ]) {
+      expect(
+        createMeliSaleSchema.safeParse({ ...input, ...charges }).success
+      ).toBe(false);
+    }
+  });
+  it("rejects ambiguous shipping IVA when products do not share a VAT snapshot", () => {
+    const otherId = "00000000-0000-4000-8000-000000000099";
+    expect(() =>
+      buildMeliSalePlan({
+        input: createMeliSaleSchema.parse({
+          ...input,
+          shippingAmount: 990,
+          items: [
+            { productId, quantity: 1, unitPrice: 100 },
+            { productId: otherId, quantity: 1, unitPrice: 100 },
+          ],
+        }),
+        products: [product, { ...product, id: otherId }],
+        lots: [lot, { ...lot, id: otherId, product_id: otherId }],
+        basePrices: new Map([
+          [productId, 100],
+          [otherId, 100],
+        ]),
+        productTaxes: new Map([
+          [
+            productId,
+            [{ taxId, name: "IVA", rate: 21, taxCodeSnapshot: "IVA_21" }],
+          ],
+          [
+            otherId,
+            [
+              {
+                taxId: otherId,
+                name: "IVA",
+                rate: 10.5,
+                taxCodeSnapshot: "IVA_10_5",
+              },
+            ],
+          ],
+        ]),
+        fallbackTaxes: [],
+      })
+    ).toThrow("mismo IVA");
+  });
   it("orders FIFO deterministically when expiration dates are absent", () => {
     const newer = { ...lot, id: variantId, created_at: "2026-02-01T00:00:00Z" };
     const result = plan(

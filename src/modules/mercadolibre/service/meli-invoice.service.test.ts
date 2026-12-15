@@ -184,6 +184,42 @@ describe("Meli invoice rendering and automatic issuance", () => {
       "Falta el snapshot"
     );
   });
+  it("prints the persisted net shipping and fixed discount and the tax-inclusive total", async () => {
+    sale.commercial_snapshot = {
+      ...(sale.commercial_snapshot as Record<string, unknown>),
+      meli_charges: { version: 1, shipping_amount: 990 },
+    };
+    const items = sale.items as Record<string, unknown>[];
+    items[0] = { ...items[0], unit_price: 19_000, subtotal: 19_000 };
+    sale.sub_total = 19_990;
+    sale.global_discount_amount = 950;
+    sale.total_amount = 23_038.4;
+    sale.taxes = [
+      {
+        id: "tax",
+        tax_id: "vat",
+        name: "IVA",
+        rate: 21,
+        base_amount: 19_040,
+        tax_amount: 3998.4,
+        tax_code_snapshot: "IVA_21",
+      },
+    ];
+
+    const result = await generateMeliInvoiceHtml("org", saleId);
+    expect(result.html).toContain("Productos (neto)");
+    expect(result.html).toContain("Costo de envío (neto)");
+    expect(result.html).toContain("Bonificación global");
+    for (const amount of [
+      "19.000,00",
+      "990,00",
+      "950,00",
+      "3.998,40",
+      "23.038,40",
+    ]) {
+      expect(result.html).toContain(amount);
+    }
+  });
   it("does not load a document outside the scoped warehouse/channel", async () => {
     mocks.scope.mockResolvedValueOnce(null);
     await expect(generateMeliInvoiceHtml("org", saleId)).rejects.toThrow(
