@@ -3895,6 +3895,7 @@ export function SaleDetail({
                   </div>
                 ) : (
                   <div className="divide-y">
+                    {/* biome-ignore lint/complexity/noExcessiveCognitiveComplexity: render logic for item rows */}
                     {items.map((item) => {
                       const isAdjustment = item.type === "adjustment";
                       const caseQuantity =

@@ -16,7 +16,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { formatAmountInput, parseAmountInput } from "@/lib/amounts";
 import {
   KPI_FIELDS,
   KPI_LABELS,
@@ -61,53 +60,6 @@ function display(key: KpiField, value: number): string {
   return key === "billing" ? money.format(value) : number.format(value);
 }
 
-function GoalInput({
-  value,
-  decimals,
-  onChange,
-  id,
-}: {
-  value: number;
-  decimals: number;
-  onChange: (value: number) => void;
-  id: string;
-}) {
-  const [text, setText] = useState(() =>
-    value
-      ? formatAmountInput(String(value).replace(".", ","), {
-          maxDecimals: decimals,
-        })
-      : ""
-  );
-  useEffect(() => {
-    if (parseAmountInput(text, { maxDecimals: decimals }) !== value) {
-      setText(
-        value
-          ? formatAmountInput(String(value).replace(".", ","), {
-              maxDecimals: decimals,
-            })
-          : ""
-      );
-    }
-  }, [value, decimals, text]);
-  return (
-    <input
-      className="mt-1 w-full rounded-md border bg-background p-2"
-      id={id}
-      inputMode={decimals ? "decimal" : "numeric"}
-      onChange={(event) => {
-        const formatted = formatAmountInput(event.target.value, {
-          maxDecimals: decimals,
-        });
-        setText(formatted);
-        onChange(parseAmountInput(formatted, { maxDecimals: decimals }));
-      }}
-      type="text"
-      value={text}
-    />
-  );
-}
-
 function KpiCard({
   title,
   field,
@@ -131,12 +83,15 @@ function KpiCard({
         <p className="text-muted-foreground text-xs">{KPI_HINTS[field]}</p>
       )}
       {editable ? (
-        <label className="mt-2 block text-sm" htmlFor={`goal-${field}`}>
+        <label className="mt-2 block text-sm">
           Meta {field === "billing" ? "(ARS)" : ""}
-          <GoalInput
-            decimals={COUNT_FIELDS.has(field) ? 0 : 2}
-            id={`goal-${field}`}
-            onChange={(value) => onChange(field, value)}
+          <input
+            className="mt-1 w-full rounded-md border bg-background p-2"
+            inputMode={COUNT_FIELDS.has(field) ? "numeric" : "decimal"}
+            min="0"
+            onChange={(event) => onChange(field, Number(event.target.value))}
+            step={COUNT_FIELDS.has(field) ? "1" : "0.01"}
+            type="number"
             value={targets[field]}
           />
         </label>
@@ -151,7 +106,7 @@ function KpiCard({
   );
 }
 
-export function SellerCard({
+function SellerCard({
   row,
   snapshot,
   orgSlug,
@@ -171,6 +126,7 @@ export function SellerCard({
   onSavingChange?: (saving: boolean) => void;
 }) {
   const [targets, setTargets] = useState<KpiValues>(row.targets);
+  const [brandTargets, setBrandTargets] = useState(row.brandTargets);
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
   const editable = snapshot.isAdmin && snapshot.goalsAvailable;
@@ -230,8 +186,33 @@ export function SellerCard({
                 Venta x marca · {brand}
               </h3>
               <strong className="text-xl">
-                {number.format(row.brandUnits[brand] ?? 0)} u.
+                {money.format(row.brands[brand] ?? 0)}
               </strong>
+              {editable ? (
+                <label className="mt-2 block text-sm">
+                  Meta (ARS)
+                  <input
+                    className="mt-1 w-full rounded-md border bg-background p-2"
+                    inputMode="decimal"
+                    min="0"
+                    onChange={(event) =>
+                      setBrandTargets((current) => ({
+                        ...current,
+                        [brand]: Number(event.target.value),
+                      }))
+                    }
+                    step="0.01"
+                    type="number"
+                    value={brandTargets[brand] ?? 0}
+                  />
+                </label>
+              ) : (
+                <p className="mt-1 text-muted-foreground text-sm">
+                  {brandTargets[brand]
+                    ? `Meta: ${money.format(brandTargets[brand])}`
+                    : "Sin meta"}
+                </p>
+              )}
             </div>
           ))}
         </div>
@@ -252,7 +233,7 @@ export function SellerCard({
                       brandTargets: Object.fromEntries(
                         configuredBrands.map((brand) => [
                           brand,
-                          row.brandTargets[brand] ?? 0,
+                          brandTargets[brand] ?? 0,
                         ])
                       ),
                     });
@@ -281,26 +262,6 @@ export function SellerCard({
         )}
       </CardContent>
     </Card>
-  );
-}
-
-export function TeamBrandSummary({
-  brand,
-  rows,
-}: {
-  brand: string;
-  rows: SellerProgressRow[];
-}) {
-  return (
-    <p>
-      Venta x marca · {brand}:{" "}
-      <strong>
-        {number.format(
-          rows.reduce((sum, row) => sum + (row.brandUnits[brand] ?? 0), 0)
-        )}{" "}
-        u.
-      </strong>
-    </p>
   );
 }
 
@@ -402,7 +363,6 @@ function AdminGoalsPicker({
   );
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: compone la vista administrativa y la del vendedor con controles condicionales existentes
 export function ProgressPage({
   snapshot,
   orgSlug,
@@ -416,36 +376,6 @@ export function ProgressPage({
   const [draftHidden, setDraftHidden] = useState(snapshot.hiddenKpis);
   const [draftBrands, setDraftBrands] = useState(snapshot.brands);
   const [editing, setEditing] = useState(false);
-  const [rangeFrom, setRangeFrom] = useState(
-    snapshot.range?.from ?? snapshot.month
-  );
-  const [rangeTo, setRangeTo] = useState(
-    snapshot.range?.to ??
-      new Date(
-        Date.UTC(
-          Number(snapshot.month.slice(0, 4)),
-          Number(snapshot.month.slice(5, 7)),
-          0
-        )
-      )
-        .toISOString()
-        .slice(0, 10)
-  );
-  useEffect(() => {
-    setRangeFrom(snapshot.range?.from ?? snapshot.month);
-    setRangeTo(
-      snapshot.range?.to ??
-        new Date(
-          Date.UTC(
-            Number(snapshot.month.slice(0, 4)),
-            Number(snapshot.month.slice(5, 7)),
-            0
-          )
-        )
-          .toISOString()
-          .slice(0, 10)
-    );
-  }, [snapshot.range?.from, snapshot.range?.to, snapshot.month]);
   const [layoutMessage, setLayoutMessage] = useState("");
   const [savingLayout, startSavingLayout] = useTransition();
   useEffect(() => {
@@ -546,62 +476,6 @@ export function ProgressPage({
             </Link>
           </nav>
         )}
-        {snapshot.isAdmin && !editing && (
-          <div className="mt-3 flex flex-wrap items-end gap-2 text-sm">
-            <label>
-              Desde
-              <input
-                aria-label="Desde"
-                className="ml-2 rounded-md border bg-background p-2"
-                max={rangeTo}
-                min={snapshot.month}
-                onChange={(event) => setRangeFrom(event.target.value)}
-                type="date"
-                value={rangeFrom}
-              />
-            </label>
-            <label>
-              Hasta
-              <input
-                aria-label="Hasta"
-                className="ml-2 rounded-md border bg-background p-2"
-                max={new Date(
-                  Date.UTC(
-                    Number(snapshot.month.slice(0, 4)),
-                    Number(snapshot.month.slice(5, 7)),
-                    0
-                  )
-                )
-                  .toISOString()
-                  .slice(0, 10)}
-                min={rangeFrom}
-                onChange={(event) => setRangeTo(event.target.value)}
-                type="date"
-                value={rangeTo}
-              />
-            </label>
-            <Button
-              disabled={!(rangeFrom && rangeTo) || rangeFrom > rangeTo}
-              onClick={() =>
-                router.push(
-                  `/org/${orgSlug}/mi-progreso?mes=${snapshot.month}&desde=${rangeFrom}&hasta=${rangeTo}`
-                )
-              }
-              type="button"
-              variant="outline"
-            >
-              Aplicar período
-            </Button>
-            {snapshot.range && (
-              <Link
-                className="text-primary underline"
-                href={`/org/${orgSlug}/mi-progreso?mes=${snapshot.month}`}
-              >
-                Ver mes completo
-              </Link>
-            )}
-          </div>
-        )}
         {snapshot.isAdmin && (
           <div className="mt-4">
             {editing ? (
@@ -674,16 +548,26 @@ export function ProgressPage({
               </p>
             ))}
             {visibleBrands.map((brand) => (
-              <TeamBrandSummary
-                brand={brand}
-                key={brand}
-                rows={snapshot.rows}
-              />
+              <p key={brand}>
+                Venta x marca · {brand}:{" "}
+                <strong>
+                  {money.format(
+                    snapshot.rows.reduce(
+                      (sum, row) => sum + (row.brands[brand] ?? 0),
+                      0
+                    )
+                  )}
+                </strong>{" "}
+                / meta{" "}
+                {money.format(
+                  snapshot.rows.reduce(
+                    (sum, row) => sum + (row.brandTargets[brand] ?? 0),
+                    0
+                  )
+                )}
+              </p>
             ))}
             <p className="text-muted-foreground">
-              {snapshot.range
-                ? `Avance del ${snapshot.range.from} al ${snapshot.range.to}; las metas son mensuales y no se prorratean. `
-                : ""}
               Las metas del equipo son la suma de las metas individuales. Elegí
               a quién cargar objetivos debajo. Las metas anteriores a este
               cambio deben definirse nuevamente.

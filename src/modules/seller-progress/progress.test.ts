@@ -88,32 +88,6 @@ describe("KPI del vendedor", () => {
     ).toBe(false);
   });
 
-  it("atribuye la facturación al día local de autorización dentro del intervalo", () => {
-    const sales = [
-      sale("arca", "ana", "c", "2026-10-20", {
-        invoiceType: "FACTURA_A",
-        arcaStatus: "authorized",
-        authorizedAt: "2026-11-03T01:00:00Z",
-      }),
-      sale("manual", "ana", "c", "2026-11-03", {
-        invoiceType: "FACTURA_B",
-        invoiceNumber: "0001-0001",
-      }),
-    ];
-    expect(
-      monthlySellerKpis(sales, month, {
-        from: "2026-11-02",
-        to: "2026-11-02",
-      }).get("ana")?.billing
-    ).toBe(100);
-    expect(
-      monthlySellerKpis(sales, month, {
-        from: "2026-11-03",
-        to: "2026-11-03",
-      }).get("ana")?.billing
-    ).toBe(100);
-  });
-
   it("incluye facturas de anticipo sin contar el anticipo como venta del punto", () => {
     const advance = sale("advance", "ana", "c", month, {
       documentType: "ADVANCE",
@@ -280,7 +254,6 @@ describe("KPI del vendedor", () => {
       visitedCustomers: 1,
     });
     expect(metrics.get("ana")?.brands).toEqual({ Sol: 180, Río: 40 });
-    expect(metrics.get("ana")?.brandUnits).toEqual({ Sol: 19, Río: 0 });
     expect(metrics.get("beto")?.metrics).toMatchObject({
       units: 6,
       boxes: 1,
