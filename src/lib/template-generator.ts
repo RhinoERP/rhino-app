@@ -405,6 +405,12 @@ const TEMPLATE_COLUMNS: Record<TemplateType, TemplateColumn[]> = {
       required: false,
     },
     {
+      header: "Plazo de pago",
+      description:
+        "Días hasta el vencimiento: 0 = contado (mismo día); vacío = usar el plazo por defecto de la organización (opcional).",
+      required: false,
+    },
+    {
       header: "Transportista preferido",
       description:
         "Nombre exacto del transportista asignado al cliente (opcional). Ver hoja LEEME para valores válidos.",

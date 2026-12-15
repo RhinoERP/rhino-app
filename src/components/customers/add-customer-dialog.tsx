@@ -119,7 +119,7 @@ const customerSchema = z.object({
     .optional(),
   assigned_seller_id: z.string().optional(),
   preferred_carrier_id: z.string().optional(),
-  due_days: z.number().int().min(1).nullable().optional(),
+  due_days: z.number().int().min(0).nullable().optional(),
 });
 
 type CustomerFormValues = z.infer<typeof customerSchema>;
@@ -1359,7 +1359,7 @@ export function AddCustomerDialog({
                         <Input
                           className="w-32"
                           disabled={isSubmitting}
-                          min={1}
+                          min={0}
                           onChange={(e) =>
                             field.onChange(
                               e.target.value === ""
@@ -1373,9 +1373,8 @@ export function AddCustomerDialog({
                         />
                       </FormControl>
                       <p className="text-muted-foreground text-xs">
-                        Días hasta el vencimiento para las ventas de este
-                        cliente. Si lo dejás vacío, se usa el valor por defecto
-                        de la organización.
+                        0 = contado (vence el mismo día). Si lo dejás vacío, se
+                        usa el valor por defecto de la organización.
                       </p>
                       <FormMessage />
                     </FormItem>
