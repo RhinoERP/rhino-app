@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { createDocumentSignedUrl } from "@/modules/documents/server/documents-storage.service";
 import {
   type ChessHistoricalSalesLink,
   getChessHistoricalSalesDetail,
@@ -124,6 +125,14 @@ export default async function HistoricalSalesDetailPage({
   }
 
   const { document, items, links } = result;
+  const pdfFilename = `CHESS-${document.document_code}-${document.document_letter}-${document.document_series}-${document.document_number}.pdf`;
+  const pdfSignedUrl = document.pdf_storage_path
+    ? await createDocumentSignedUrl(
+        document.pdf_storage_path,
+        undefined,
+        pdfFilename
+      ).catch(() => null)
+    : null;
   const signedTotal = Number(document.total_amount) * document.revenue_sign;
   const customerName =
     document.customer?.fantasy_name ||
@@ -138,9 +147,11 @@ export default async function HistoricalSalesDetailPage({
     ["Exento", document.exempt_amount],
     ["IVA 1", document.vat_1_amount],
     ["IVA 1 fiscal", document.vat_1_fiscal_amount],
-    ["Percepción 5329", document.vat_2_amount],
+    ["IVA 27%", document.vat_2_amount],
+    ["IVA 10,5%", document.vat_105_amount],
     ["Percepción 2,12", document.perception_212_amount],
     ["Percepción 3,337", document.perception_3337_amount],
+    ["Percepción 5329", document.perception_5329_amount],
     ["Percepción IIBB", document.perception_iibb_amount],
     ["Impuestos internos", document.internal_tax_amount],
     ["Detracción", document.detraccion_amount],
@@ -166,11 +177,18 @@ export default async function HistoricalSalesDetailPage({
             {document.document_code} · {document.document_name}
           </p>
         </div>
-        <Button asChild variant="outline">
-          <Link href={`/org/${orgSlug}/ventas/historicas`}>
-            Volver al historial
-          </Link>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {pdfSignedUrl ? (
+            <Button asChild variant="outline">
+              <a href={pdfSignedUrl}>Descargar PDF CHESS</a>
+            </Button>
+          ) : null}
+          <Button asChild variant="outline">
+            <Link href={`/org/${orgSlug}/ventas/historicas`}>
+              Volver al historial
+            </Link>
+          </Button>
+        </div>
       </div>
 
       {document.is_reference_only ? (

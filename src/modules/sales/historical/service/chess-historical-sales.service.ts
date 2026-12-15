@@ -38,11 +38,14 @@ const DOCUMENT_SELECT = `
   vat_1_amount,
   vat_1_fiscal_amount,
   vat_2_amount,
+  vat_105_amount,
   perception_212_amount,
   perception_3337_amount,
+  perception_5329_amount,
   perception_iibb_amount,
   internal_tax_amount,
   detraccion_amount,
+  pdf_storage_path,
   total_amount,
   customer:customers(business_name,fantasy_name)
 `;
@@ -90,11 +93,14 @@ export type ChessHistoricalSalesDocument = {
   vat_1_amount: number | null;
   vat_1_fiscal_amount: number | null;
   vat_2_amount: number | null;
+  vat_105_amount: number;
   perception_212_amount: number | null;
   perception_3337_amount: number | null;
+  perception_5329_amount: number | null;
   perception_iibb_amount: number | null;
   internal_tax_amount: number | null;
   detraccion_amount: number | null;
+  pdf_storage_path: string | null;
   total_amount: number;
   customer: {
     business_name: string | null;
@@ -342,8 +348,10 @@ export type ChessHistoricalSalesLine = {
   exempt_amount: number | null;
   tax_iva_1: number;
   tax_iva_2: number;
+  tax_iva_105: number;
   perception_212_amount: number | null;
   perception_3337_amount: number | null;
+  perception_5329_amount: number | null;
   perception_iibb_amount: number | null;
   internal_tax_amount: number | null;
   detraccion_amount: number | null;
@@ -385,7 +393,7 @@ export async function getChessHistoricalSalesDetail(
     supabase
       .from("historical_sales_document_items" as never)
       .select(
-        "id,line_number,product_chess_code,description,quantity,remainder_quantity,units_per_box,base_unit_quantity,unit_price,gross_amount,final_price,freight_amount,discount_percentage,discount_amount,net_amount,non_taxable_amount,exempt_amount,tax_iva_1,tax_iva_2,perception_212_amount,perception_3337_amount,perception_iibb_amount,internal_tax_amount,detraccion_amount,total_amount,cancelled,generic_merchandise,product:products(sku,name)"
+        "id,line_number,product_chess_code,description,quantity,remainder_quantity,units_per_box,base_unit_quantity,unit_price,gross_amount,final_price,freight_amount,discount_percentage,discount_amount,net_amount,non_taxable_amount,exempt_amount,tax_iva_1,tax_iva_2,tax_iva_105,perception_212_amount,perception_3337_amount,perception_5329_amount,perception_iibb_amount,internal_tax_amount,detraccion_amount,total_amount,cancelled,generic_merchandise,product:products(sku,name)"
       )
       .eq("organization_id" as never, organization.id as never)
       .eq("historical_document_id" as never, documentId as never)

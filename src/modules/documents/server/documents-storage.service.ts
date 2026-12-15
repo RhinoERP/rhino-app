@@ -27,7 +27,8 @@ export async function downloadStoredDocument(
 
 export async function createDocumentSignedUrl(
   reference: string,
-  client?: SupabaseServerClient
+  client?: SupabaseServerClient,
+  download?: string | boolean
 ): Promise<string> {
   const path = getDocumentPath(reference);
   if (!path) {
@@ -35,9 +36,10 @@ export async function createDocumentSignedUrl(
   }
 
   const supabase = client ?? (await createClient());
-  const { data, error } = await supabase.storage
-    .from(BUCKET)
-    .createSignedUrl(path, SIGNED_URL_TTL_SECONDS);
+  const storage = supabase.storage.from(BUCKET);
+  const { data, error } = download
+    ? await storage.createSignedUrl(path, SIGNED_URL_TTL_SECONDS, { download })
+    : await storage.createSignedUrl(path, SIGNED_URL_TTL_SECONDS);
   if (error) {
     throw new Error(`No se pudo autorizar el documento: ${error.message}`);
   }
