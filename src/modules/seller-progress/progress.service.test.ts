@@ -133,7 +133,6 @@ function setup(
         seller_id: USER,
         customer_id: "c",
         site_id: "site-a",
-        visit_date: "2026-11-02",
         checked_in_at: "2026-11-02",
         review_status: "confirmed",
       },
@@ -143,7 +142,6 @@ function setup(
         seller_id: OTHER,
         customer_id: "c",
         site_id: "site-b",
-        visit_date: "2026-11-03",
         checked_in_at: null,
         review_status: "not_visited",
       },
@@ -179,14 +177,8 @@ function setup(
         );
         return query;
       },
-      gte: (column: string, value: string) => {
-        conditions.push((row) => String(row[column]) >= value);
-        return query;
-      },
-      lt: (column: string, value: string) => {
-        conditions.push((row) => String(row[column]) < value);
-        return query;
-      },
+      gte: () => query,
+      lt: () => query,
       or: (expression: string) => {
         filters.push({ table, column: "or", value: expression });
         return query;
@@ -298,17 +290,6 @@ describe("acceso al progreso", () => {
     ]) {
       expect(filters).toContainEqual({ table, column, value: USER });
     }
-  });
-
-  it("ignora el rango de URL para vendedores y no expone el equipo", async () => {
-    setup();
-    const result = await getSellerProgress("org", "2026-11-01", {
-      from: "2026-11-03",
-      to: "2026-11-03",
-    });
-    expect(result.range).toBeUndefined();
-    expect(result.rows).toHaveLength(1);
-    expect(result.rows[0].actual.billing).toBe(79);
   });
 
   it("respeta el diseño de la organización y no mezcla objetivos de marcas ajenas", async () => {
@@ -569,54 +550,6 @@ describe("acceso al progreso", () => {
           filter.table === "sales_orders" && filter.column === "user_id"
       )
     ).toBe(false);
-  });
-
-  it("filtra el avance del equipo por fechas inclusivas y conserva metas mensuales", async () => {
-    const { rows } = setup(true);
-    rows.products[0].brand = "Sol";
-    rows.sales_order_items[0].subtotal = 60;
-    rows.organization_settings = [
-      {
-        organization_id: "org",
-        settings: { seller_progress_brands: ["Sol"] },
-      },
-    ];
-    rows.seller_progress_goals.push({
-      id: "goal-ana",
-      organization_id: "org",
-      seller_id: USER,
-      period_month: "2026-11-01",
-      metric_targets: {
-        ...emptyKpis(),
-        billing: 500,
-        brandSales: { Sol: 100 },
-      },
-    });
-    const progress = await getSellerProgress("org", "2026-11-01", {
-      from: "2026-11-02",
-      to: "2026-11-02",
-    });
-    expect(progress.range).toEqual({ from: "2026-11-02", to: "2026-11-02" });
-    expect(progress.rows[0].actual).toMatchObject({
-      billing: 79,
-      units: 8,
-      visitedCustomers: 1,
-    });
-    expect(progress.rows[1].actual).toMatchObject({ billing: 0, units: 0 });
-    expect(progress.rows[0].brandUnits).toEqual({ Sol: 8 });
-    expect(progress.rows[0].targets.billing).toBe(500);
-    await expect(
-      getSellerProgress("org", "2026-11-01", {
-        from: "2026-11-04",
-        to: "2026-11-02",
-      })
-    ).rejects.toThrow("Rango");
-    await expect(
-      getSellerProgress("org", "2026-11-01", {
-        from: "2026-10-31",
-        to: "2026-11-02",
-      })
-    ).rejects.toThrow("Rango");
   });
 
   it("mantiene el avance si falta la migración de objetivos", async () => {

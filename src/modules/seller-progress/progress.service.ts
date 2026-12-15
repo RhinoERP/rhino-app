@@ -28,7 +28,6 @@ import {
 const PAGE_SIZE = 1000;
 const MAX_ROWS = 100_000;
 const ID_BATCH = 200;
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 type Row = Record<string, unknown>;
 type ProgressMember = { id: string; name: string };
@@ -38,7 +37,6 @@ export type SellerProgressRow = {
   actual: KpiValues;
   targets: KpiValues;
   brands: Record<string, number>;
-  brandUnits: Record<string, number>;
   brandTargets: Record<string, number>;
 };
 export type SellerProgressSnapshot = {
@@ -50,7 +48,6 @@ export type SellerProgressSnapshot = {
   brands: string[];
   brandOptions: string[];
   rows: SellerProgressRow[];
-  range?: { from: string; to: string };
 };
 
 /** El paginado nunca debe presentar como completo un avance truncado. */
@@ -166,12 +163,6 @@ function netBilling(row: Row): number {
 function nextMonthOf(month: string): string {
   const next = new Date(`${month}T12:00:00Z`);
   next.setUTCMonth(next.getUTCMonth() + 1);
-  return next.toISOString().slice(0, 10);
-}
-
-function nextDay(date: string): string {
-  const next = new Date(`${date}T12:00:00Z`);
-  next.setUTCDate(next.getUTCDate() + 1);
   return next.toISOString().slice(0, 10);
 }
 
@@ -352,20 +343,15 @@ async function loadSoldLines({
   sales,
   saleRows,
   month,
-  range,
 }: {
   db: SupabaseClient;
   organizationId: string;
   sales: SaleFact[];
   saleRows: Row[];
   month: string;
-  range?: { from: string; to: string };
 }): Promise<SoldLine[]> {
   const current = sales.filter(
-    (sale) =>
-      isSoldOrder(sale) &&
-      sale.date.slice(0, 7) === month.slice(0, 7) &&
-      (!range || (sale.date >= range.from && sale.date <= range.to))
+    (sale) => isSoldOrder(sale) && sale.date.slice(0, 7) === month.slice(0, 7)
   );
   const soldIds = new Set(current.map((sale) => sale.id));
   const saleById = new Map(saleRows.map((row) => [String(row.id), row]));
@@ -453,7 +439,7 @@ async function firstCustomerSales(
   organizationId: string,
   sales: SaleFact[],
   until: string
-): Promise<Map<string, { month: string; sellerId: string; date: string }>> {
+): Promise<Map<string, { month: string; sellerId: string }>> {
   const customerIds = [
     ...new Set(
       sales
@@ -499,8 +485,7 @@ async function firstCustomerSales(
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: combines organization-scoped reads and monthly facts without sharing seller data
 export async function getSellerProgress(
   orgSlug: string,
-  requestedMonth?: string,
-  requestedRange?: { from: string; to: string }
+  requestedMonth?: string
 ): Promise<SellerProgressSnapshot> {
   const access = await getSalesAccessContext(orgSlug);
   if (
@@ -538,21 +523,6 @@ export async function getSellerProgress(
       : currentMonth;
   const until = nextMonthOf(month);
   const isAdmin = access.isOrganizationAdmin;
-  const range = isAdmin ? requestedRange : undefined;
-  if (range) {
-    const validDate = (date: string) =>
-      DATE_ONLY.test(date) &&
-      !Number.isNaN(Date.parse(`${date}T12:00:00Z`)) &&
-      new Date(`${date}T12:00:00Z`).toISOString().slice(0, 10) === date;
-    if (
-      !(validDate(range.from) && validDate(range.to)) ||
-      range.from.slice(0, 7) !== month.slice(0, 7) ||
-      range.to.slice(0, 7) !== month.slice(0, 7) ||
-      range.from > range.to
-    ) {
-      throw new Error("Rango de progreso inválido.");
-    }
-  }
   const [members, sales, visits, goalResult, settingsResult, productsResult] =
     await Promise.all([
       isAdmin
@@ -583,12 +553,10 @@ export async function getSellerProgress(
       pages((from, to) => {
         let query = db
           .from("commercial_visits")
-          .select(
-            "id, seller_id, customer_id, site_id, visit_date, checked_in_at"
-          )
+          .select("id, seller_id, customer_id, site_id, checked_in_at")
           .eq("organization_id", organization.id)
-          .gte("visit_date", range?.from ?? month)
-          .lt("visit_date", range ? nextDay(range.to) : until);
+          .gte("visit_date", month)
+          .lt("visit_date", until);
         if (!isAdmin) {
           query = query.eq("seller_id", access.userId);
         }
@@ -652,14 +620,13 @@ export async function getSellerProgress(
         ? String(row.arca_authorized_at)
         : null,
     }));
-  const progress = monthlySellerKpis(facts, month, range);
+  const progress = monthlySellerKpis(facts, month);
   const visitFacts: VisitFact[] = visits.map((visit) => ({
     id: String(visit.id),
     sellerId: String(visit.seller_id),
     customerId: String(visit.customer_id),
     siteId: visit.site_id ? String(visit.site_id) : null,
     checkedIn: Boolean(visit.checked_in_at),
-    date: String(visit.visit_date),
   }));
   const visitIds = visitFacts
     .filter((visit) => visit.checkedIn)
@@ -695,7 +662,6 @@ export async function getSellerProgress(
       sales: facts,
       saleRows: sales,
       month,
-      range,
     }),
     firstCustomerSales(
       db,
@@ -710,15 +676,8 @@ export async function getSellerProgress(
     visits: visitFacts,
     firstSales,
     month,
-    range,
   });
-  const sellingSites = sellingSitesBySeller(
-    visitFacts,
-    links,
-    range
-      ? facts.filter((sale) => sale.date >= range.from && sale.date <= range.to)
-      : facts
-  );
+  const sellingSites = sellingSitesBySeller(visitFacts, links, facts);
   const goalBySeller = new Map(
     goalResult.rows.map((goal) => [String(goal.seller_id), goal])
   );
@@ -751,12 +710,6 @@ export async function getSellerProgress(
           activity.get(id)?.brands[brand] ?? 0,
         ])
       ),
-      brandUnits: Object.fromEntries(
-        visibleBrands.map((brand) => [
-          brand,
-          activity.get(id)?.brandUnits[brand] ?? 0,
-        ])
-      ),
       brandTargets: Object.fromEntries(
         visibleBrands.map((brand) => [brand, storedBrandTargets[brand] ?? 0])
       ),
@@ -771,7 +724,6 @@ export async function getSellerProgress(
     brands: visibleBrands,
     brandOptions,
     rows,
-    range,
   };
 }
 

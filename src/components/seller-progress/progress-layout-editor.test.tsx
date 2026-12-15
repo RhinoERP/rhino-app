@@ -16,7 +16,6 @@ const preview: SellerProgressRow = {
   actual: { ...emptyKpis(), billing: 100, buyingCustomers: 2 },
   targets: emptyKpis(),
   brands: { Sol: 50 },
-  brandUnits: { Sol: 2 },
   brandTargets: { Sol: 100 },
 };
 
