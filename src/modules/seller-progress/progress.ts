@@ -48,6 +48,7 @@ export type VisitFact = {
   customerId: string;
   siteId: string | null;
   checkedIn: boolean;
+  date?: string;
 };
 
 export type VisitSaleLink = { visitId: string; saleId: string };
@@ -89,26 +90,32 @@ export function isIssuedInvoice(sale: SaleFact): boolean {
 }
 
 /** Fecha local de autorización ARCA; los comprobantes manuales usan la fecha de venta. */
-export function invoiceMonth(sale: SaleFact): string {
+export function invoiceDate(sale: SaleFact): string {
   if (sale.arcaStatus === "authorized" && sale.authorizedAt) {
     return new Intl.DateTimeFormat("en-CA", {
       timeZone: "America/Argentina/Buenos_Aires",
     })
       .format(new Date(sale.authorizedAt))
-      .slice(0, 7);
+      .slice(0, 10);
   }
-  return sale.date.slice(0, 7);
+  return sale.date.slice(0, 10);
 }
 
 /** La facturación puede caer en otro mes que la venta. */
 export function monthlySellerKpis(
   sales: SaleFact[],
-  month: string
+  month: string,
+  range?: { from: string; to: string }
 ): Map<string, KpiValues> {
   const result = new Map<string, KpiValues>();
   for (const sale of sales) {
     const kpis = result.get(sale.sellerId) ?? emptyKpis();
-    if (isIssuedInvoice(sale) && invoiceMonth(sale) === month.slice(0, 7)) {
+    const date = invoiceDate(sale);
+    if (
+      isIssuedInvoice(sale) &&
+      date.slice(0, 7) === month.slice(0, 7) &&
+      (!range || (date >= range.from && date <= range.to))
+    ) {
       kpis.billing += sale.amount;
     }
     result.set(sale.sellerId, kpis);
@@ -171,22 +178,37 @@ export function salesActivity({
   visits,
   firstSales,
   month,
+  range,
 }: {
   sales: SaleFact[];
   lines: SoldLine[];
   visits: VisitFact[];
-  firstSales: Map<string, { month: string; sellerId: string }>;
+  firstSales: Map<string, { month: string; sellerId: string; date?: string }>;
   month: string;
-}): Map<string, { metrics: KpiValues; brands: Record<string, number> }> {
+  range?: { from: string; to: string };
+}): Map<
+  string,
+  {
+    metrics: KpiValues;
+    brands: Record<string, number>;
+    brandUnits: Record<string, number>;
+  }
+> {
   const result = new Map<
     string,
-    { metrics: KpiValues; brands: Record<string, number> }
+    {
+      metrics: KpiValues;
+      brands: Record<string, number>;
+      brandUnits: Record<string, number>;
+    }
   >();
   const bySale = new Map(
     sales
       .filter(
         (sale) =>
-          isSoldOrder(sale) && sale.date.slice(0, 7) === month.slice(0, 7)
+          isSoldOrder(sale) &&
+          sale.date.slice(0, 7) === month.slice(0, 7) &&
+          (!range || (sale.date >= range.from && sale.date <= range.to))
       )
       .map((sale) => [sale.id, sale])
   );
@@ -198,6 +220,7 @@ export function salesActivity({
     const record = result.get(sale.sellerId) ?? {
       metrics: emptyKpis(),
       brands: {},
+      brandUnits: {},
     };
     if (sale.customerId) {
       const set = buyers.get(sale.sellerId) ?? new Set<string>();
@@ -206,7 +229,9 @@ export function salesActivity({
       const first = firstSales.get(sale.customerId);
       if (
         first?.month === month.slice(0, 7) &&
-        first.sellerId === sale.sellerId
+        first.sellerId === sale.sellerId &&
+        (!range ||
+          (first.date && first.date >= range.from && first.date <= range.to))
       ) {
         const newCustomers = newcomers.get(sale.sellerId) ?? new Set<string>();
         newCustomers.add(sale.customerId);
@@ -223,6 +248,7 @@ export function salesActivity({
     const record = result.get(sale.sellerId) ?? {
       metrics: emptyKpis(),
       brands: {},
+      brandUnits: {},
     };
     const quantity = Number.isFinite(line.quantity) ? line.quantity : 0;
     record.metrics.units += soldUnits(quantity, line.unit);
@@ -245,6 +271,8 @@ export function salesActivity({
     if (line.brand) {
       record.brands[line.brand] =
         (record.brands[line.brand] ?? 0) + line.subtotal;
+      record.brandUnits[line.brand] =
+        (record.brandUnits[line.brand] ?? 0) + soldUnits(quantity, line.unit);
     }
     result.set(sale.sellerId, record);
   }
@@ -266,7 +294,7 @@ export function salesActivity({
     if (!result.has(sellerId)) {
       const metrics = emptyKpis();
       metrics.visitedCustomers = customers.size;
-      result.set(sellerId, { metrics, brands: {} });
+      result.set(sellerId, { metrics, brands: {}, brandUnits: {} });
     }
   }
   return result;
