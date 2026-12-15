@@ -12,6 +12,9 @@ vi.mock("@/components/auth/permissions-provider", () => ({
       auth.permissions.includes(permission),
   }),
 }));
+vi.mock("@/modules/organizations/hooks/use-org-settings", () => ({
+  useOrgSettings: () => ({ data: { lot_cost_tracking_enabled: false } }),
+}));
 vi.mock("@/components/ui/sidebar", () => ({
   Sidebar: ({ children }: { children: ReactNode }) => <aside>{children}</aside>,
   SidebarHeader: ({ children }: { children: ReactNode }) => (

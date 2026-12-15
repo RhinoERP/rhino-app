@@ -36,6 +36,9 @@ export const organizationSettingsSchema = z.object({
   due_days_default: z.number().int().min(1).default(30),
   configurable_price_lists_enabled: z.boolean().default(false),
   case_units_enabled: z.boolean().default(false),
+  purchase_discounts_enabled: z.boolean().default(false),
+  post_invoice_discounts_include_taxes: z.boolean().default(false),
+  lot_cost_tracking_enabled: z.boolean().default(false),
   seller_reports_enabled: z.boolean().default(false),
   report_dashboard_hidden_widgets: z
     .array(z.enum(DASHBOARD_WIDGETS))
@@ -141,6 +144,9 @@ export const ORGANIZATION_SETTINGS_DEFAULTS: OrganizationSettingsData = {
   due_days_default: 30,
   configurable_price_lists_enabled: false,
   case_units_enabled: false,
+  purchase_discounts_enabled: false,
+  post_invoice_discounts_include_taxes: false,
+  lot_cost_tracking_enabled: false,
   seller_reports_enabled: false,
   report_dashboard_hidden_widgets: [],
   seller_progress_hidden_kpis: [],

@@ -6,6 +6,7 @@ import {
   EnvelopeSimpleIcon,
   FoldersIcon,
   LightningIcon,
+  PercentIcon,
   ReceiptIcon,
   ShoppingCartSimpleIcon,
   UserGearIcon,
@@ -69,6 +70,13 @@ export function ConfigurationQuickLinks({
       description: "Administra las categorías y subcategorías de tus productos",
       icon: FoldersIcon,
       href: `/org/${orgSlug}/configuracion/categorias`,
+    },
+    {
+      title: "Descuentos",
+      description:
+        "Configurá los descuentos de compra y la base del costo operativo",
+      icon: PercentIcon,
+      href: `/org/${orgSlug}/configuracion/descuentos`,
     },
     {
       title: "Contabilidad",

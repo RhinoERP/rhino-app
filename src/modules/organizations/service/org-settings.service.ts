@@ -8,7 +8,7 @@ import { getOrganizationBySlug } from "./organizations.service";
 export const OrgSettingsSchema = organizationSettingsSchema;
 export type OrgSettings = OrganizationSettingsData;
 
-export async function getOrgSettings(orgSlug: string): Promise<OrgSettings> {
+async function getOrgSettingsRecord(orgSlug: string) {
   const org = await getOrganizationBySlug(orgSlug);
 
   if (!org?.id) {
@@ -27,28 +27,32 @@ export async function getOrgSettings(orgSlug: string): Promise<OrgSettings> {
     throw new Error(`Error al obtener configuración: ${error.message}`);
   }
 
-  return OrgSettingsSchema.parse(data?.settings ?? {});
+  return { orgId: org.id, supabase, settings: data?.settings };
+}
+
+export async function getOrgSettings(orgSlug: string): Promise<OrgSettings> {
+  const { settings } = await getOrgSettingsRecord(orgSlug);
+  return OrgSettingsSchema.parse(settings ?? {});
 }
 
 export async function updateOrgSettings(
   orgSlug: string,
   patch: Partial<OrgSettings>
 ): Promise<OrgSettings> {
-  const org = await getOrganizationBySlug(orgSlug);
-
-  if (!org?.id) {
-    throw new Error("Organización no encontrada");
-  }
-
-  const current = await getOrgSettings(orgSlug);
+  const { orgId, supabase, settings } = await getOrgSettingsRecord(orgSlug);
+  const current = OrgSettingsSchema.parse(settings ?? {});
   const merged = OrgSettingsSchema.parse({ ...current, ...patch });
-
-  const supabase = await createClient();
 
   const { error } = await supabase.from("organization_settings").upsert(
     {
-      organization_id: org.id,
-      settings: merged,
+      organization_id: orgId,
+      // Other modules keep their own keys in this JSON column.
+      settings: {
+        ...(settings && typeof settings === "object" && !Array.isArray(settings)
+          ? settings
+          : {}),
+        ...merged,
+      },
       updated_at: new Date().toISOString(),
     },
     { onConflict: "organization_id" }

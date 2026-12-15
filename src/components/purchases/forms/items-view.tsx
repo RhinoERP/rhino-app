@@ -20,6 +20,7 @@ import type { PurchaseItem } from "@/hooks/use-purchase-form";
 import type { VariantMeta } from "@/hooks/use-variant-loader";
 import { truncateMoney } from "@/lib/decimal";
 import { formatCurrency } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { splitCaseUnitQuantity } from "@/modules/inventory/utils/case-units";
 import type { ProductWithPrice } from "@/modules/purchases/service/purchases.service";
 import type { ItemTaxInput } from "@/modules/taxes/item-tax-calculations";
@@ -29,6 +30,7 @@ import {
 } from "@/modules/taxes/item-tax-calculations";
 import type { Tax } from "@/modules/taxes/types";
 import { PurchaseItemTaxPicker } from "../shared/purchase-item-tax-picker";
+import { PurchaseLineDiscounts } from "../shared/purchase-line-discounts";
 
 function isWeightOrVolumeUnit(unit: string): boolean {
   return unit === "KG" || unit === "LT" || unit === "MT";
@@ -78,6 +80,7 @@ function formatMeasureValue(value: number, unitLabel: string): string {
 
 function VariantItemCard({
   item,
+  discountsEnabled,
   index,
   product,
   variantMeta,
@@ -88,6 +91,7 @@ function VariantItemCard({
   onUpdateDiscount,
 }: {
   item: PurchaseItem;
+  discountsEnabled: boolean;
   index: number;
   product: ProductWithPrice | undefined;
   variantMeta: VariantMeta | undefined;
@@ -102,6 +106,9 @@ function VariantItemCard({
   ) => void;
   onUpdateDiscount: (index: number, percent: number) => void;
 }) {
+  const hasItemizedDiscounts = discountsEnabled || item.list_unit_cost != null;
+  const showDiscount =
+    !hasItemizedDiscounts || (item.discount_percent ?? 0) > 0;
   const handleUnitCostChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = Number.parseFloat(e.target.value);
     if (!Number.isNaN(value)) {
@@ -182,33 +189,47 @@ function VariantItemCard({
       <div className="flex flex-wrap items-center justify-end gap-5">
         <div className="flex flex-col gap-1">
           <span className="text-muted-foreground text-xs">Precio</span>
-          <div className="flex items-center gap-1">
-            <span className="text-sm">$</span>
-            <Input
-              className="h-8 w-20"
-              min={0}
-              onChange={handleUnitCostChange}
-              placeholder="0.00"
-              step="0.01"
-              type="number"
-              value={item.unit_cost || ""}
-            />
-          </div>
+          {item.list_unit_cost != null ? (
+            <p className="text-sm">
+              {formatCurrency(item.unit_cost, currency)}
+            </p>
+          ) : (
+            <div className="flex items-center gap-1">
+              <span className="text-sm">$</span>
+              <Input
+                className="h-8 w-20"
+                min={0}
+                onChange={handleUnitCostChange}
+                placeholder="0.00"
+                step="0.01"
+                type="number"
+                value={item.unit_cost || ""}
+              />
+            </div>
+          )}
         </div>
 
-        <div className="flex flex-col gap-1">
-          <span className="text-muted-foreground text-xs">Descuento %</span>
-          <Input
-            className="h-8 w-20"
-            inputMode="decimal"
-            max={100}
-            min={0}
-            onChange={handleDiscountChange}
-            step="0.01"
-            type="number"
-            value={discountValue}
-          />
-        </div>
+        {showDiscount && (
+          <div className="flex flex-col gap-1">
+            <span className="text-muted-foreground text-xs">
+              {hasItemizedDiscounts ? "Descuento adicional" : "Descuento %"}
+            </span>
+            {hasItemizedDiscounts ? (
+              <p className="text-sm">{item.discount_percent}%</p>
+            ) : (
+              <Input
+                className="h-8 w-20"
+                inputMode="decimal"
+                max={100}
+                min={0}
+                onChange={handleDiscountChange}
+                step="0.01"
+                type="number"
+                value={discountValue}
+              />
+            )}
+          </div>
+        )}
 
         <div className="flex flex-col items-start gap-1">
           <span className="text-muted-foreground text-xs">Subtotal</span>
@@ -224,6 +245,7 @@ function VariantItemCard({
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The row supports legacy, measured and case-based quantity and price controls.
 function NonVariantItemRow({
   item,
+  discountsEnabled,
   index,
   product,
   currency = "ARS",
@@ -234,6 +256,7 @@ function NonVariantItemRow({
   onUpdateDiscount,
 }: {
   item: PurchaseItem;
+  discountsEnabled: boolean;
   index: number;
   product: ProductWithPrice | undefined;
   currency?: string;
@@ -243,6 +266,9 @@ function NonVariantItemRow({
   onUpdatePricePerKg: (index: number, price: number) => void;
   onUpdateDiscount: (index: number, percent: number) => void;
 }) {
+  const hasItemizedDiscounts = discountsEnabled || item.list_unit_cost != null;
+  const showDiscount =
+    !hasItemizedDiscounts || (item.discount_percent ?? 0) > 0;
   const unitOfMeasure = getUnitOfMeasure(item.unit_of_measure);
   const unitLabel = getUnitLabelName(unitOfMeasure);
   const unitsPerBox = item.units_per_box ?? product?.units_per_box ?? null;
@@ -301,18 +327,28 @@ function NonVariantItemRow({
   const qtyValue = getEmptyOrValue(item.quantity);
   const discountValue = getEmptyOrValue(item.discount_percent);
   let priceControl: React.ReactNode;
-  if (isCaseProduct && unitsPerBox) {
+  if (item.list_unit_cost != null) {
+    let price = item.unit_cost;
+    if (isCaseProduct && unitsPerBox) {
+      price = truncateMoney(item.unit_cost * unitsPerBox);
+    } else if (itemIsWeightOrVolume && item.weight_per_unit) {
+      price = item.price_per_kg ?? item.unit_cost;
+    }
+    priceControl = <p className="text-sm">{formatCurrency(price, currency)}</p>;
+  } else if (isCaseProduct && unitsPerBox) {
     priceControl = (
       <div className="flex items-center gap-1">
         <span className="text-sm">$</span>
         <Input
-          className="h-8 w-20"
+          className="h-8 w-full"
           min={0}
           onChange={handleNumericChange("unitCost")}
           placeholder="0.00"
           step="0.01"
           type="number"
-          value={item.unit_cost ? item.unit_cost * unitsPerBox : ""}
+          value={
+            item.unit_cost ? truncateMoney(item.unit_cost * unitsPerBox) : ""
+          }
         />
       </div>
     );
@@ -350,8 +386,30 @@ function NonVariantItemRow({
 
   return (
     <div className="px-4 py-3" key={`${item.product_id}-${index}`}>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_80px_100px_100px_80px_120px_auto] sm:items-center">
-        <div className="min-w-0">
+      <div
+        className={cn(
+          "grid gap-3",
+          isCaseProduct && "grid-cols-2 items-end sm:grid-cols-3",
+          isCaseProduct &&
+            (showDiscount
+              ? "xl:grid-cols-[minmax(160px,1.4fr)_minmax(110px,1fr)_minmax(80px,0.7fr)_minmax(120px,1fr)_auto]"
+              : "xl:grid-cols-[minmax(160px,1.4fr)_minmax(110px,1fr)_minmax(120px,1fr)_auto]"),
+          !isCaseProduct && "sm:items-center",
+          !isCaseProduct &&
+            (showDiscount
+              ? "sm:grid-cols-[minmax(0,2fr)_80px_100px_100px_80px_120px_auto]"
+              : "sm:grid-cols-[minmax(0,2fr)_80px_100px_100px_120px_auto]")
+        )}
+      >
+        <div
+          className={cn(
+            "min-w-0",
+            isCaseProduct &&
+              (showDiscount
+                ? "col-span-2 sm:col-span-3 xl:col-span-5"
+                : "col-span-2 sm:col-span-3 xl:col-span-4")
+          )}
+        >
           <div className="flex flex-wrap items-center gap-2">
             <p className="font-medium">{item.product_name}</p>
             {product?.brand ? (
@@ -362,20 +420,23 @@ function NonVariantItemRow({
           </div>
           <p className="text-muted-foreground text-sm">
             SKU {product?.sku ?? "N/A"}
+            {isCaseProduct ? ` · ${unitsPerBox} unidades por caja` : ""}
           </p>
         </div>
 
-        <div className="flex flex-col gap-1">
+        <div
+          className={cn(
+            "flex flex-col gap-1",
+            isCaseProduct && "col-span-2 sm:col-span-1"
+          )}
+        >
           {isCaseProduct && caseQuantity ? (
-            <>
-              <span className="text-muted-foreground text-xs">Cantidad</span>
-              <CaseUnitQuantityFields
-                compact
-                onChange={(quantity) => onUpdateQuantity(index, quantity)}
-                totalUnits={item.quantity}
-                unitsPerBox={unitsPerBox ?? 0}
-              />
-            </>
+            <CaseUnitQuantityFields
+              compact
+              onChange={(quantity) => onUpdateQuantity(index, quantity)}
+              totalUnits={item.quantity}
+              unitsPerBox={unitsPerBox ?? 0}
+            />
           ) : (
             <>
               <span className="text-muted-foreground text-xs">Cantidad</span>
@@ -393,10 +454,14 @@ function NonVariantItemRow({
           )}
         </div>
 
-        <div className="flex flex-col gap-1">
-          <span className="text-muted-foreground text-xs">{measureLabel}</span>
-          <span className="text-sm">{measureDisplay}</span>
-        </div>
+        {!isCaseProduct && (
+          <div className="flex flex-col gap-1">
+            <span className="text-muted-foreground text-xs">
+              {measureLabel}
+            </span>
+            <span className="text-sm">{measureDisplay}</span>
+          </div>
+        )}
 
         <div className="flex flex-col gap-1">
           <span className="text-muted-foreground text-xs">
@@ -405,19 +470,27 @@ function NonVariantItemRow({
           {priceControl}
         </div>
 
-        <div className="flex flex-col gap-1">
-          <span className="text-muted-foreground text-xs">Descuento %</span>
-          <Input
-            className="h-8 w-full"
-            inputMode="decimal"
-            max={100}
-            min={0}
-            onChange={handleNumericChange("discount")}
-            step="0.01"
-            type="number"
-            value={discountValue}
-          />
-        </div>
+        {showDiscount && (
+          <div className="flex flex-col gap-1">
+            <span className="text-muted-foreground text-xs">
+              {hasItemizedDiscounts ? "Descuento adicional" : "Descuento %"}
+            </span>
+            {hasItemizedDiscounts ? (
+              <p className="text-sm">{item.discount_percent}%</p>
+            ) : (
+              <Input
+                className="h-8 w-full"
+                inputMode="decimal"
+                max={100}
+                min={0}
+                onChange={handleNumericChange("discount")}
+                step="0.01"
+                type="number"
+                value={discountValue}
+              />
+            )}
+          </div>
+        )}
 
         <div className="flex flex-col items-start gap-1 sm:items-end">
           <span className="text-muted-foreground text-xs">Subtotal</span>
@@ -451,6 +524,8 @@ function NonVariantItemRow({
 }
 
 type RenderItemProps = {
+  discountsEnabled: boolean;
+  netAmount: number;
   item: PurchaseItem;
   index: number;
   products: ProductWithPrice[];
@@ -485,6 +560,8 @@ function renderPurchaseItem(props: RenderItemProps) {
     fallbackTaxes,
     taxes,
     calculatedTaxes,
+    discountsEnabled,
+    netAmount,
     onUpdateItem,
     onRemoveItem,
     handleUpdateDiscount,
@@ -502,6 +579,7 @@ function renderPurchaseItem(props: RenderItemProps) {
       <div key={`${item.product_id}-${index}`}>
         <VariantItemCard
           currency={currency}
+          discountsEnabled={discountsEnabled}
           index={index}
           item={item}
           key={`${item.product_id}-${index}`}
@@ -513,6 +591,21 @@ function renderPurchaseItem(props: RenderItemProps) {
           variantMeta={variantMetaMap[item.product_id]}
         />
         <div className="px-4 pb-3">
+          {discountsEnabled && (
+            <PurchaseLineDiscounts
+              currency={currency}
+              editable
+              item={item}
+              netAmount={netAmount}
+              onChange={(details) =>
+                onUpdateItem(index, { ...item, ...details })
+              }
+              taxAmount={calculatedTaxes.reduce(
+                (sum, tax) => sum + tax.taxAmount,
+                0
+              )}
+            />
+          )}
           <PurchaseItemTaxPicker
             availableTaxes={taxes}
             calculatedTaxes={calculatedTaxes}
@@ -533,6 +626,7 @@ function renderPurchaseItem(props: RenderItemProps) {
     <div key={`${item.product_id}-${index}`}>
       <NonVariantItemRow
         currency={currency}
+        discountsEnabled={discountsEnabled}
         index={index}
         item={item}
         key={`${item.product_id}-${index}`}
@@ -544,6 +638,19 @@ function renderPurchaseItem(props: RenderItemProps) {
         product={product}
       />
       <div className="px-4 pb-3">
+        {discountsEnabled && (
+          <PurchaseLineDiscounts
+            currency={currency}
+            editable
+            item={item}
+            netAmount={netAmount}
+            onChange={(details) => onUpdateItem(index, { ...item, ...details })}
+            taxAmount={calculatedTaxes.reduce(
+              (sum, tax) => sum + tax.taxAmount,
+              0
+            )}
+          />
+        )}
         <PurchaseItemTaxPicker
           availableTaxes={taxes}
           calculatedTaxes={calculatedTaxes}
@@ -561,6 +668,7 @@ function renderPurchaseItem(props: RenderItemProps) {
 }
 
 type ItemsViewProps = {
+  discountsEnabled?: boolean;
   items: PurchaseItem[];
   products: ProductWithPrice[];
   currency?: string;
@@ -584,6 +692,7 @@ type ItemsViewProps = {
 };
 
 export function ItemsView({
+  discountsEnabled = false,
   items,
   products,
   currency = "ARS",
@@ -637,6 +746,8 @@ export function ItemsView({
       <div className="divide-y">
         {items.map((item, index) =>
           renderPurchaseItem({
+            discountsEnabled,
+            netAmount: plan.lineBases.get(`item-${index}`) ?? item.subtotal,
             item,
             index,
             products,
