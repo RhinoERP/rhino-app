@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { usePermissions } from "@/components/auth/permissions-provider";
 import { AddProductDialog } from "@/components/products/add-product-dialog";
+import { ProductVisibilityControl } from "@/components/products/product-visibility-control";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -198,7 +199,13 @@ export function ProductInfoCard({
             ) : null}
           </CardHeader>
           <CardContent className="space-y-6">
+            {canManageInventory && can("inventory.invisible") && (
+              <ProductVisibilityControl orgSlug={orgSlug} product={product} />
+            )}
             <div className="flex flex-wrap items-center justify-between gap-3">
+              {product.is_invisible && (
+                <Badge variant="outline">Invisible</Badge>
+              )}
               {canManageInventory ? (
                 <button
                   className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"

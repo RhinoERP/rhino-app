@@ -59,13 +59,19 @@ const saleItems = [
   quantity: 1,
   unit_quantity: 1,
   subtotal: 100,
-  product: {
-    id: `product-${index + 1}`,
-    name: `Producto ${index + 1}`,
-    unit_of_measure: "UN",
-    supplier_id: supplierId,
-    supplier: { id: supplierId, name: supplierName },
-  },
+  product_name_snapshot: `Producto ${index + 1}`,
+  product_unit_snapshot: "UN",
+  product_supplier_id_snapshot: supplierId,
+  product:
+    index === 3
+      ? null
+      : {
+          id: `product-${index + 1}`,
+          name: `Producto ${index + 1}`,
+          unit_of_measure: "UN",
+          supplier_id: supplierId,
+          supplier: { id: supplierId, name: supplierName },
+        },
 }));
 
 describe("proveedores de cuentas por cobrar", () => {
@@ -115,8 +121,8 @@ describe("proveedores de cuentas por cobrar", () => {
             const matching = saleItems.filter(
               (item) =>
                 filters.sales_order_id?.includes(item.sales_order_id) &&
-                filters["product.supplier_id"]?.includes(
-                  item.product.supplier_id
+                filters.product_supplier_id_snapshot?.includes(
+                  item.product_supplier_id_snapshot
                 )
             );
             return Promise.resolve({
@@ -133,6 +139,8 @@ describe("proveedores de cuentas por cobrar", () => {
               data = saleItems.filter((item) =>
                 filters.sales_order_id?.includes(item.sales_order_id)
               );
+            } else if (table === "suppliers") {
+              data = [{ id: "supplier-b", name: "B" }];
             }
             resolve({ data, error: null });
           },
@@ -153,7 +161,9 @@ describe("proveedores de cuentas por cobrar", () => {
       supplierIds: ["supplier-b"],
     });
 
-    expect(supplierQueries[0]?.["product.supplier_id"]).toEqual(["supplier-b"]);
+    expect(supplierQueries[0]?.product_supplier_id_snapshot).toEqual([
+      "supplier-b",
+    ]);
     expect(first.totalCount).toBe(2);
     expect(first.data.map((account) => account.id)).toEqual(["account-2"]);
     expect(first.data[0].suppliers?.map((supplier) => supplier.id)).toEqual([
@@ -164,6 +174,7 @@ describe("proveedores de cuentas por cobrar", () => {
     expect(second.totalCount).toBe(2);
     expect(second.data.map((account) => account.id)).toEqual(["account-3"]);
     expect(receivableSupplierLabel(second.data[0].suppliers)).toBe("B");
+    expect(second.data[0].items?.[0]?.productName).toBe("Producto 4");
     expect(receivableSupplierLabel([])).toBe("—");
   });
 });
