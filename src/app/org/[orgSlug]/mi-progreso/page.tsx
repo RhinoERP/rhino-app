@@ -10,12 +10,16 @@ export default async function MyProgressPage({
   searchParams,
 }: {
   params: Promise<{ orgSlug: string }>;
-  searchParams: Promise<{ mes?: string }>;
+  searchParams: Promise<{ mes?: string; desde?: string; hasta?: string }>;
 }) {
   const { orgSlug } = await params;
-  const { mes } = await searchParams;
+  const { mes, desde, hasta } = await searchParams;
   try {
-    const snapshot = await getSellerProgress(orgSlug, mes);
+    const snapshot = await getSellerProgress(
+      orgSlug,
+      mes,
+      desde || hasta ? { from: desde ?? "", to: hasta ?? "" } : undefined
+    );
     return <ProgressPage orgSlug={orgSlug} snapshot={snapshot} />;
   } catch (error) {
     if (error instanceof SellerProgressAccessError) {
