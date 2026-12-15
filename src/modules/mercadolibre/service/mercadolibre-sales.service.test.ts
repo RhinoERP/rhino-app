@@ -151,6 +151,19 @@ describe("Meli server confirmation replays", () => {
       error: null,
     });
     expect(await previewMercadoLibreSale(input)).toMatchObject({ total: 121 });
+    const chargedInput = {
+      ...input,
+      shippingAmount: 20,
+      globalDiscountAmount: 10,
+    };
+    const chargedPreview = await previewMercadoLibreSale(chargedInput);
+    expect(chargedPreview).toMatchObject({
+      total: 133.1,
+      productsSubtotal: 100,
+      shippingAmount: 20,
+      globalDiscount: 10,
+    });
+    expect(chargedPreview.taxes).toHaveLength(2);
     expect(mocks.rpc).not.toHaveBeenCalled();
     expect(await createMercadoLibreSale(input)).toEqual({
       saleId: "sale",
@@ -173,6 +186,13 @@ describe("Meli server confirmation replays", () => {
       createMercadoLibreSale({ ...input, expectedTotal: 120 })
     ).rejects.toThrow("Cambió el total");
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    await createMercadoLibreSale(chargedInput);
+    expect(mocks.rpc.mock.calls[1][1].p_payload).toMatchObject({
+      shipping_amount: 20,
+      global_discount_amount: 10,
+      total_amount: 133.1,
+      shipping_taxes: [expect.objectContaining({ rate: 21 })],
+    });
   });
   it("reconciles a lost response without reloading prices, taxes or depleted lots", async () => {
     expect(await createMercadoLibreSale(input)).toEqual({
@@ -206,6 +226,14 @@ describe("Meli server confirmation replays", () => {
       items: [{ ...input.items[0], unitPrice: 101 }],
     });
     expect(mocks.rpc.mock.calls[2][1].p_payload.input_fingerprint).not.toBe(
+      first
+    );
+    await createMercadoLibreSale({ ...input, shippingAmount: 10 });
+    expect(mocks.rpc.mock.calls[3][1].p_payload.input_fingerprint).not.toBe(
+      first
+    );
+    await createMercadoLibreSale({ ...input, globalDiscountAmount: 10 });
+    expect(mocks.rpc.mock.calls[4][1].p_payload.input_fingerprint).not.toBe(
       first
     );
   });

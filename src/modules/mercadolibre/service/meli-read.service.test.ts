@@ -169,6 +169,7 @@ describe("Meli scoped readers", () => {
     });
     const result = await getMeliSale("org", saleId);
     expect(result?.receiver).toEqual(receiver);
+    expect(result?.shippingAmount).toBe(0);
     expect(mocks.eq).toHaveBeenCalledWith("organization_id", "org");
     expect(mocks.eq).toHaveBeenCalledWith("sales_channel", "MERCADO_LIBRE");
     expect(mocks.eq).toHaveBeenCalledWith("id", saleId);
@@ -181,6 +182,21 @@ describe("Meli scoped readers", () => {
     mocks.ensure.mockRejectedValueOnce(new Error("Sin acceso"));
     await expect(listMeliSales("org")).rejects.toThrow("Sin acceso");
     expect(mocks.admin).not.toHaveBeenCalled();
+  });
+  it("reads shipping from the frozen commercial snapshot", async () => {
+    resultsFor({
+      sales_orders: {
+        id: saleId,
+        warehouse_id: warehouseId,
+        fiscal_receiver_snapshot: receiver,
+        commercial_snapshot: {
+          meli_charges: { version: 1, shipping_amount: 990 },
+        },
+        items: [],
+        taxes: [],
+      },
+    });
+    expect((await getMeliSale("org", saleId))?.shippingAmount).toBe(990);
   });
   it("uses the configured warehouse, not a MELI SKU prefix", async () => {
     const productId = "product";

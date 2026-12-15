@@ -540,6 +540,9 @@ export function MeliSaleForm({
     values: ValidatedMeliSale;
     total: number;
     tax: number;
+    productsSubtotal: number;
+    shippingAmount: number;
+    discountAmount: number;
   } | null>(null);
   const [attempted, setAttempted] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -570,7 +573,8 @@ export function MeliSaleForm({
       currency: "ARS",
       commercialExchangeRate: null,
       observations: "",
-      globalDiscountPercentage: 0,
+      shippingAmount: 0,
+      globalDiscountAmount: 0,
       taxIds: setup.defaultTaxIds,
       items: [],
     },
@@ -603,6 +607,9 @@ export function MeliSaleForm({
             values: { ...values, expectedTotal: result.data.total },
             total: result.data.total,
             tax: sumMeliMoney(result.data.taxes.map((tax) => tax.amount)),
+            productsSubtotal: result.data.productsSubtotal,
+            shippingAmount: result.data.shippingAmount,
+            discountAmount: result.data.globalDiscount,
           });
         } catch {
           setError(
@@ -761,17 +768,35 @@ export function MeliSaleForm({
               <p className="text-sm">ARS — precios de Venta Directa</p>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="meli-discount">Descuento global (%)</Label>
+              <Label htmlFor="meli-shipping">Costo de envío neto (ARS)</Label>
               <Input
-                id="meli-discount"
-                max="100"
+                id="meli-shipping"
                 min="0"
                 step="0.01"
                 type="number"
-                {...form.register("globalDiscountPercentage", {
-                  valueAsNumber: true,
+                {...form.register("shippingAmount", {
+                  setValueAs: (value) => (value === "" ? 0 : Number(value)),
                 })}
               />
+              <p className="text-muted-foreground text-xs">
+                Importe antes de impuestos. Usa el IVA de los productos.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="meli-discount">Descuento global neto (ARS)</Label>
+              <Input
+                id="meli-discount"
+                min="0"
+                step="0.01"
+                type="number"
+                {...form.register("globalDiscountAmount", {
+                  setValueAs: (value) => (value === "" ? 0 : Number(value)),
+                })}
+              />
+              <p className="text-muted-foreground text-xs">
+                Monto fijo que se resta a productos más envío antes de
+                impuestos.
+              </p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="meli-observations">Observaciones</Label>
@@ -824,6 +849,21 @@ export function MeliSaleForm({
       {preview ? (
         <Card>
           <CardContent className="space-y-3 pt-5">
+            <p>
+              Productos (neto):{" "}
+              {formatCurrency(
+                preview.productsSubtotal,
+                preview.values.currency
+              )}
+            </p>
+            <p>
+              Costo de envío (neto):{" "}
+              {formatCurrency(preview.shippingAmount, preview.values.currency)}
+            </p>
+            <p>
+              Descuento global (neto): −
+              {formatCurrency(preview.discountAmount, preview.values.currency)}
+            </p>
             <p>
               Impuestos: {formatCurrency(preview.tax, preview.values.currency)}
             </p>
