@@ -2,6 +2,7 @@ import { CreateCreditNoteDialog } from "@/components/credit-notes/create-credit-
 import { CreditNotesMetrics } from "@/components/credit-notes/credit-notes-metrics";
 import { PurchaseTargetCreditNoteDialog } from "@/components/credit-notes/purchase-target-credit-note-dialog";
 import { parseSearchParams } from "@/lib/parse-search-params";
+import { getCreditNoteReasonOptions } from "@/modules/credit-notes/service/credit-note-reasons.service";
 import {
   getCreditNoteMetrics,
   getCreditNotesPaginated,
@@ -40,23 +41,32 @@ export default async function CreditNotesPage({
   const status = sp.status || undefined;
   const customerId = sp.cliente || undefined;
 
-  const [paginated, metrics, sales, accessContext, org, customers, suppliers] =
-    await Promise.all([
-      getCreditNotesPaginated(orgSlug, {
-        page,
-        pageSize,
-        sort,
-        search,
-        status,
-        customerId,
-      }),
-      getCreditNoteMetrics(orgSlug),
-      getSalesOrdersByOrgSlug(orgSlug),
-      getSalesAccessContext(orgSlug),
-      getOrganizationBySlug(orgSlug),
-      getCustomersByOrgSlug(orgSlug),
-      getSuppliersByOrgSlug(orgSlug),
-    ]);
+  const [
+    paginated,
+    metrics,
+    sales,
+    accessContext,
+    org,
+    customers,
+    suppliers,
+    reasonOptions,
+  ] = await Promise.all([
+    getCreditNotesPaginated(orgSlug, {
+      page,
+      pageSize,
+      sort,
+      search,
+      status,
+      customerId,
+    }),
+    getCreditNoteMetrics(orgSlug),
+    getSalesOrdersByOrgSlug(orgSlug),
+    getSalesAccessContext(orgSlug),
+    getOrganizationBySlug(orgSlug),
+    getCustomersByOrgSlug(orgSlug),
+    getSuppliersByOrgSlug(orgSlug),
+    getCreditNoteReasonOptions(),
+  ]);
 
   const pageCount = Math.max(1, Math.ceil(paginated.totalCount / pageSize));
 
@@ -79,6 +89,7 @@ export default async function CreditNotesPage({
             <CreateCreditNoteDialog
               customers={customers}
               orgSlug={orgSlug}
+              reasonOptions={reasonOptions}
               sales={sales}
               supplierDifferentiatedCredits={
                 org?.supplier_differentiated_credits ?? false

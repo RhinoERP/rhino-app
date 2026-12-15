@@ -94,7 +94,7 @@ export function MembersDataTable({
     <div className="space-y-4">
       <DataTable table={table}>
         <DataTableToolbar
-          globalFilterPlaceholder="Buscar por nombre o email..."
+          globalFilterPlaceholder="Buscar por nombre, email o alias..."
           showViewOptions={false}
           table={table}
         >

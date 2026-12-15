@@ -22,9 +22,11 @@ import Link from "next/link";
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDateOnly } from "@/lib/format";
+import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
 import { INVOICE_TYPE_LABELS } from "@/modules/sales/invoice-type-utils";
 import type { SalesOrderWithCustomer } from "@/modules/sales/service/sales.service";
 import type { InvoiceType, SalesOrderStatus } from "@/modules/sales/types";
+import { CommercialReviewBadge } from "../shared/commercial-review-badge";
 import { getSaleSupplierDisplayName } from "../shared/sales-filter-options";
 import { createSalesActionsColumn } from "./sale-columns-shared";
 
@@ -76,6 +78,37 @@ export function getCustomerDisplayName(sale: SalesOrderWithCustomer): string {
     sale.customer?.fantasy_name ||
     sale.customer?.business_name ||
     "Cliente desconocido"
+  );
+}
+
+function SaleStatusCell({
+  sale,
+  orgSlug,
+}: {
+  sale: SalesOrderWithCustomer;
+  orgSlug: string;
+}) {
+  const { data: settings } = useOrgSettings(orgSlug);
+  const statusInfo = statusLabels[sale.status];
+  const Icon = statusInfo.icon;
+  const reviewEnabled =
+    settings?.commercial_sale_review_enabled && sale.status === "CONFIRMED";
+  return (
+    <div className="flex flex-wrap gap-1">
+      <Badge className="gap-1.5 rounded-full" variant="outline">
+        <Icon
+          className={`h-3.5 w-3.5 ${statusInfo.iconColor}`}
+          weight="duotone"
+        />
+        {statusInfo.label}
+      </Badge>
+      {reviewEnabled ? (
+        <CommercialReviewBadge
+          approved={Boolean(sale.commercial_approved_at)}
+          compact
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -507,21 +540,9 @@ export function createSalesColumns({
       header: ({ column }) => (
         <DataTableColumnHeader column={column} label="Estado" />
       ),
-      cell: ({ row }) => {
-        const status = row.original.status as SalesOrderStatus;
-        const statusInfo = statusLabels[status];
-        const Icon = statusInfo.icon;
-
-        return (
-          <Badge className="gap-1.5 rounded-full" variant="outline">
-            <Icon
-              className={`h-3.5 w-3.5 ${statusInfo.iconColor}`}
-              weight="duotone"
-            />
-            {statusInfo.label}
-          </Badge>
-        );
-      },
+      cell: ({ row }) => (
+        <SaleStatusCell orgSlug={orgSlug} sale={row.original} />
+      ),
       meta: includeStatusFilter
         ? {
             label: "Estado",

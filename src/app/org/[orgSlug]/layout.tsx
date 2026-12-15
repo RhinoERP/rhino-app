@@ -11,7 +11,9 @@ import { OfflineLifecycle } from "@/components/offline/offline-lifecycle";
 import { OfflineSalesRefresh } from "@/components/offline/offline-sales-refresh";
 import { PwaInstallBanner } from "@/components/pwa/pwa-install-banner";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { createAdminClient } from "@/lib/supabase/admin-client";
 import { getOrganizationLayoutData } from "@/modules/organizations/service/organizations.service";
+import { organizationSettingsSchema } from "@/modules/organizations/types/organization-settings";
 
 type OrganizationLayoutProps = {
   children: React.ReactNode;
@@ -41,6 +43,14 @@ async function OrganizationLayoutContent({
   }
 
   const { permissions, user, organizations, currentOrganization } = layoutData;
+  const { data: settingsRow } = await createAdminClient()
+    .from("organization_settings")
+    .select("settings")
+    .eq("organization_id", currentOrganization.id)
+    .maybeSingle();
+  const sellerReportsEnabled =
+    organizationSettingsSchema.safeParse(settingsRow?.settings ?? {}).data
+      ?.seller_reports_enabled === true;
   const ownerUserId = String(user?.sub ?? "");
 
   return (
@@ -58,6 +68,7 @@ async function OrganizationLayoutContent({
         <AppSidebar
           organizations={organizations}
           orgSlug={orgSlug}
+          sellerReportsEnabled={sellerReportsEnabled}
           user={{
             email: user?.email as string | undefined,
             name: user?.user_metadata?.full_name as string | undefined,

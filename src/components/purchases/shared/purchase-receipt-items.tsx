@@ -5,15 +5,13 @@ import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { CalendarIcon } from "lucide-react";
 import { useEffect } from "react";
-import {
-  type Control,
-  Controller,
-  type FieldArrayWithId,
-  type UseFormSetValue,
-  type UseFormWatch,
-  useFieldArray,
-  useWatch,
+import type {
+  Control,
+  FieldArrayWithId,
+  UseFormSetValue,
+  UseFormWatch,
 } from "react-hook-form";
+import { Controller, useFieldArray, useWatch } from "react-hook-form";
 import { CaseUnitQuantityFields } from "@/components/products/case-unit-quantity-fields";
 import { VariantStockMatrix } from "@/components/products/variant-stock-matrix";
 import { Badge } from "@/components/ui/badge";

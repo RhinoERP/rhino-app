@@ -34,6 +34,11 @@ import {
   SidebarFooter,
   SidebarHeader,
 } from "@/components/ui/sidebar";
+import { getCollectionsSectionsAccess } from "@/modules/collections/utils/sections-access";
+import {
+  MELI_PAYMENT_READ_PERMISSIONS,
+  MELI_READ_PERMISSIONS,
+} from "@/modules/mercadolibre/permissions";
 import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
 import type { Organization } from "@/modules/organizations/types";
 import {
@@ -56,6 +61,7 @@ type AppSidebarProps = {
     avatar?: string;
   } | null;
   organizations: Organization[];
+  sellerReportsEnabled?: boolean;
 };
 
 type NavItem = {
@@ -65,6 +71,7 @@ type NavItem = {
   requiredPermission?: string | string[];
   module?: OrganizationModule;
   requiresSalesAdvances?: boolean;
+  requiresCollectionsAccess?: boolean;
   requiresProductionDisabledOrMercadoLibre?: boolean;
   comingSoon?: boolean;
   wrapLabel?: boolean;
@@ -83,6 +90,22 @@ function isNavItemAvailable(
   if (item.module && !isOrganizationModuleEnabled(organization, item.module)) {
     return false;
   }
+  if (item.requiresCollectionsAccess) {
+    if (!organization) {
+      return false;
+    }
+    const sections = getCollectionsSectionsAccess(
+      organization,
+      [
+        "organization.admin",
+        ...READ_PERMISSIONS.collections,
+        ...MELI_PAYMENT_READ_PERMISSIONS,
+      ].filter((permission) => can(permission))
+    );
+    if (!(sections.currentAccounts || sections.mercadoLibre)) {
+      return false;
+    }
+  }
   if (
     item.requiresSalesAdvances &&
     organization?.sales_advances_enabled === false
@@ -92,14 +115,19 @@ function isNavItemAvailable(
   if (
     item.requiresProductionDisabledOrMercadoLibre &&
     isOrganizationModuleEnabled(organization, "production") &&
-    !can("mercadolibre.access")
+    !MELI_READ_PERMISSIONS.some((permission) => can(permission))
   ) {
     return false;
   }
   return true;
 }
 
-export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
+export function AppSidebar({
+  orgSlug,
+  user,
+  organizations,
+  sellerReportsEnabled = false,
+}: AppSidebarProps) {
   const { can } = usePermissions();
   const isAdmin = can("organization.admin");
   const canReadCosts =
@@ -121,7 +149,11 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
           title: "Cobranzas",
           url: `/org/${orgSlug}/cobranzas`,
           icon: <HandCoinsIcon weight="duotone" />,
-          requiredPermission: ["collections.read", "collections.read.all"],
+          requiredPermission: [
+            ...READ_PERMISSIONS.collections,
+            ...MELI_PAYMENT_READ_PERMISSIONS,
+          ],
+          requiresCollectionsAccess: true,
         },
         {
           title: "Finanzas",
@@ -138,7 +170,16 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
           title: "Reportes",
           url: `/org/${orgSlug}/reportes`,
           icon: <ChartBarIcon weight="duotone" />,
-          requiredPermission: ["organization.admin", "reports.manage"],
+          requiredPermission: sellerReportsEnabled
+            ? [
+                "organization.admin",
+                "reports.manage",
+                "sales.read",
+                "sales.read.all",
+                "sales.manage",
+                "sales.manage.all",
+              ]
+            : ["organization.admin", "reports.manage"],
         },
         {
           title: "Progreso comercial",
@@ -190,6 +231,7 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
             "sales.read.all",
             "sales.manage",
             "sales.manage.all",
+            "sales.commercial.approve",
           ],
           module: "wholesale",
         },
@@ -319,6 +361,8 @@ export function AppSidebar({ orgSlug, user, organizations }: AppSidebarProps) {
             "pos.read.all",
             "pos.manage",
             "mercadolibre.access",
+            "mercadolibre.manage",
+            "mercadolibre.invoice",
           ],
           module: "pos",
           requiresProductionDisabledOrMercadoLibre: true,

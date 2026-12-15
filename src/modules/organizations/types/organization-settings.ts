@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { DASHBOARD_WIDGETS } from "@/modules/reports/dashboard-layout";
+import { PROGRESS_WIDGETS } from "@/modules/seller-progress/progress";
 
 /**
  * Schema for organization_settings.settings JSONB column.
@@ -8,6 +10,7 @@ import { z } from "zod";
 export const organizationSettingsSchema = z.object({
   invoice_backed_debt_enabled: z.boolean().default(false),
   accounting_integration_enabled: z.boolean().default(false),
+  mercadolibre_accounting_enabled: z.boolean().default(false),
   automatic_accounting_enabled: z.boolean().default(false),
   credit_note_accounting_modal_enabled: z.boolean().default(false),
   remittance_single_page_duplicate: z.boolean().default(false),
@@ -36,11 +39,21 @@ export const organizationSettingsSchema = z.object({
   purchase_discounts_enabled: z.boolean().default(false),
   post_invoice_discounts_include_taxes: z.boolean().default(false),
   lot_cost_tracking_enabled: z.boolean().default(false),
+  seller_reports_enabled: z.boolean().default(false),
+  report_dashboard_hidden_widgets: z
+    .array(z.enum(DASHBOARD_WIDGETS))
+    .default([]),
+  seller_progress_hidden_kpis: z.array(z.enum(PROGRESS_WIDGETS)).default([]),
+  seller_progress_brands: z
+    .array(z.string().trim().min(1).max(100))
+    .max(100)
+    .default([]),
   seller_offline_snapshot_enabled: z.boolean().default(false),
   seller_offline_snapshot_ttl_hours: z.number().int().min(1).default(12),
   seller_offline_purge_after_hours: z.number().int().min(1).default(72),
   initial_balances_enabled: z.boolean().default(false),
   allow_preventa_arca_invoicing: z.boolean().default(false),
+  commercial_sale_review_enabled: z.boolean().default(false),
   sales_default_tax_ids: z.array(z.string().uuid()).default([]),
   sales_enabled_payment_methods: z
     .array(
@@ -107,6 +120,7 @@ export type OrganizationSettingsData = z.infer<
 export const ORGANIZATION_SETTINGS_DEFAULTS: OrganizationSettingsData = {
   invoice_backed_debt_enabled: false,
   accounting_integration_enabled: false,
+  mercadolibre_accounting_enabled: false,
   automatic_accounting_enabled: false,
   credit_note_accounting_modal_enabled: false,
   remittance_single_page_duplicate: false,
@@ -133,11 +147,16 @@ export const ORGANIZATION_SETTINGS_DEFAULTS: OrganizationSettingsData = {
   purchase_discounts_enabled: false,
   post_invoice_discounts_include_taxes: false,
   lot_cost_tracking_enabled: false,
+  seller_reports_enabled: false,
+  report_dashboard_hidden_widgets: [],
+  seller_progress_hidden_kpis: [],
+  seller_progress_brands: [],
   seller_offline_snapshot_enabled: false,
   seller_offline_snapshot_ttl_hours: 12,
   seller_offline_purge_after_hours: 72,
   initial_balances_enabled: false,
   allow_preventa_arca_invoicing: false,
+  commercial_sale_review_enabled: false,
   sales_default_tax_ids: [],
   sales_enabled_payment_methods: [],
   non_invoiced_payment_methods: [],

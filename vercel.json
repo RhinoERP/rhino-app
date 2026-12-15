@@ -4,6 +4,10 @@
     {
       "path": "/api/internal/whatsapp-agent/audio-cleanup",
       "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/internal/reports/dashboard-delivery",
+      "schedule": "0 * * * *"
     }
   ],
   "daemons": {

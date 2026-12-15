@@ -54,6 +54,7 @@ export type CreateSaleReturnInput = {
   orgSlug: string;
   saleId: string;
   reason: string;
+  reasonCode?: number | null;
   notes?: string | null;
   items: SaleReturnItemInput[];
   emitCreditNote?: boolean;
@@ -1094,6 +1095,7 @@ function createCreditNoteForReturn(params: {
   saleId: string;
   returnTotal: number;
   reason: string;
+  reasonCode?: number | null;
   returnId: string;
   lines: ResolvedSaleReturnLine[];
   insertedReturnItems: Array<{
@@ -1111,6 +1113,7 @@ function createCreditNoteForReturn(params: {
     salesReturnId: params.returnId,
     originType: "RETURN",
     reason: params.reason,
+    reasonCode: params.reasonCode,
     items: buildCreditNoteItemsFromReturn({
       saleId: params.saleId,
       lines: params.lines,
@@ -1214,6 +1217,7 @@ export async function createSaleReturn(
     )
     .eq("id", saleId)
     .eq("organization_id", org.id)
+    .eq("sales_channel", "WHOLESALE")
     .maybeSingle();
 
   if (saleError || !saleData) {
@@ -1351,6 +1355,7 @@ export async function createSaleReturn(
           saleId,
           returnTotal: adjustedReturnTotal,
           reason,
+          reasonCode: input.reasonCode,
           returnId,
           lines: resolvedLines,
           insertedReturnItems: insertedReturnItems ?? [],

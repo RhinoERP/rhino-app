@@ -2,10 +2,15 @@ import "server-only";
 
 import { formalizarEntry } from "@/lib/accounting-server";
 import { truncateMoney } from "@/lib/decimal";
+import { createTypedAdminClient } from "@/lib/supabase/admin-client";
 import { createClient } from "@/lib/supabase/server";
 import { normalizeCustomerTaxCondition } from "@/modules/customers/tax-conditions";
+import { resolveMeliFiscalReceiver } from "@/modules/mercadolibre/service/meli-fiscal-receiver";
+import { assertMeliInvoiceChoice } from "@/modules/mercadolibre/service/meli-fiscal-settings.service";
+import { getMeliSale } from "@/modules/mercadolibre/service/meli-read.service";
 import { regenerateChildOrderRemitos } from "@/modules/orders/server/regenerate-order-remitos.service";
 import { getOrgSettings } from "@/modules/organizations/service/org-settings.service";
+import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 import {
   isArcaSupportedInvoiceType,
   isFacturaAInvoiceType,
@@ -65,6 +70,13 @@ import {
   toArcaInvoiceAAuthorizationType,
   toArcaStatus,
 } from "./settings.service";
+import {
+  assertFiscalVoucherIdentity,
+  claimNextFiscalVoucher,
+  FiscalReservationConflictError,
+  isFiscalReservationConflict,
+  verifyReservedFiscalVoucher,
+} from "./voucher-reconciliation";
 
 type InvoiceType = Database["public"]["Enums"]["invoice_type"];
 type OrderStatus = Database["public"]["Enums"]["order_status"];
@@ -94,6 +106,8 @@ type LoadedSaleItem = {
 };
 
 type LoadedSale = {
+  salesChannel?: "MERCADO_LIBRE";
+  updatedAt?: string;
   id: string;
   organizationId: string;
   status: OrderStatus;
@@ -120,17 +134,19 @@ type LoadedSale = {
   arcaRequestJson: Json | null;
   arcaResponseJson: Json | null;
   customer: {
-    id: string;
+    id: string | null;
     businessName: string;
     fantasyName: string | null;
     cuit: string | null;
     taxCondition: string | null;
+    document?: { type: "DNI" | "CUIT"; number: string };
   };
   items: LoadedSaleItem[];
   taxes: LoadedSaleTax[];
 };
 
 type LoadedSaleQueryRecord = {
+  updated_at?: string | null;
   id: string;
   organization_id: string;
   status: OrderStatus;
@@ -217,6 +233,21 @@ type ValidatedSaleContext = {
   effectiveInvoiceType: InvoiceType;
 };
 
+function salePersistenceClient(salesChannel?: "MERCADO_LIBRE") {
+  return salesChannel === "MERCADO_LIBRE"
+    ? createTypedAdminClient()
+    : createClient();
+}
+
+function registeredFiscalCustomerId(id: string | null): string {
+  if (!id) {
+    throw new ArcaValidationError(
+      "La facturación mayorista requiere un cliente registrado."
+    );
+  }
+  return id;
+}
+
 type TaxClassification = {
   kind: "iva" | "tributo";
   code: ArcaTaxCode;
@@ -224,6 +255,8 @@ type TaxClassification = {
 };
 
 type ArcaVoucherRequest = {
+  CbteDesde?: number;
+  CbteHasta?: number;
   Concepto: number;
   DocTipo: number;
   DocNro: number;
@@ -262,6 +295,8 @@ const ARCA_VOUCHER_TYPE_MAP: Partial<Record<InvoiceType, number>> = {
 };
 
 const TAXPAYER_CUIT_REGEX = /^\d{11}$/;
+const ARCA_CAE_REGEX = /^\d{14}$/;
+const COMPACT_ARCA_DATE_REGEX = /^(\d{4})(\d{2})(\d{2})$/;
 const ARCA_VOUCHER_INFO_TIMEOUT_MS = 4000;
 
 function hasValidOrganizationCuit(cuit: string | null | undefined): boolean {
@@ -430,7 +465,8 @@ function getCurrentArcaDateNumber(): number {
 }
 
 function toArcaTimestamp(dateValue: string): string {
-  return new Date(`${dateValue}T00:00:00.000Z`).toISOString();
+  const isoDate = dateValue.replace(COMPACT_ARCA_DATE_REGEX, "$1-$2-$3");
+  return new Date(`${isoDate}T00:00:00.000Z`).toISOString();
 }
 
 function assertSupportedInvoiceType(invoiceType: InvoiceType): number {
@@ -680,6 +716,8 @@ function normalizeLoadedSaleArcaState(data: {
 }
 
 function normalizeLoadedSale(data: {
+  updated_at?: string | null;
+  meliReceiver?: ReturnType<typeof resolveMeliFiscalReceiver>;
   id: string;
   organization_id: string;
   status: OrderStatus;
@@ -752,6 +790,8 @@ function normalizeLoadedSale(data: {
   }> | null;
 }): LoadedSale {
   return {
+    salesChannel: data.meliReceiver ? "MERCADO_LIBRE" : undefined,
+    updatedAt: data.updated_at ?? undefined,
     id: data.id,
     organizationId: data.organization_id,
     status: data.status,
@@ -768,7 +808,7 @@ function normalizeLoadedSale(data: {
     globalDiscountAmount: toNullableMoney(data.global_discount_amount),
     isVatExempt: Boolean(data.is_vat_exempt),
     ...normalizeLoadedSaleArcaState(data),
-    customer: normalizeLoadedSaleCustomer(data.customer),
+    customer: data.meliReceiver ?? normalizeLoadedSaleCustomer(data.customer),
     items: (data.items ?? []).map(normalizeLoadedSaleItem),
     taxes: (data.taxes ?? []).map(normalizeLoadedSaleTax),
   };
@@ -840,13 +880,25 @@ async function loadSaleForArcaInvoicing(params: {
   orgSlug: string;
   saleId: string;
   formalAdvanceDocument?: "ADVANCE" | "BALANCE";
+  reconcile?: boolean;
+  salesChannel?: "MERCADO_LIBRE";
 }): Promise<{
   organizationId: string;
   organizationCuit: string | null;
   sale: LoadedSale;
 }> {
   const access = await getCurrentUserOrganizationArcaAccess(params.orgSlug);
-  const supabase = await createClient();
+  let meliSale: Awaited<ReturnType<typeof getMeliSale>> = null;
+  if (params.salesChannel === "MERCADO_LIBRE") {
+    await ensure("mercadolibre.invoice", params.orgSlug);
+    meliSale = await getMeliSale(params.orgSlug, params.saleId);
+    if (!meliSale) {
+      throw new ArcaValidationError(
+        "Venta Meli no encontrada o fuera de tus depósitos."
+      );
+    }
+  }
+  const supabase = await salePersistenceClient(params.salesChannel);
 
   const { data, error } = await supabase
     .from("sales_orders")
@@ -855,6 +907,7 @@ async function loadSaleForArcaInvoicing(params: {
         id,
         organization_id,
         status,
+        updated_at,
         document_type,
         parent_sales_order_id,
         sale_date,
@@ -911,6 +964,7 @@ async function loadSaleForArcaInvoicing(params: {
       `
     )
     .eq("organization_id", access.organization.id)
+    .eq("sales_channel", params.salesChannel ?? "WHOLESALE")
     .eq("id", params.saleId)
     .maybeSingle();
 
@@ -924,19 +978,33 @@ async function loadSaleForArcaInvoicing(params: {
     throw new ArcaValidationError("Venta no encontrada.");
   }
 
-  const saleData = data as unknown as LoadedSaleQueryRecord;
+  const saleData = data as LoadedSaleQueryRecord;
+  if (
+    meliSale &&
+    (!saleData.updated_at || saleData.updated_at !== meliSale.updated_at)
+  ) {
+    throw new ArcaValidationError(
+      "Los datos de la venta Meli cambiaron. Actualizá el detalle antes de emitir."
+    );
+  }
 
-  await assertInvoiceDocumentType({
-    supabase,
-    orgId: access.organization.id,
-    sale: saleData,
-    formalAdvanceDocument: params.formalAdvanceDocument,
-  });
+  if (!params.reconcile) {
+    await assertInvoiceDocumentType({
+      supabase,
+      orgId: access.organization.id,
+      sale: saleData,
+      formalAdvanceDocument: params.formalAdvanceDocument,
+    });
+  }
 
   return {
     organizationId: access.organization.id,
     organizationCuit: access.organization.cuit ?? null,
     sale: normalizeLoadedSale({
+      updated_at: saleData.updated_at,
+      meliReceiver: meliSale
+        ? resolveMeliFiscalReceiver(meliSale.receiver, meliSale.customer_id)
+        : undefined,
       id: saleData.id,
       organization_id: saleData.organization_id,
       status: saleData.status,
@@ -1023,8 +1091,116 @@ export async function getArcaSaleInvoiceReadiness(
   return {
     ...summary,
     canManageSettings: access.canManage,
+    canIssueInvoices:
+      access.canManage || access.permissions.includes("arca.issue"),
     isActive,
   };
+}
+
+export async function reconcileMeliSaleInvoice(
+  orgSlug: string,
+  saleId: string
+) {
+  await ensure("mercadolibre.invoice", orgSlug);
+  return reconcilePendingSaleInvoice({
+    orgSlug,
+    saleId,
+    salesChannel: "MERCADO_LIBRE",
+  });
+}
+
+export async function reconcileSaleInvoice(orgSlug: string, saleId: string) {
+  await assertCanIssueOrganizationArca(orgSlug);
+  return reconcilePendingSaleInvoice({ orgSlug, saleId });
+}
+
+async function reconcilePendingSaleInvoice(params: {
+  orgSlug: string;
+  saleId: string;
+  salesChannel?: "MERCADO_LIBRE";
+}) {
+  const { orgSlug, saleId, salesChannel } = params;
+  const { organizationId, organizationCuit, sale } =
+    await loadSaleForArcaInvoicing({ ...params, reconcile: true });
+  if (sale.arcaStatus === "authorized") {
+    return toArcaSaleInvoiceResult(sale, { idempotent: true });
+  }
+  if (sale.arcaStatus !== "pending") {
+    throw new ArcaValidationError(
+      "La venta no tiene una emisión pendiente para conciliar."
+    );
+  }
+  const snapshot = sale.arcaRequestJson;
+  if (
+    !(
+      salesChannel ||
+      (snapshot &&
+        typeof snapshot === "object" &&
+        !Array.isArray(snapshot) &&
+        snapshot.saleId === saleId)
+    )
+  ) {
+    throw new ArcaValidationError(
+      "La solicitud guardada no identifica esta venta. Requiere conciliación manual."
+    );
+  }
+  const cuit = validateOrganizationCuit(organizationCuit);
+  const credentials = await resolveArcaOrganizationCredentials({
+    organizationId,
+    organizationCuit,
+    actor: "system",
+  });
+  assertFiscalVoucherIdentity(snapshot, {
+    environment: credentials.environment,
+    issuerCuit: cuit,
+  });
+  const client = createArcaClientFromCredentials({
+    cuit,
+    cert: credentials.cert,
+    key: credentials.key,
+    environment: credentials.environment,
+  });
+  const verified = await verifyReservedFiscalVoucher(client, snapshot);
+  const invoiceType = (
+    Object.keys(ARCA_VOUCHER_TYPE_MAP) as InvoiceType[]
+  ).find((type) => ARCA_VOUCHER_TYPE_MAP[type] === verified.request.CbteTipo);
+  if (
+    !invoiceType ||
+    (salesChannel &&
+      verified.request.CbteTipo !== 51 &&
+      invoiceType !== sale.invoiceType)
+  ) {
+    throw new ArcaValidationError(
+      "La reserva no corresponde al comprobante de esta venta."
+    );
+  }
+  const result = await persistAuthorizedInvoice({
+    orgId: organizationId,
+    saleId: sale.id,
+    salesChannel,
+    invoiceType,
+    pointOfSale: verified.request.PtoVta,
+    voucherTypeCode: verified.request.CbteTipo,
+    voucherNumber: verified.voucherNumber,
+    exchangeRate:
+      verified.request.MonId === "DOL" ? verified.request.MonCotiz : null,
+    authorization: verified.authorization,
+    requestJson: persistFiscalCurrencySnapshot({
+      requestJson: snapshot ?? {},
+      request: verified.request,
+    }),
+    responseJson: verified.responseJson,
+    expectedUpdatedAt: sale.updatedAt,
+    preventaSale: isEarlyBillablePreventaStatus(sale.status) ? sale : undefined,
+  });
+  if (!salesChannel) {
+    await regenerateSaleInvoiceRemittances({
+      orgSlug,
+      orgId: organizationId,
+      saleId,
+    });
+  }
+  return result;
 }
 
 export function formatArcaInvoiceNumber(
@@ -1044,6 +1220,7 @@ export async function validateSaleForArcaInvoicing(params: {
   orgSlug: string;
   saleId: string;
   formalAdvanceDocument?: "ADVANCE" | "BALANCE";
+  salesChannel?: "MERCADO_LIBRE";
 }): Promise<
   ArcaSaleInvoiceValidationResult & { context?: ValidatedSaleContext }
 > {
@@ -1051,12 +1228,15 @@ export async function validateSaleForArcaInvoicing(params: {
     await loadSaleForArcaInvoicing(params);
 
   if (sale.arcaStatus === "authorized") {
-    if (isEarlyBillablePreventaStatus(sale.status)) {
+    if (
+      sale.salesChannel !== "MERCADO_LIBRE" &&
+      isEarlyBillablePreventaStatus(sale.status)
+    ) {
       await ensureReceivableForAuthorizedPreventaInvoice({
         supabase: await createClient(),
         orgId: organizationId,
         saleId: sale.id,
-        customerId: sale.customer.id,
+        customerId: registeredFiscalCustomerId(sale.customer.id),
         totalAmount: sale.totalAmount,
         currency: sale.currency,
         saleDate: sale.saleDate,
@@ -1078,6 +1258,7 @@ export async function validateSaleForArcaInvoicing(params: {
       "Ya hay una emisión fiscal en curso para esta venta. Esperá unos segundos e intentá nuevamente."
     );
   }
+  await assertMeliSaleFiscalRules(sale, organizationId);
 
   requireCommercialExchangeRateForUsdInvoice(
     sale.currency,
@@ -1122,15 +1303,7 @@ export async function validateSaleForArcaInvoicing(params: {
   if (!isArcaSupportedInvoiceType(sale.invoiceType)) {
     assertSupportedInvoiceType(sale.invoiceType);
   }
-  normalizeTaxpayerCuit(sale.customer.cuit, "cliente");
-
-  if (!sale.customer.taxCondition?.trim()) {
-    throw new ArcaValidationError(
-      "El cliente no tiene condición fiscal informada."
-    );
-  }
-
-  validateSaleCustomerVoucherCompatibility(sale);
+  validateFiscalReceiver(sale);
 
   const resolvedCredentials = await resolveArcaOrganizationCredentials({
     organizationId,
@@ -1173,6 +1346,46 @@ export async function validateSaleForArcaInvoicing(params: {
       effectiveInvoiceType,
     },
   };
+}
+
+async function assertMeliSaleFiscalRules(
+  sale: LoadedSale,
+  organizationId: string
+) {
+  if (sale.salesChannel !== "MERCADO_LIBRE") {
+    return;
+  }
+  if (sale.status !== "DELIVERED") {
+    throw new ArcaValidationError(
+      "La venta Meli no está confirmada como operación completa."
+    );
+  }
+  await assertMeliInvoiceChoice(
+    createTypedAdminClient(),
+    organizationId,
+    sale.invoiceType,
+    sale.customer.taxCondition
+  );
+  if (
+    sale.invoiceType === "FACTURA_C" &&
+    (sale.taxes.length > 0 || Number(sale.totalTaxAmount) > 0)
+  ) {
+    throw new ArcaValidationError(
+      "Factura C no debe tener IVA/tributos asociados."
+    );
+  }
+}
+
+function validateFiscalReceiver(sale: LoadedSale) {
+  if (sale.customer.document?.type !== "DNI") {
+    normalizeTaxpayerCuit(sale.customer.cuit, "cliente");
+  }
+  if (!sale.customer.taxCondition?.trim()) {
+    throw new ArcaValidationError(
+      "El cliente no tiene condición fiscal informada."
+    );
+  }
+  validateSaleCustomerVoucherCompatibility(sale);
 }
 
 function sanitizeArcaManualInvoiceNumberConflict(sale: LoadedSale): boolean {
@@ -1390,6 +1603,7 @@ export function buildArcaVoucherRequestFromSale(
   fiscalCurrency: AuthorizedArcaFiscalCurrency
 ): ArcaVoucherRequest {
   const receiverDocument = buildArcaReceiverDocument({
+    receiverDocument: context.sale.customer.document,
     customerCuit: context.sale.customer.cuit,
     customerTaxCondition: context.sale.customer.taxCondition,
     invoiceType: context.effectiveInvoiceType,
@@ -1451,7 +1665,7 @@ export function buildArcaVoucherRequestFromSale(
 
 function persistFiscalCurrencySnapshot(params: {
   requestJson: Json;
-  request: ArcaVoucherRequest;
+  request: { MonId: string; MonCotiz: number; CanMisMonExt?: string };
 }): Json {
   return (toJsonValue({
     ...(params.requestJson as Record<string, Json>),
@@ -1467,10 +1681,13 @@ async function markSaleInvoicePending(params: {
   orgId: string;
   saleId: string;
   requestJson: Json;
+  salesChannel?: "MERCADO_LIBRE";
+  expectedUpdatedAt?: string;
+  routeSheetId?: string;
 }) {
-  const supabase = await createClient();
+  const supabase = await salePersistenceClient(params.salesChannel);
   const now = new Date().toISOString();
-  const { data, error } = await supabase
+  let query = supabase
     .from("sales_orders")
     .update({
       arca_status: "pending",
@@ -1483,11 +1700,20 @@ async function markSaleInvoicePending(params: {
     .eq("id", params.saleId)
     .in("arca_status", ["not_requested", "error"])
     .select(
-      "id, arca_status, invoice_number, arca_cae, arca_cae_expires_at, arca_authorized_at, arca_point_of_sale, arca_voucher_number, arca_voucher_type_code, arca_last_error, arca_request_json, arca_response_json"
-    )
-    .maybeSingle();
+      "id, updated_at, arca_status, invoice_number, arca_cae, arca_cae_expires_at, arca_authorized_at, arca_point_of_sale, arca_voucher_number, arca_voucher_type_code, arca_last_error, arca_request_json, arca_response_json"
+    );
+  if (params.expectedUpdatedAt) {
+    query = query.eq("updated_at", params.expectedUpdatedAt);
+  }
+  if (params.routeSheetId) {
+    query = query.eq("route_sheet_id", params.routeSheetId);
+  }
+  const { data, error } = await query.maybeSingle();
 
   if (error) {
+    if (isFiscalReservationConflict(error.code)) {
+      throw new FiscalReservationConflictError(error.message);
+    }
     throw new ArcaConnectionError(
       `No se pudo bloquear la venta para emitir en ARCA: ${error.message}`
     );
@@ -1509,17 +1735,21 @@ async function persistAuthorizedInvoice(params: {
     CAEFchVto: string;
   };
   requestJson: Json;
+  expectedUpdatedAt?: string;
   responseJson: Json;
   preventaSale?: LoadedSale;
+  salesChannel?: "MERCADO_LIBRE";
 }): Promise<ArcaSaleInvoiceResult> {
-  const supabase = await createClient();
+  const supabase = await salePersistenceClient(params.salesChannel);
   const now = new Date().toISOString();
   const invoiceNumber = formatArcaInvoiceNumber(
     params.pointOfSale,
     params.voucherNumber
   );
 
-  const { data, error } = await supabase
+  const fiscalFields =
+    "id, arca_status, invoice_number, arca_cae, arca_cae_expires_at, arca_authorized_at, arca_point_of_sale, arca_voucher_number, arca_voucher_type_code, arca_last_error, arca_request_json, arca_response_json";
+  let query = supabase
     .from("sales_orders")
     .update({
       invoice_type: params.invoiceType,
@@ -1539,10 +1769,30 @@ async function persistAuthorizedInvoice(params: {
     })
     .eq("organization_id", params.orgId)
     .eq("id", params.saleId)
-    .select(
-      "id, arca_status, invoice_number, arca_cae, arca_cae_expires_at, arca_authorized_at, arca_point_of_sale, arca_voucher_number, arca_voucher_type_code, arca_last_error, arca_request_json, arca_response_json"
-    )
-    .single();
+    .eq("sales_channel", params.salesChannel ?? "WHOLESALE")
+    .eq("arca_status", "pending");
+  if (params.expectedUpdatedAt) {
+    query = query.eq("updated_at", params.expectedUpdatedAt);
+  }
+  const { data, error } = await query.select(fiscalFields).single();
+
+  if (error?.code === "PGRST116") {
+    const { data: existing } = await supabase
+      .from("sales_orders")
+      .select(fiscalFields)
+      .eq("organization_id", params.orgId)
+      .eq("id", params.saleId)
+      .eq("sales_channel", params.salesChannel ?? "WHOLESALE")
+      .eq("arca_status", "authorized")
+      .eq("arca_point_of_sale", params.pointOfSale)
+      .eq("arca_voucher_type_code", params.voucherTypeCode)
+      .eq("arca_voucher_number", params.voucherNumber)
+      .eq("arca_cae", params.authorization.CAE)
+      .maybeSingle();
+    if (existing) {
+      return toPersistedArcaInvoiceResult(existing, true);
+    }
+  }
 
   if (error || !data) {
     throw new ArcaConnectionError(
@@ -1550,14 +1800,12 @@ async function persistAuthorizedInvoice(params: {
     );
   }
 
-  const persistedSale = data as PersistedAuthorizedSale;
-
-  if (params.preventaSale) {
+  if (params.preventaSale && params.salesChannel !== "MERCADO_LIBRE") {
     await ensureReceivableForAuthorizedPreventaInvoice({
       supabase,
       orgId: params.orgId,
       saleId: params.saleId,
-      customerId: params.preventaSale.customer.id,
+      customerId: registeredFiscalCustomerId(params.preventaSale.customer.id),
       totalAmount: params.preventaSale.totalAmount,
       currency: params.preventaSale.currency,
       saleDate: params.preventaSale.saleDate,
@@ -1566,12 +1814,15 @@ async function persistAuthorizedInvoice(params: {
     });
   }
 
-  const { data: accountingLink } = await supabase
-    .from("sales_orders" as never)
-    .select("accounting_informal_entry_id")
-    .eq("organization_id", params.orgId)
-    .eq("id", params.saleId)
-    .maybeSingle();
+  const { data: accountingLink } =
+    params.salesChannel === "MERCADO_LIBRE"
+      ? { data: null }
+      : await supabase
+          .from("sales_orders" as never)
+          .select("accounting_informal_entry_id")
+          .eq("organization_id", params.orgId)
+          .eq("id", params.saleId)
+          .maybeSingle();
 
   const accountingInformalEntryId = (
     accountingLink as {
@@ -1590,6 +1841,13 @@ async function persistAuthorizedInvoice(params: {
     }
   }
 
+  return toPersistedArcaInvoiceResult(data, false);
+}
+
+function toPersistedArcaInvoiceResult(
+  persistedSale: PersistedAuthorizedSale,
+  idempotent: boolean
+) {
   return toArcaSaleInvoiceResult(
     {
       id: persistedSale.id,
@@ -1606,7 +1864,7 @@ async function persistAuthorizedInvoice(params: {
       arcaResponseJson: persistedSale.arca_response_json ?? null,
     },
     {
-      idempotent: false,
+      idempotent,
     }
   );
 }
@@ -1617,8 +1875,9 @@ async function persistInvoiceError(params: {
   requestJson: Json | null;
   responseJson: Json | null;
   errorMessage: string;
+  salesChannel?: "MERCADO_LIBRE";
 }): Promise<void> {
-  const supabase = await createClient();
+  const supabase = await salePersistenceClient(params.salesChannel);
 
   const { error } = await supabase
     .from("sales_orders")
@@ -1630,7 +1889,8 @@ async function persistInvoiceError(params: {
       updated_at: new Date().toISOString(),
     })
     .eq("organization_id", params.orgId)
-    .eq("id", params.saleId);
+    .eq("id", params.saleId)
+    .eq("arca_status", "pending");
 
   if (error) {
     throw new ArcaConnectionError(
@@ -1639,14 +1899,34 @@ async function persistInvoiceError(params: {
   }
 }
 
+async function regenerateSaleInvoiceRemittances(params: {
+  orgSlug: string;
+  orgId: string;
+  saleId: string;
+}) {
+  const supabase = await createClient();
+  await regenerateAuthorizedSaleRemittances(params, {
+    childOrderRemittances: (regenerationParams) =>
+      regenerateChildOrderRemitos({ supabase, ...regenerationParams }),
+    saleRemittance: (regenerationParams) =>
+      regenerateSaleLevelRemito({ supabase, ...regenerationParams }),
+  });
+}
+
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: ARCA uncertainty requires an explicit durable branch.
 export async function emitSaleInvoice(params: {
   orgSlug: string;
   saleId: string;
   formalAdvanceDocument?: "ADVANCE" | "BALANCE";
   fiscalExchangeRate?: number;
+  routeSheetId?: string;
+  salesChannel?: "MERCADO_LIBRE";
 }): Promise<ArcaSaleInvoiceResult> {
-  await assertCanIssueOrganizationArca(params.orgSlug);
+  if (params.salesChannel === "MERCADO_LIBRE") {
+    await ensure("mercadolibre.invoice", params.orgSlug);
+  } else {
+    await assertCanIssueOrganizationArca(params.orgSlug);
+  }
   const validation = await validateSaleForArcaInvoicing(params);
 
   if (validation.kind === "already_authorized") {
@@ -1668,26 +1948,38 @@ export async function emitSaleInvoice(params: {
     context.sale.currency,
     params.fiscalExchangeRate
   );
-  const request = buildArcaVoucherRequestFromSale(context, fiscalCurrency);
-  const requestJson = toJsonValue({
-    saleId: context.sale.id,
-    invoiceType: context.effectiveInvoiceType,
-    requestedInvoiceType: context.sale.invoiceType,
-    customer: {
-      id: context.sale.customer.id,
-      cuit: context.sale.customer.cuit,
-      taxCondition: context.sale.customer.taxCondition,
-    },
-    items: context.sale.items,
-    taxes: context.sale.taxes,
-    wsfeRequest: request,
-  });
-
-  const pendingSale = await markSaleInvoicePending({
-    orgId: context.organizationId,
-    saleId: context.sale.id,
-    requestJson: requestJson ?? {},
-  });
+  const { request, requestJson, pendingSale } = await claimNextFiscalVoucher(
+    client,
+    buildArcaVoucherRequestFromSale(context, fiscalCurrency),
+    async (numbered) => {
+      const snapshot =
+        toJsonValue({
+          arcaEnvironment: context.resolvedCredentials.environment,
+          issuerCuit: context.organizationCuit,
+          fiscalReservation: true,
+          saleId: context.sale.id,
+          invoiceType: context.effectiveInvoiceType,
+          requestedInvoiceType: context.sale.invoiceType,
+          customer: {
+            id: context.sale.customer.id,
+            cuit: context.sale.customer.cuit,
+            taxCondition: context.sale.customer.taxCondition,
+          },
+          items: context.sale.items,
+          taxes: context.sale.taxes,
+          wsfeRequest: numbered,
+        }) ?? {};
+      const pending = await markSaleInvoicePending({
+        expectedUpdatedAt: context.sale.updatedAt,
+        routeSheetId: params.routeSheetId,
+        salesChannel: context.sale.salesChannel,
+        orgId: context.organizationId,
+        saleId: context.sale.id,
+        requestJson: snapshot,
+      });
+      return { request: numbered, requestJson: snapshot, pendingSale: pending };
+    }
+  );
 
   if (!pendingSale?.id) {
     const currentValidation = await validateSaleForArcaInvoicing(params);
@@ -1709,11 +2001,17 @@ export async function emitSaleInvoice(params: {
 
   try {
     const rawAuthorization =
-      await client.ElectronicBilling.createNextVoucher(request);
+      await client.ElectronicBilling.createVoucher(request);
+    const cae = String(rawAuthorization.CAE);
+    if (!ARCA_CAE_REGEX.test(cae)) {
+      throw new ArcaConnectionError(
+        "ARCA no devolvió un CAE válido. Consultá el intento antes de reintentar."
+      );
+    }
     authorization = {
-      CAE: String(rawAuthorization.CAE),
+      CAE: cae,
       CAEFchVto: String(rawAuthorization.CAEFchVto),
-      voucherNumber: Number(rawAuthorization.voucherNumber),
+      voucherNumber: request.CbteDesde,
     };
     responseJson =
       (await getVoucherInfoBestEffort({
@@ -1736,6 +2034,7 @@ export async function emitSaleInvoice(params: {
 
     if (isDefinitiveArcaRejection(error)) {
       await persistInvoiceError({
+        salesChannel: context.sale.salesChannel,
         orgId: context.organizationId,
         saleId: context.sale.id,
         requestJson,
@@ -1748,7 +2047,7 @@ export async function emitSaleInvoice(params: {
       // A transport failure may have happened after ARCA authorized the
       // voucher. Keep the persisted request pending and never submit it a
       // second time automatically; the caller can reconcile the exact record.
-      const supabase = await createClient();
+      const supabase = await salePersistenceClient(context.sale.salesChannel);
       await supabase
         .from("sales_orders")
         .update({
@@ -1760,7 +2059,8 @@ export async function emitSaleInvoice(params: {
           updated_at: new Date().toISOString(),
         })
         .eq("organization_id", context.organizationId)
-        .eq("id", context.sale.id);
+        .eq("id", context.sale.id)
+        .eq("arca_status", "pending");
     }
 
     throw new ArcaConnectionError(
@@ -1780,6 +2080,7 @@ export async function emitSaleInvoice(params: {
   });
 
   const result = await persistAuthorizedInvoice({
+    salesChannel: context.sale.salesChannel,
     orgId: context.organizationId,
     saleId: context.sale.id,
     invoiceType: context.effectiveInvoiceType,
@@ -1789,26 +2090,21 @@ export async function emitSaleInvoice(params: {
     exchangeRate: context.sale.currency === "USD" ? fiscalCurrency.rate : null,
     authorization,
     requestJson: authorizedRequestJson,
+    expectedUpdatedAt: pendingSale.updated_at ?? undefined,
     responseJson: responseJson ?? {},
     preventaSale: isEarlyBillablePreventaStatus(context.sale.status)
       ? context.sale
       : undefined,
   });
 
-  const supabase = await createClient();
-  await regenerateAuthorizedSaleRemittances(
-    {
-      orgSlug: params.orgSlug,
-      orgId: context.organizationId,
-      saleId: context.sale.id,
-    },
-    {
-      childOrderRemittances: (regenerationParams) =>
-        regenerateChildOrderRemitos({ supabase, ...regenerationParams }),
-      saleRemittance: (regenerationParams) =>
-        regenerateSaleLevelRemito({ supabase, ...regenerationParams }),
-    }
-  );
+  if (context.sale.salesChannel === "MERCADO_LIBRE") {
+    return result;
+  }
+  await regenerateSaleInvoiceRemittances({
+    orgSlug: params.orgSlug,
+    orgId: context.organizationId,
+    saleId: context.sale.id,
+  });
 
   return result;
 }

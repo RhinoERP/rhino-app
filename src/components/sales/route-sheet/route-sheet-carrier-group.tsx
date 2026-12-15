@@ -42,15 +42,19 @@ import { useRouteSheetPdf } from "@/modules/route-sheets/hooks/use-route-sheet-p
 import { useRouteSheets } from "@/modules/route-sheets/hooks/use-route-sheets";
 import { useRouteSheetMutations } from "@/modules/route-sheets/hooks/use-route-sheets-mutations";
 import { routeSheetsQueryKey } from "@/modules/route-sheets/queries/query-keys";
+import { needsRouteSheetInvoice } from "@/modules/route-sheets/route-sheet-invoicing";
 import type {
   RouteSheetSale,
   RouteSheetWithSales,
 } from "@/modules/route-sheets/types";
 import { dispatchSaleAction } from "@/modules/sales/actions/dispatch-sale.action";
 import { RouteSheetHeader } from "./route-sheet-header";
+import { RouteSheetInvoiceDialog } from "./route-sheet-invoice-dialog";
+import { RouteSheetInvoicePrint } from "./route-sheet-invoice-print";
 import { RouteSheetSaleRow } from "./route-sheet-sale-row";
 
 type RouteSheetCarrierGroupProps = {
+  canIssueInvoices?: boolean;
   canManage: boolean;
   canRead: boolean;
   orgSlug: string;
@@ -641,6 +645,7 @@ function AddSalesDialog({
 }
 
 export function RouteSheetCarrierGroup({
+  canIssueInvoices = false,
   canManage,
   canRead,
   orgSlug,
@@ -659,6 +664,7 @@ export function RouteSheetCarrierGroup({
     siteIds: Record<string, string>;
   } | null>(null);
   const [downloadOpen, setDownloadOpen] = useState(false);
+  const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [includeAmounts, setIncludeAmounts] = useState(true);
   const [retryingSaleId, setRetryingSaleId] = useState<string | null>(null);
 
@@ -782,6 +788,30 @@ export function RouteSheetCarrierGroup({
           canManage={canManage}
           canRead={canRead}
           expanded={expanded}
+          invoiceActions={
+            <>
+              {canIssueInvoices &&
+                routeSheet.status === "PENDING" &&
+                routeSheet.sales.some(needsRouteSheetInvoice) && (
+                  <Button
+                    onClick={() => setInvoiceOpen(true)}
+                    size="sm"
+                    type="button"
+                  >
+                    Facturar pedidos
+                  </Button>
+                )}
+              {canRead &&
+                routeSheet.sales.some(
+                  (sale) => sale.arca_status === "authorized"
+                ) && (
+                  <RouteSheetInvoicePrint
+                    orgSlug={orgSlug}
+                    routeSheetId={routeSheet.id}
+                  />
+                )}
+            </>
+          }
           isDeleting={deleteRouteSheet.isPending}
           isDownloading={isDownloading}
           isUpdatingStatus={updateStatus.isPending}
@@ -801,6 +831,7 @@ export function RouteSheetCarrierGroup({
             ) : (
               routeSheet.sales.map((sale) => (
                 <RouteSheetSaleRow
+                  canIssueInvoices={canIssueInvoices}
                   canManage={canManage}
                   canRetryDispatch={
                     routeSheet.status === "IN_PROGRESS" &&
@@ -814,6 +845,7 @@ export function RouteSheetCarrierGroup({
                   onRemove={() => handleRemoveSale(sale.id)}
                   onRetryDispatch={() => handleRetryDispatch(sale)}
                   orgSlug={orgSlug}
+                  routeSheetId={routeSheet.id}
                   sale={sale}
                 />
               ))
@@ -834,6 +866,14 @@ export function RouteSheetCarrierGroup({
           </div>
         )}
       </CardContent>
+
+      {invoiceOpen && (
+        <RouteSheetInvoiceDialog
+          onClose={() => setInvoiceOpen(false)}
+          orgSlug={orgSlug}
+          routeSheet={routeSheet}
+        />
+      )}
 
       <AddSalesDialog
         onOpenChange={setAddOpen}

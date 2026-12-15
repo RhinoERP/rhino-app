@@ -124,6 +124,8 @@ function assertExchangeRate(
 
 // Explicitly add remittance_number because generated types might be outdated
 export type SalesOrder = Database["public"]["Tables"]["sales_orders"]["Row"] & {
+  commercial_approved_at?: string | null;
+  commercial_approved_by?: string | null;
   accounting_informal_entry_id?: string | null;
   remittance_number?: string | null;
   remittance_pdf_url?: string | null;
@@ -704,6 +706,7 @@ function canReadSales(permissions: string[]): boolean {
     permissions.includes("organization.admin") ||
     permissions.includes("sales.read") ||
     permissions.includes("sales.read.all") ||
+    permissions.includes("sales.commercial.approve") ||
     permissions.includes("sales.manage") ||
     permissions.includes("sales.manage.all")
   );
@@ -713,6 +716,7 @@ function canViewAllSales(permissions: string[]): boolean {
   return (
     permissions.includes("organization.admin") ||
     permissions.includes("sales.read.all") ||
+    permissions.includes("sales.commercial.approve") ||
     permissions.includes("sales.manage.all")
   );
 }
@@ -912,15 +916,25 @@ function resolveSeller(
   return sellersByUserId.get(userId) ?? { id: userId };
 }
 
+function requireRegisteredCustomerId(customerId: string | null): string {
+  if (!customerId) {
+    throw new Error(
+      "Esta operación mayorista requiere un cliente registrado; consultá la venta desde su canal."
+    );
+  }
+  return customerId;
+}
+
 function normalizeCustomerFromSale(
   sale: SalesOrderWithCustomerRaw
 ): SalesOrderWithCustomer["customer"] {
+  const customerId = requireRegisteredCustomerId(sale.customer_id);
   const customer = Array.isArray(sale.customer)
     ? sale.customer[0]
     : sale.customer;
 
   return {
-    id: customer?.id ?? sale.customer_id,
+    id: customer?.id ?? customerId,
     business_name: customer?.business_name ?? "Cliente desconocido",
     fantasy_name: customer?.fantasy_name ?? null,
     cuit: customer?.cuit ?? null,
@@ -1883,7 +1897,8 @@ export async function getSalesOrdersByOrgSlug(
         receivable:accounts_receivable(id, status, pending_balance, total_amount)
       `
     )
-    .eq("organization_id", org.id);
+    .eq("organization_id", org.id)
+    .eq("sales_channel", "WHOLESALE");
 
   if (accessContext.scope === "own") {
     if (!accessContext.userId) {
@@ -2136,6 +2151,7 @@ function buildSalesQuery(
       { count: "exact" }
     )
     .eq("organization_id", orgId)
+    .eq("sales_channel", "WHOLESALE")
     .neq("is_historical", true)
     .in("document_type", ["STANDARD"]);
 
@@ -2447,6 +2463,7 @@ async function fetchSalesMetrics(
     .from("sales_orders")
     .select("*", { count: "exact", head: true })
     .eq("organization_id", orgId)
+    .eq("sales_channel", "WHOLESALE")
     .neq("is_historical", true)
     .in("document_type", ["STANDARD"]);
 
@@ -2458,6 +2475,7 @@ async function fetchSalesMetrics(
     .from("sales_orders")
     .select("*", { count: "exact", head: true })
     .eq("organization_id", orgId)
+    .eq("sales_channel", "WHOLESALE")
     .neq("is_historical", true)
     .in("document_type", ["STANDARD"])
     .gte("sale_date", monthStart)
@@ -2471,6 +2489,7 @@ async function fetchSalesMetrics(
     .from("sales_orders")
     .select("total_amount, status")
     .eq("organization_id", orgId)
+    .eq("sales_channel", "WHOLESALE")
     .neq("is_historical", true)
     .in("document_type", ["STANDARD"])
     .gte("sale_date", monthStart)
@@ -2575,6 +2594,7 @@ export async function getAllSalesForExport(
       `
     )
     .eq("organization_id", org.id)
+    .eq("sales_channel", "WHOLESALE")
     .neq("is_historical", true)
     .in("document_type", ["STANDARD"])
     .limit(10_000);
@@ -2750,6 +2770,7 @@ export async function getSalesOrderById(
         `
       )
       .eq("organization_id", org.id)
+      .eq("sales_channel", "WHOLESALE")
       .eq("id", saleId)
       .maybeSingle(),
     getSellersByUserId(orgSlug, accessContext),
@@ -3858,7 +3879,7 @@ export async function confirmIncompleteSaleWithStockDeduction(
   const { data: saleCustomer } = await supabase
     .from("customers")
     .select("business_name, fantasy_name")
-    .eq("id", sale.customer_id)
+    .eq("id", requireRegisteredCustomerId(sale.customer_id))
     .eq("organization_id", orgId)
     .maybeSingle();
 
@@ -5080,9 +5101,7 @@ async function fetchSaleForDispatch(
 ) {
   const { data: sale, error: saleError } = await supabase
     .from("sales_orders")
-    .select(
-      "id, status, user_id, customer_id, credit_days, dispatched_at, total_amount, currency, advance_payment_percentage"
-    )
+    .select("*")
     .eq("id", saleId)
     .eq("organization_id", orgId)
     .maybeSingle();
@@ -5099,7 +5118,7 @@ async function fetchSaleForDispatch(
 
   assertCanManageSale(accessContext, sale.user_id ?? null);
 
-  return sale;
+  return sale as SalesOrder;
 }
 
 export async function dispatchSaleOrder(
@@ -5150,6 +5169,11 @@ export async function dispatchSaleOrder(
   if (currentStatus !== "CONFIRMED" && currentStatus !== "DISPATCH") {
     throw new Error("Solo las ventas confirmadas pueden despacharse");
   }
+  assertCommercialDispatchApproved(
+    currentStatus,
+    remittanceConfiguration.data?.commercial_sale_review_enabled,
+    sale.commercial_approved_at
+  );
 
   const dispatchedAt = sale.dispatched_at ?? new Date().toISOString();
   const { error: updateError } = await supabase
@@ -5182,6 +5206,18 @@ export async function dispatchSaleOrder(
   });
 
   return { status: "DISPATCH" };
+}
+
+function assertCommercialDispatchApproved(
+  status: SalesOrderStatus,
+  enabled: boolean | undefined,
+  approvedAt: string | null | undefined
+) {
+  if (status === "CONFIRMED" && enabled && !approvedAt) {
+    throw new Error(
+      "La venta requiere aprobación comercial antes del despacho"
+    );
+  }
 }
 
 function resolveDispatchAdvancePercentage(sale: {
@@ -7339,7 +7375,7 @@ export async function updateSaleOrder(
         saleId,
         totalAmount: Number(updatedSale.total_amount ?? 0),
         advancePercentage: input.advancePaymentPercentage,
-        customerId: updatedSale.customer_id,
+        customerId: requireRegisteredCustomerId(updatedSale.customer_id),
         dueDate: computeDueDate(
           updatedSale.sale_date,
           updatedSale.expiration_date,

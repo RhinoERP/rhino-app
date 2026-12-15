@@ -94,24 +94,121 @@ function fileName(report: ReportResult, extension: string): string {
   return `${safe || "reporte"}.${extension}`;
 }
 
+const EXCEL_FORMATS: Record<MeasureFormat, string> = {
+  money: '"$" #,##0',
+  number: "#,##0",
+  decimal: "#,##0.00",
+  percent: '0.0"%"',
+};
+
+type ExcelColumn = {
+  header: string;
+  format: string | null;
+  width: number;
+  value: (row: ReportResult["rows"][number]) => string | number;
+  total: string | number;
+};
+
+function excelColumns(report: ReportResult): ExcelColumn[] {
+  const cols: ExcelColumn[] = [
+    {
+      header: report.groupLabel ?? "Total",
+      format: null,
+      width: 34,
+      value: (r) => r.label,
+      total: "Total",
+    },
+  ];
+  for (const m of report.measures) {
+    cols.push({
+      header: m.label,
+      format: EXCEL_FORMATS[m.format],
+      width: 18,
+      value: (r) => r.values[m.key] ?? 0,
+      total: report.totals[m.key] ?? 0,
+    });
+    const prev = report.previousByKey;
+    if (prev) {
+      cols.push({
+        header: `${m.label} (anterior)`,
+        format: EXCEL_FORMATS[m.format],
+        width: 18,
+        value: (r) => prev[r.key]?.[m.key] ?? 0,
+        total: report.previousTotals?.[m.key] ?? 0,
+      });
+      cols.push({
+        header: "Variación %",
+        format: EXCEL_FORMATS.percent,
+        width: 13,
+        value: (r) => delta(r.values[m.key] ?? 0, prev[r.key]?.[m.key]) ?? "",
+        total:
+          delta(report.totals[m.key] ?? 0, report.previousTotals?.[m.key]) ??
+          "",
+      });
+    }
+  }
+  const main = report.measures[0];
+  for (const series of report.series) {
+    cols.push({
+      header: `${main?.label} · ${series}`,
+      format: main ? EXCEL_FORMATS[main.format] : null,
+      width: 16,
+      value: (r) => r.split?.[series] ?? 0,
+      total: report.rows.reduce((sum, r) => sum + (r.split?.[series] ?? 0), 0),
+    });
+  }
+  return cols;
+}
+
+function filtersLine(report: ReportResult): string {
+  return (
+    report.spec.filters
+      .map((f) => `${f.dimension}: ${f.values.join(", ")}`)
+      .join(" · ") || "Ninguno"
+  );
+}
+
+/** Excel prolijo: título, período, filtros, columnas con formato y totales. */
 export async function downloadExcel(report: ReportResult): Promise<void> {
   const XLSX = await import("xlsx");
-  const sheet = XLSX.utils.json_to_sheet(exportRows(report));
+  const cols = excelColumns(report);
+  const top: (string | number)[][] = [
+    [report.title],
+    [[report.datasetLabel, report.periodLabel].filter(Boolean).join(" · ")],
+    [`Filtros: ${filtersLine(report)}`],
+    [`Generado el ${new Date().toLocaleString("es-AR")} · RhinosApp`],
+    [],
+    cols.map((c) => c.header),
+  ];
+  const body = report.rows.map((r) => cols.map((c) => c.value(r)));
+  const totals = report.groupLabel ? [cols.map((c) => c.total)] : [];
+  const sheet = XLSX.utils.aoa_to_sheet([...top, ...body, ...totals]);
+  const firstRow = top.length;
+  const lastRow = firstRow + body.length + totals.length;
+  cols.forEach((c, ci) => {
+    if (!c.format) {
+      return;
+    }
+    for (let ri = firstRow; ri < lastRow; ri++) {
+      const cell = sheet[XLSX.utils.encode_cell({ r: ri, c: ci })];
+      if (cell && typeof cell.v === "number") {
+        cell.z = c.format;
+      }
+    }
+  });
+  sheet["!cols"] = cols.map((c) => ({ wch: c.width }));
+  sheet["!merges"] = [0, 1, 2, 3].map((r) => ({
+    s: { r, c: 0 },
+    e: { r, c: Math.max(0, cols.length - 1) },
+  }));
+  sheet["!autofilter"] = {
+    ref: XLSX.utils.encode_range({
+      s: { r: firstRow - 1, c: 0 },
+      e: { r: firstRow - 1 + body.length, c: cols.length - 1 },
+    }),
+  };
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, "Reporte");
-  const info = XLSX.utils.aoa_to_sheet([
-    ["Reporte", report.title],
-    ["Datos", report.datasetLabel],
-    ["Período", report.periodLabel ?? ""],
-    [
-      "Filtros",
-      report.spec.filters
-        .map((f) => `${f.dimension}: ${f.values.join(", ")}`)
-        .join(" · ") || "Ninguno",
-    ],
-    ["Generado", new Date().toLocaleString("es-AR")],
-  ]);
-  XLSX.utils.book_append_sheet(book, info, "Info");
   XLSX.writeFile(book, fileName(report, "xlsx"));
 }
 

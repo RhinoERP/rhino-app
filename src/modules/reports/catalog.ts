@@ -26,7 +26,7 @@ export type Measure = {
   format: MeasureFormat;
   agg: Aggregation;
   hint?: string;
-  /** Dato general de la empresa: solo para quien gestiona IA Comercial. */
+  /** Dato general de la empresa: solo para la administración. */
   managerOnly?: boolean;
 };
 
@@ -151,6 +151,18 @@ export const DATASETS: Dataset[] = [
         label: "Cantidad de ventas",
         format: "number",
         agg: { kind: "count" },
+      },
+      {
+        key: "unidades",
+        label: "Unidades / piezas",
+        format: "decimal",
+        agg: sum("unidades"),
+      },
+      {
+        key: "kilos",
+        label: "Kilos / litros",
+        format: "decimal",
+        agg: sum("kilos"),
       },
       {
         key: "ticket",

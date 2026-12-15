@@ -1,9 +1,10 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getActiveInvitationsBySlug } from "@/modules/organizations/service/invitations.service";
-import { getOrganizationMembersBySlug } from "@/modules/organizations/service/members.service";
+import { getOrganizationMembersWithUsersAdmin } from "@/modules/organizations/service/members.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { getOrganizationRolesBySlug } from "@/modules/organizations/service/roles.service";
 import { isOrganizationModuleEnabled } from "@/modules/organizations/utils/module-flags";
+import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 import { MembersDataTable } from "./data-table";
 import { InvitationsDataTable } from "./invitations-data-table";
 
@@ -15,8 +16,9 @@ type MiembrosPageProps = {
 
 export default async function MiembrosPage({ params }: MiembrosPageProps) {
   const { orgSlug } = await params;
+  await ensure("organization.admin", orgSlug);
   const [members, roles, invitations, org] = await Promise.all([
-    getOrganizationMembersBySlug(orgSlug),
+    getOrganizationMembersWithUsersAdmin(orgSlug),
     getOrganizationRolesBySlug(orgSlug),
     getActiveInvitationsBySlug(orgSlug),
     getOrganizationBySlug(orgSlug),

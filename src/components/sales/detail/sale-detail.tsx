@@ -22,6 +22,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AsientoModal } from "@/components/accounting/asiento-modal";
 import { FiscalExchangeRateInput } from "@/components/arca/fiscal-exchange-rate-input";
+import { ReconcileSaleInvoiceButton } from "@/components/arca/reconcile-sale-invoice-button";
+import { PreSaleCustomerAccount } from "@/components/collections/pre-sale-customer-account";
 import { CaseUnitQuantityFields } from "@/components/products/case-unit-quantity-fields";
 import { CaseUnitQuantitySummary } from "@/components/products/case-unit-quantity-summary";
 import { PreSaleCreationComparison } from "@/components/sales/detail/pre-sale-creation-comparison";
@@ -30,6 +32,7 @@ import { SalesAdvanceCard } from "@/components/sales/detail/sales-advance-card";
 import { RemittanceMaskPrintModal } from "@/components/sales/remittance-mask-print-modal";
 import { RemittancePreviewButton } from "@/components/sales/remittance-preview-button";
 import { RemittancePreviewModal } from "@/components/sales/remittance-preview-modal";
+import { CommercialReviewBadge } from "@/components/sales/shared/commercial-review-badge";
 import { ItemExtrasList } from "@/components/shared/item-extras-list";
 import { OperationalWarehouseField } from "@/components/stock/operational-warehouse-field";
 import { Badge } from "@/components/ui/badge";
@@ -105,6 +108,7 @@ import type { WarehouseOption } from "@/modules/inventory/utils/warehouse-presen
 import { generateRemittanceNumber } from "@/modules/organizations/actions/generate-remittance-number.action";
 import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
 import type { OrganizationMember } from "@/modules/organizations/service/members.service";
+import { approveCommercialSaleAction } from "@/modules/sales/actions/approve-commercial-sale.action";
 import { validateConfirmSaleStockAction } from "@/modules/sales/actions/validate-confirm-sale-stock.action";
 import { useConfirmSaleMutation } from "@/modules/sales/hooks/use-confirm-sale-mutation";
 import { useDeliverSaleMutation } from "@/modules/sales/hooks/use-deliver-sale-mutation";
@@ -258,6 +262,9 @@ type SaleDetailProps = {
   creditNotes: CreditNote[];
   isProductionEnabled: boolean;
   preSaleCreationSnapshot?: PreSaleCreationSnapshot | null;
+  canApproveCommercialSale?: boolean;
+  canReadCollections?: boolean;
+  canReadAllCollections?: boolean;
 };
 
 type SellerOption = Pick<OrganizationMember, "user_id" | "user">;
@@ -883,6 +890,9 @@ export function SaleDetail({
   creditNotes,
   isProductionEnabled,
   preSaleCreationSnapshot,
+  canApproveCommercialSale = false,
+  canReadCollections = false,
+  canReadAllCollections = false,
 }: SaleDetailProps) {
   const router = useRouter();
   const [accountingPayload, setAccountingPayload] =
@@ -1053,6 +1063,10 @@ export function SaleDetail({
   const requireCarrier = orgSettings?.require_carrier_on_dispatch ?? false;
   const allowPreventaArcaInvoicing =
     orgSettings?.allow_preventa_arca_invoicing ?? false;
+  const commercialReviewEnabled =
+    orgSettings?.commercial_sale_review_enabled ?? false;
+  const awaitingCommercialApproval =
+    commercialReviewEnabled && isConfirmedSale && !sale.commercial_approved_at;
   const invoiceEmailDraft = useMemo(() => {
     const invoiceReference = getSaleInvoiceReference(sale);
     const templateValues = {
@@ -1089,6 +1103,8 @@ export function SaleDetail({
   const [isGeneratingRemittance, setIsGeneratingRemittance] = useState(false);
   const [isDelivering, setIsDelivering] = useState(false);
   const [isCheckingConfirmStock, setIsCheckingConfirmStock] = useState(false);
+  const [isApprovingCommercialSale, setIsApprovingCommercialSale] =
+    useState(false);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [generatedRemittancePdf, setGeneratedRemittancePdf] = useState<{
     filename: string;
@@ -1397,6 +1413,7 @@ export function SaleDetail({
     isDispatchedSale ||
     isDeliveredSale ||
     isArcaAuthorized ||
+    persistedArcaStatus === "pending" ||
     canIssueArcaInvoiceForPreventa(sale.status, allowPreventaArcaInvoicing);
   const hasCustomerCuit = Boolean(sale.customer.cuit?.trim());
   const hasCustomerTaxCondition = Boolean(sale.customer.tax_condition?.trim());
@@ -2201,6 +2218,24 @@ export function SaleDetail({
     }
   };
 
+  const handleCommercialApproval = async () => {
+    setIsApprovingCommercialSale(true);
+    setError(null);
+    try {
+      await approveCommercialSaleAction(orgSlug, sale.id);
+      setSuccessMessage("Venta aprobada por comercial.");
+      router.refresh();
+    } catch (approvalError) {
+      setError(
+        approvalError instanceof Error
+          ? approvalError.message
+          : "No se pudo aprobar la venta."
+      );
+    } finally {
+      setIsApprovingCommercialSale(false);
+    }
+  };
+
   const handleDeliver = async () => {
     if (isProductionLocked) {
       setError(
@@ -2449,6 +2484,11 @@ export function SaleDetail({
         >
           {statusInfo.label}
         </Badge>
+        {commercialReviewEnabled && isConfirmedSale ? (
+          <CommercialReviewBadge
+            approved={Boolean(sale.commercial_approved_at)}
+          />
+        ) : null}
 
         <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
           {!relatedOrder && isDraftSale ? (
@@ -2549,6 +2589,7 @@ export function SaleDetail({
           ) : null}
           {canManageSale &&
           isConfirmedSale &&
+          !awaitingCommercialApproval &&
           !relatedOrder &&
           !orgSettings?.remittance_fiscal_enabled ? (
             <Button
@@ -2603,6 +2644,49 @@ export function SaleDetail({
           {sale.sale_number ?? sale.invoice_number ?? sale.id.slice(0, 6)}
         </h1>
       </div>
+
+      {commercialReviewEnabled && isConfirmedSale ? (
+        <div className="space-y-4">
+          {awaitingCommercialApproval ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>Revisión comercial pendiente</CardTitle>
+                <CardDescription>
+                  Revisá la venta y la cuenta corriente del cliente antes de
+                  aprobarla. El despacho queda bloqueado hasta entonces.
+                </CardDescription>
+              </CardHeader>
+              {canApproveCommercialSale ? (
+                <CardContent>
+                  <Button
+                    disabled={
+                      isApprovingCommercialSale || !canReadAllCollections
+                    }
+                    onClick={handleCommercialApproval}
+                    type="button"
+                  >
+                    {isApprovingCommercialSale
+                      ? "Aprobando..."
+                      : "Aprobar por comercial"}
+                  </Button>
+                  {canReadAllCollections ? null : (
+                    <p className="mt-2 text-muted-foreground text-sm">
+                      Se requiere lectura de todas las cobranzas para revisar la
+                      cuenta corriente antes de aprobar.
+                    </p>
+                  )}
+                </CardContent>
+              ) : null}
+            </Card>
+          ) : null}
+          <PreSaleCustomerAccount
+            canReadCollections={canReadCollections}
+            customerId={sale.customer_id ?? ""}
+            customerName={getSaleCustomerDisplayName(sale)}
+            orgSlug={orgSlug}
+          />
+        </div>
+      ) : null}
 
       {isDraftSale && relatedOrder ? (
         <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
@@ -2714,6 +2798,13 @@ export function SaleDetail({
                   {isEmittingInvoice ? "Emitiendo..." : "Emitir factura"}
                 </Button>
               ) : null}
+              {persistedArcaStatus === "pending" &&
+                arcaReadiness.canIssueInvoices && (
+                  <ReconcileSaleInvoiceButton
+                    orgSlug={orgSlug}
+                    saleId={sale.id}
+                  />
+                )}
             </div>
           </CardHeader>
           <CardContent className="space-y-4">

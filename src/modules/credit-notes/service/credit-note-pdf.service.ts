@@ -181,6 +181,7 @@ export type CreditNotePDFData = {
   };
   customer: {
     businessName: string;
+    document?: { type: "DNI" | "CUIT"; number: string };
     fantasyName?: string | null;
     cuit?: string | null;
     taxCondition?: string | null;
@@ -210,6 +211,8 @@ export type CreditNotePDFData = {
   sourceDocuments: CreditNotePDFSourceDocument[];
   fiscal: {
     isAuthorized: boolean;
+    currency?: string;
+    currencyRate?: number;
     number: string | null;
     cae: string | null;
     caeExpiresAt: string | null;
@@ -366,7 +369,10 @@ export function buildCreditNotePDFData(
     issueDate: creditNote.issueDate,
     invoiceType: creditNote.invoiceType,
     originType: creditNote.originType,
-    reason: creditNote.reason,
+    reason:
+      creditNote.reasonCode != null && creditNote.reason
+        ? `${creditNote.reasonCode} — ${creditNote.reason}`
+        : creditNote.reason,
     issuer: {
       organizationName: issuerName || businessName,
       businessName,
@@ -550,14 +556,21 @@ export function buildCreditNoteQrVerifierUrl(
   }
 
   const fallbackCurrencyCode = data.sale?.currency === "USD" ? "DOL" : "PES";
-  const currencyCode = data.sale?.fiscalCurrency?.code ?? fallbackCurrencyCode;
+  const currencyCode =
+    data.fiscal.currency ??
+    data.sale?.fiscalCurrency?.code ??
+    fallbackCurrencyCode;
   const currencyRate =
-    data.sale?.fiscalCurrency?.rate ?? (currencyCode === "PES" ? 1 : null);
+    (data.fiscal.currency === undefined
+      ? data.sale?.fiscalCurrency?.rate
+      : data.fiscal.currencyRate) ?? (currencyCode === "PES" ? 1 : null);
   if (currencyCode === "DOL" && currencyRate === null) {
     return null;
   }
 
   try {
+    const document = data.customer.document;
+    const cuitDocumentType = document || data.customer.cuit ? 80 : null;
     return buildArcaQrVerifierUrlFromInput({
       issueDate: data.issueDate,
       issuerCuit: data.issuer.cuit,
@@ -567,8 +580,10 @@ export function buildCreditNoteQrVerifierUrl(
       totalAmount: data.amount,
       currency: currencyCode,
       currencyRate: currencyRate ?? 1,
-      receiverDocumentNumber: getNumericIdentifier(data.customer.cuit),
-      receiverDocumentType: data.customer.cuit ? 80 : null,
+      receiverDocumentNumber: getNumericIdentifier(
+        document?.number ?? data.customer.cuit
+      ),
+      receiverDocumentType: document?.type === "DNI" ? 96 : cuitDocumentType,
       authorizationCode: data.fiscal.cae,
     });
   } catch {
@@ -884,7 +899,7 @@ function buildCustomerHtml(
         </div>
         <div class="customer-cell">
           <div><span>Cuenta Nro</span><strong>${displayValue(data.customer.clientNumber)}</strong></div>
-          <div><span>CUIT</span><strong>${displayValue(data.customer.cuit)}</strong></div>
+          <div><span>${data.customer.document?.type === "DNI" ? "DNI" : "CUIT"}</span><strong>${displayValue(data.customer.document?.number ?? data.customer.cuit)}</strong></div>
           <div><span>Comp. asociado</span><strong>${displayValue(getReferenceDocument(data))}</strong></div>
           <div><span>Fecha Vto.</span><strong>${expirationDate}</strong></div>
           ${data.externalReference ? `<div><span>Referencia</span><strong>${escapeHtml(data.externalReference)}</strong></div>` : ""}

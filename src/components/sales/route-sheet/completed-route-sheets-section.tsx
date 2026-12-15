@@ -23,12 +23,14 @@ import type { RouteSheetWithSales } from "@/modules/route-sheets/types";
 import { RouteSheetCarrierGroup } from "./route-sheet-carrier-group";
 
 type CompletedRouteSheetsSectionProps = {
+  canIssueInvoices: boolean;
   canManage: boolean;
   canRead: boolean;
   orgSlug: string;
 };
 
 export function CompletedRouteSheetsSection({
+  canIssueInvoices,
   canManage,
   canRead,
   orgSlug,
@@ -166,6 +168,7 @@ export function CompletedRouteSheetsSection({
             )}
 
             <CompletedRouteSheetsList
+              canIssueInvoices={canIssueInvoices}
               canManage={canManage}
               canRead={canRead}
               isError={isError}
@@ -181,6 +184,7 @@ export function CompletedRouteSheetsSection({
 }
 
 type CompletedRouteSheetsListProps = {
+  canIssueInvoices: boolean;
   canManage: boolean;
   canRead: boolean;
   isLoading: boolean;
@@ -190,6 +194,7 @@ type CompletedRouteSheetsListProps = {
 };
 
 function CompletedRouteSheetsList({
+  canIssueInvoices,
   canManage,
   canRead,
   isLoading,
@@ -230,6 +235,7 @@ function CompletedRouteSheetsList({
     <div className="space-y-3">
       {routeSheets.map((routeSheet) => (
         <RouteSheetCarrierGroup
+          canIssueInvoices={canIssueInvoices}
           canManage={canManage}
           canRead={canRead}
           key={routeSheet.id}

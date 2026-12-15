@@ -50,6 +50,7 @@ import {
 import { createReturnCreditNoteAction } from "@/modules/credit-notes/actions/create-return-credit-note.action";
 import { getReturnCreditNoteSaleDetailAction } from "@/modules/credit-notes/actions/get-return-credit-note-sale-detail.action";
 import { creditNotesQueryKey } from "@/modules/credit-notes/queries/query-keys";
+import type { CreditNoteReasonOption } from "@/modules/credit-notes/service/credit-note-reasons.service";
 import type { Customer } from "@/modules/customers/types";
 import { isAuthorizedPreventaInvoice } from "@/modules/sales/preventa-invoicing";
 import type {
@@ -66,6 +67,7 @@ type CreateCreditNoteDialogProps = {
   customers: Customer[];
   suppliers: Supplier[];
   supplierDifferentiatedCredits: boolean;
+  reasonOptions: CreditNoteReasonOption[];
 };
 
 const ELIGIBLE_STATUSES = new Set(["CONFIRMED", "DISPATCH", "DELIVERED"]);
@@ -547,6 +549,87 @@ function SupplierPicker({
   );
 }
 
+function ReasonPicker({
+  reasons,
+  reasonCode,
+  onChange,
+}: {
+  reasons: CreditNoteReasonOption[];
+  reasonCode: string;
+  onChange: (code: string) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const selected = reasons.find((reason) => String(reason.code) === reasonCode);
+
+  return (
+    <Popover
+      onOpenChange={(open) => {
+        setIsOpen(open);
+        if (!open) {
+          setSearch("");
+        }
+      }}
+      open={isOpen}
+    >
+      <PopoverTrigger asChild>
+        <Button
+          aria-expanded={isOpen}
+          className="w-full justify-between text-left font-normal"
+          disabled={reasons.length === 0}
+          id="nc-reason-code"
+          role="combobox"
+          variant="outline"
+        >
+          <span className="truncate">
+            {selected?.description ?? "Seleccioná un motivo..."}
+          </span>
+          <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-[var(--radix-popover-trigger-width)] max-w-[90vw] p-0"
+        onWheel={(event) => event.stopPropagation()}
+        sideOffset={8}
+      >
+        <Command>
+          <CommandInput
+            onValueChange={setSearch}
+            placeholder="Buscar motivo..."
+            value={search}
+          />
+          <CommandList key={search}>
+            <CommandEmpty>Sin resultados.</CommandEmpty>
+            <CommandGroup>
+              {reasons.map((reason) => (
+                <CommandItem
+                  key={reason.code}
+                  onSelect={() => {
+                    onChange(String(reason.code));
+                    setIsOpen(false);
+                  }}
+                  value={normalizeSearchValue(reason.description)}
+                >
+                  <span className="min-w-0 flex-1">{reason.description}</span>
+                  <Check
+                    className={cn(
+                      "size-4 shrink-0 text-primary transition-opacity",
+                      reasonCode === String(reason.code)
+                        ? "opacity-100"
+                        : "opacity-0"
+                    )}
+                  />
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function ReturnItemRow({
   item,
   currency,
@@ -687,6 +770,7 @@ export function CreateCreditNoteDialog({
   customers,
   suppliers,
   supplierDifferentiatedCredits,
+  reasonOptions,
 }: CreateCreditNoteDialogProps) {
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -698,6 +782,7 @@ export function CreateCreditNoteDialog({
     string | null
   >(null);
   const [mode, setMode] = useState<"sale" | "direct" | "return">("sale");
+  const [reasonCode, setReasonCode] = useState("");
   const [salesOrderId, setSalesOrderId] = useState("");
   const [customerId, setCustomerId] = useState("");
   const [supplierId, setSupplierId] = useState("");
@@ -791,6 +876,9 @@ export function CreateCreditNoteDialog({
     [returnItemStates, returnSale, returnableItems]
   );
   const hasAnyReturn = returnTotal > 0;
+  const selectedReason = reasonOptions.find(
+    (option) => String(option.code) === reasonCode
+  );
 
   useEffect(() => {
     if (!(open && mode === "return" && salesOrderId)) {
@@ -838,6 +926,7 @@ export function CreateCreditNoteDialog({
   }, [mode, open, orgSlug, salesOrderId]);
 
   function reset() {
+    setReasonCode("");
     setSalesOrderId("");
     setCustomerId("");
     setSupplierId("");
@@ -989,8 +1078,8 @@ export function CreateCreditNoteDialog({
       toast.error("Seleccioná al menos un producto a devolver");
       return;
     }
-    if (!returnReason.trim()) {
-      toast.error("Ingresá el motivo de la devolución");
+    if (!selectedReason) {
+      toast.error("Seleccioná un motivo de nota de crédito");
       return;
     }
 
@@ -1047,7 +1136,8 @@ export function CreateCreditNoteDialog({
       const result = await createReturnCreditNoteAction({
         orgSlug,
         saleId: salesOrderId,
-        reason: returnReason.trim(),
+        reason: returnReason.trim() || selectedReason.description,
+        reasonCode: selectedReason.code,
         notes: returnNotes.trim() || null,
         items,
       });
@@ -1109,6 +1199,10 @@ export function CreateCreditNoteDialog({
   }
 
   async function handleManualCreditNoteSubmit() {
+    if (!selectedReason) {
+      toast.error("Seleccioná un motivo de nota de crédito");
+      return;
+    }
     const parsedAmount = Number.parseFloat(amount);
     const error = validateForm(parsedAmount);
     if (error) {
@@ -1122,6 +1216,7 @@ export function CreateCreditNoteDialog({
         orgSlug,
         salesOrderId: mode === "sale" ? salesOrderId : null,
         amount: parsedAmount,
+        reasonCode: selectedReason.code,
         observations: observations.trim() || null,
         isHistorical: mode === "direct",
         customerId: mode === "direct" ? customerId : undefined,
@@ -1193,66 +1288,54 @@ export function CreateCreditNoteDialog({
           </DialogHeader>
 
           <div className="space-y-4 py-2">
-            <div className="grid grid-cols-3 rounded-lg border p-1">
-              <button
-                className={cn(
-                  "rounded-md px-3 py-1.5 font-medium text-sm transition-colors",
-                  mode === "sale"
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-                onClick={() => {
-                  setMode("sale");
-                  setCustomerId("");
-                  setSupplierId("");
-                  setReturnSale(null);
-                  setReturnedQuantities({});
-                  setReturnedUnitQuantities({});
-                  setExistingReturnCreditNoteTotal(0);
-                  setReturnItemStates({});
+            <div className="space-y-1.5">
+              <Label htmlFor="nc-mode">Modalidad de la nota de crédito</Label>
+              <select
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                id="nc-mode"
+                onChange={(event) => {
+                  const nextMode = event.target.value as typeof mode;
+                  setMode(nextMode);
+                  if (nextMode === "direct") {
+                    setSalesOrderId("");
+                  } else {
+                    setCustomerId("");
+                    setSupplierId("");
+                  }
+                  if (nextMode === "return") {
+                    setAmount("");
+                    setObservations("");
+                  } else {
+                    setReturnSale(null);
+                    setReturnedQuantities({});
+                    setReturnedUnitQuantities({});
+                    setExistingReturnCreditNoteTotal(0);
+                    setReturnItemStates({});
+                  }
                 }}
-                type="button"
+                value={mode}
               >
-                Con venta
-              </button>
-              <button
-                className={cn(
-                  "rounded-md px-3 py-1.5 font-medium text-sm transition-colors",
-                  mode === "return"
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-                onClick={() => {
-                  setMode("return");
-                  setCustomerId("");
-                  setSupplierId("");
-                  setAmount("");
-                  setObservations("");
-                }}
-                type="button"
-              >
-                Por devolución
-              </button>
-              <button
-                className={cn(
-                  "rounded-md px-3 py-1.5 font-medium text-sm transition-colors",
-                  mode === "direct"
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-                onClick={() => {
-                  setMode("direct");
-                  setSalesOrderId("");
-                  setReturnSale(null);
-                  setReturnedQuantities({});
-                  setReturnedUnitQuantities({});
-                  setExistingReturnCreditNoteTotal(0);
-                  setReturnItemStates({});
-                }}
-                type="button"
-              >
-                Sin venta
-              </button>
+                <option value="sale">Con venta</option>
+                <option value="return">Por devolución</option>
+                <option value="direct">Sin venta</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="nc-reason-code">
+                Motivo de la nota de crédito *
+              </Label>
+              <ReasonPicker
+                onChange={setReasonCode}
+                reasonCode={reasonCode}
+                reasons={reasonOptions}
+              />
+              {reasonOptions.length === 0 && (
+                <p className="text-destructive text-sm" role="alert">
+                  No se cargaron los motivos. Revisá la migración y los permisos
+                  del catálogo.
+                </p>
+              )}
             </div>
 
             {mode === "sale" && (
@@ -1380,11 +1463,13 @@ export function CreateCreditNoteDialog({
 
                 <div className="grid gap-4 md:grid-cols-[1fr_180px]">
                   <div className="space-y-1.5">
-                    <Label htmlFor="nc-return-reason">Motivo *</Label>
+                    <Label htmlFor="nc-return-reason">
+                      Detalle de la devolución (opcional)
+                    </Label>
                     <Input
                       id="nc-return-reason"
                       onChange={(event) => setReturnReason(event.target.value)}
-                      placeholder="Ej: producto vencido, error en pedido..."
+                      placeholder="Agregá detalles si hace falta..."
                       value={returnReason}
                     />
                   </div>
@@ -1528,7 +1613,9 @@ export function CreateCreditNoteDialog({
             </Button>
             <Button
               disabled={
-                isSubmitting || (mode === "return" && isLoadingReturnSale)
+                isSubmitting ||
+                reasonOptions.length === 0 ||
+                (mode === "return" && isLoadingReturnSale)
               }
               onClick={handleSubmit}
               type="button"

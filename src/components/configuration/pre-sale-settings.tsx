@@ -51,6 +51,7 @@ const invoiceTypes: { value: InvoiceType; label: string }[] =
 const formSchema = z
   .object({
     allow_preventa_arca_invoicing: z.boolean(),
+    commercial_sale_review_enabled: z.boolean(),
     seller_offline_snapshot_enabled: z.boolean(),
     seller_offline_snapshot_ttl_hours: z.number().int().min(1).max(168),
     seller_offline_purge_after_hours: z.number().int().min(1).max(720),
@@ -112,6 +113,7 @@ export function PreSaleSettings({ orgSlug }: PreSaleSettingsProps) {
     resolver: zodResolver(formSchema),
     defaultValues: {
       allow_preventa_arca_invoicing: false,
+      commercial_sale_review_enabled: false,
       seller_offline_snapshot_enabled: false,
       seller_offline_snapshot_ttl_hours: 12,
       seller_offline_purge_after_hours: 72,
@@ -131,6 +133,8 @@ export function PreSaleSettings({ orgSlug }: PreSaleSettingsProps) {
         form.reset({
           allow_preventa_arca_invoicing:
             result.data.allow_preventa_arca_invoicing ?? false,
+          commercial_sale_review_enabled:
+            result.data.commercial_sale_review_enabled ?? false,
           seller_offline_snapshot_enabled:
             result.data.seller_offline_snapshot_enabled ?? false,
           seller_offline_snapshot_ttl_hours:
@@ -197,6 +201,30 @@ export function PreSaleSettings({ orgSlug }: PreSaleSettingsProps) {
       <CardContent>
         <Form {...form}>
           <form className="space-y-6" onSubmit={form.handleSubmit(onSubmit)}>
+            <FormField
+              control={form.control}
+              name="commercial_sale_review_enabled"
+              render={({ field }) => (
+                <FormItem className="flex flex-row items-center justify-between gap-4 rounded-lg border p-4">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <FormLabel>Revisión comercial antes del despacho</FormLabel>
+                    <FormDescription>
+                      Las ventas confirmadas deberán ser aprobadas por un
+                      usuario con el permiso de revisión comercial antes de
+                      despacharse. Asignale también lectura de todas las
+                      cobranzas a ese rol.
+                    </FormDescription>
+                  </div>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      className="shrink-0"
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
             <FormField
               control={form.control}
               name="allow_preventa_arca_invoicing"

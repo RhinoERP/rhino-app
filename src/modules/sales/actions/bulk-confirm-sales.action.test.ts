@@ -15,10 +15,16 @@ vi.mock("../service/sales.service", () => ({
   confirmSaleOrder: mocks.confirm,
 }));
 
-function sale(customerId: string | null, organizationId = "org") {
+function sale(
+  customerId: string | null,
+  organizationId = "org",
+  salesChannel = "WHOLESALE"
+) {
   return {
-    id: `sale-${organizationId}`,
+    id: salesChannel === "WHOLESALE" ? `sale-${organizationId}` : "sale-meli",
     organization_id: organizationId,
+    sales_channel: salesChannel,
+    status: "DRAFT",
     sale_number: 1,
     customer_id: customerId,
     user_id: "seller",
@@ -31,12 +37,10 @@ function sale(customerId: string | null, organizationId = "org") {
 function installClient(rows: ReturnType<typeof sale>[]) {
   mocks.client.mockResolvedValue({
     from: () => {
-      const filters = new Map<string, unknown>();
+      const filters = new Map<keyof ReturnType<typeof sale>, unknown>();
       const result = Promise.resolve().then(() => ({
-        data: rows.filter(
-          (row) =>
-            !filters.has("organization_id") ||
-            row.organization_id === filters.get("organization_id")
+        data: rows.filter((row) =>
+          [...filters].every(([column, value]) => row[column] === value)
         ),
         error: null,
       }));
@@ -47,10 +51,12 @@ function installClient(rows: ReturnType<typeof sale>[]) {
       });
       query.select.mockReturnValue(query);
       query.in.mockReturnValue(query);
-      query.eq.mockImplementation((column: string, value: unknown) => {
-        filters.set(column, value);
-        return query;
-      });
+      query.eq.mockImplementation(
+        (column: keyof ReturnType<typeof sale>, value: unknown) => {
+          filters.set(column, value);
+          return query;
+        }
+      );
       return query;
     },
   });
@@ -80,13 +86,23 @@ describe("bulkConfirmSalesAction", () => {
     );
   });
 
+  it("only confirms wholesale sales even when a Meli sale has a registered buyer", async () => {
+    installClient([sale("customer"), sale("buyer", "org", "MERCADO_LIBRE")]);
+    const result = await bulkConfirmSalesAction("org", [
+      "sale-org",
+      "sale-meli",
+    ]);
+    expect(result.results.map((row) => row.saleId)).toEqual(["sale-org"]);
+    expect(mocks.confirm).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects a customerless sale before any confirmation or stock change", async () => {
     installClient([sale(null)]);
     const result = await bulkConfirmSalesAction("org", ["sale-org"]);
     expect(result.results).toEqual([
       expect.objectContaining({
         ok: false,
-        error: "La venta no tiene un cliente asociado.",
+        error: "La confirmación mayorista requiere un cliente registrado.",
       }),
     ]);
     expect(mocks.confirm).not.toHaveBeenCalled();

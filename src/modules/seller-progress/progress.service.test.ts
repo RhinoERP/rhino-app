@@ -22,10 +22,12 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: mocks.client,
 }));
 
+import { emptyKpis } from "./progress";
 import {
   getCurrentSellerBillingProgress,
   getSellerProgress,
   saveSellerProgressGoal,
+  saveSellerProgressLayout,
 } from "./progress.service";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -42,6 +44,7 @@ function setup(
       {
         id: "sale-ana",
         organization_id: "org",
+        sales_channel: "WHOLESALE",
         user_id: USER,
         customer_id: "c",
         sale_date: "2026-11-02",
@@ -58,6 +61,7 @@ function setup(
       {
         id: "sale-beto",
         organization_id: "org",
+        sales_channel: "WHOLESALE",
         user_id: OTHER,
         customer_id: "c",
         sale_date: "2026-11-03",
@@ -199,7 +203,15 @@ function setup(
         ),
         error: table === "seller_progress_goals" ? goalError : null,
       }),
-      maybeSingle: async () => ({ data: { user_id: USER }, error: null }),
+      maybeSingle: () => {
+        let data: Record<string, unknown> | null = { user_id: USER };
+        if (table === "organization_settings") {
+          data = rows.organization_settings?.[0] ?? null;
+        } else if (table === "seller_progress_goals") {
+          data = rows.seller_progress_goals[0] ?? null;
+        }
+        return { data, error: null };
+      },
       upsert: (values: Record<string, unknown>) => {
         upserts.push({ table, values });
         return { error: null };
@@ -264,6 +276,12 @@ describe("acceso al progreso", () => {
       billing: 79,
       units: 8,
       sellingSites: 1,
+      kilos: 12.5,
+      boxes: 1,
+      newCustomers: 1,
+      buyingCustomers: 1,
+      products: 2,
+      visitedCustomers: 1,
     });
     for (const [table, column] of [
       ["sales_orders", "user_id"],
@@ -272,6 +290,150 @@ describe("acceso al progreso", () => {
     ]) {
       expect(filters).toContainEqual({ table, column, value: USER });
     }
+  });
+
+  it("respeta el diseño de la organización y no mezcla objetivos de marcas ajenas", async () => {
+    const { rows, filters } = setup();
+    rows.organization_settings = [
+      {
+        organization_id: "org",
+        settings: {
+          seller_progress_hidden_kpis: ["billing", "brandSales"],
+          seller_progress_brands: ["Sol"],
+        },
+      },
+    ];
+    rows.products[0].brand = "Sol";
+    rows.sales_order_items[0].subtotal = 60;
+    rows.seller_progress_goals.push({
+      id: "goal-ana",
+      organization_id: "org",
+      seller_id: USER,
+      period_month: "2026-11-01",
+      metric_targets: {
+        ...emptyKpis(),
+        brandSales: { Sol: 100, "Marca ajena": 900 },
+      },
+    });
+    const progress = await getSellerProgress("org");
+    expect(progress.hiddenKpis).toEqual(["billing", "brandSales"]);
+    expect(progress.brands).toEqual([]);
+    expect(progress.rows[0].brands).toEqual({});
+    expect(progress.rows[0].brandTargets).toEqual({});
+    expect(progress.rows[0].actual.billing).toBe(0);
+    expect(progress.brandOptions).toEqual([]);
+    expect(filters).toContainEqual({
+      table: "organization_settings",
+      column: "organization_id",
+      value: "org",
+    });
+  });
+
+  it("el administrador conserva los valores y objetivos ocultos para reactivarlos", async () => {
+    const { rows } = setup(true);
+    rows.organization_settings = [
+      {
+        organization_id: "org",
+        settings: {
+          seller_progress_hidden_kpis: ["brandSales"],
+          seller_progress_brands: ["Sol"],
+        },
+      },
+    ];
+    rows.products[0].brand = "Sol";
+    rows.sales_order_items[0].subtotal = 60;
+    rows.seller_progress_goals.push({
+      id: "goal-ana",
+      organization_id: "org",
+      seller_id: USER,
+      period_month: "2026-11-01",
+      metric_targets: {
+        ...emptyKpis(),
+        brandSales: { Sol: 100, "Marca ajena": 900 },
+      },
+    });
+    const progress = await getSellerProgress("org");
+    expect(progress.brands).toEqual(["Sol"]);
+    expect(progress.rows[0].brands).toEqual({ Sol: 60 });
+    expect(progress.rows[0].brandTargets).toEqual({ Sol: 100 });
+  });
+
+  it("solo el administrador activo puede modificar visibilidad y marcas de su organización", async () => {
+    setup();
+    await expect(
+      saveSellerProgressLayout({
+        orgSlug: "org",
+        hiddenKpis: ["billing"],
+        brands: [],
+      })
+    ).rejects.toThrow("Solo el administrador");
+
+    const { rows, upserts } = setup(true);
+    rows.products[0].brand = "Sol";
+    await expect(
+      saveSellerProgressLayout({
+        orgSlug: "org",
+        hiddenKpis: ["billing"],
+        brands: ["Marca ajena"],
+      })
+    ).rejects.toThrow("no pertenece");
+    await saveSellerProgressLayout({
+      orgSlug: "org",
+      hiddenKpis: ["billing"],
+      brands: ["Sol"],
+    });
+    expect(upserts).toContainEqual({
+      table: "organization_settings",
+      values: expect.objectContaining({
+        organization_id: "org",
+        settings: expect.objectContaining({
+          seller_progress_hidden_kpis: ["billing"],
+          seller_progress_brands: ["Sol"],
+        }),
+      }),
+    });
+  });
+
+  it("conserva metas por marca aunque el indicador esté oculto y rechaza marcas ajenas", async () => {
+    const { rows, upserts } = setup(true);
+    rows.organization_settings = [
+      {
+        organization_id: "org",
+        settings: {
+          seller_progress_hidden_kpis: ["brandSales"],
+          seller_progress_brands: ["Sol"],
+        },
+      },
+    ];
+    rows.seller_progress_goals.push({
+      id: "existing",
+      organization_id: "org",
+      seller_id: USER,
+      period_month: "2026-11-01",
+      metric_targets: { ...emptyKpis(), brandSales: { Antigua: 20 } },
+    });
+    const input = {
+      orgSlug: "org",
+      month: "2026-11-01",
+      sellerId: USER,
+      targets: { ...emptyKpis(), billing: 150 },
+      brandTargets: { Sol: 40 },
+    };
+    await saveSellerProgressGoal(input);
+    expect(upserts).toContainEqual({
+      table: "seller_progress_goals",
+      values: expect.objectContaining({
+        metric_targets: expect.objectContaining({
+          brandSales: { Antigua: 20, Sol: 40 },
+        }),
+      }),
+    });
+    await expect(
+      saveSellerProgressGoal({
+        ...input,
+        brandTargets: { "Marca ajena": 100 },
+      })
+    ).rejects.toThrow("marcas configuradas");
   });
 
   it("el inicio móvil consulta solo la facturación y meta propia, incluso para administradores", async () => {
@@ -321,6 +483,45 @@ describe("acceso al progreso", () => {
     });
   });
 
+  it("excluye la facturación y unidades de Mercado Libre del progreso mayorista", async () => {
+    const { rows } = setup(true);
+    rows.organization_settings = [
+      {
+        organization_id: "org",
+        settings: { seller_progress_brands: ["Sol"] },
+      },
+    ];
+    rows.products[0].brand = "Sol";
+    rows.sales_order_items[0].subtotal = 60;
+    rows.sales_orders.push({
+      ...rows.sales_orders[0],
+      id: "sale-meli",
+      sales_channel: "MERCADO_LIBRE",
+      status: "DELIVERED",
+      arca_status: "authorized",
+      arca_authorized_at: "2026-11-03T13:00:00Z",
+    });
+    rows.sales_order_items.push({
+      ...rows.sales_order_items[0],
+      id: "item-meli",
+      sales_order_id: "sale-meli",
+      quantity: 24,
+    });
+
+    const progress = await getSellerProgress("org");
+    expect(progress.rows[0].actual).toMatchObject({
+      billing: 79,
+      units: 8,
+      boxes: 1,
+      buyingCustomers: 1,
+      newCustomers: 1,
+    });
+    expect(progress.rows[0].brands).toEqual({ Sol: 60 });
+    expect(await getCurrentSellerBillingProgress("org")).toMatchObject({
+      actual: 79,
+    });
+  });
+
   it("solo un administrador puede guardar metas", async () => {
     setup();
     await expect(
@@ -329,6 +530,7 @@ describe("acceso al progreso", () => {
         month: "2026-11-01",
         sellerId: OTHER,
         targets: {
+          ...emptyKpis(),
           billing: 1,
           units: 0,
           sellingSites: 0,
@@ -392,7 +594,7 @@ describe("acceso al progreso", () => {
       },
     });
     const result = await getSellerProgress("org");
-    expect(result.rows[0].targets).toEqual({
+    expect(result.rows[0].targets).toMatchObject({
       billing: 0,
       units: 0,
       sellingSites: 0,
@@ -406,6 +608,7 @@ describe("acceso al progreso", () => {
       month: "2026-11-01",
       sellerId: OTHER,
       targets: {
+        ...emptyKpis(),
         billing: 100,
         units: 20,
         sellingSites: 2,
@@ -436,6 +639,7 @@ describe("acceso al progreso", () => {
       {
         id: "sale-ana-2",
         organization_id: "org",
+        sales_channel: "WHOLESALE",
         user_id: USER,
         customer_id: "c",
         sale_date: "2026-11-04",
@@ -451,6 +655,7 @@ describe("acceso al progreso", () => {
       {
         id: "sale-ana-3",
         organization_id: "org",
+        sales_channel: "WHOLESALE",
         user_id: USER,
         customer_id: "c",
         sale_date: "2026-11-05",

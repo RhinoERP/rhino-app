@@ -225,7 +225,10 @@ export function SaleActionsCell({ sale, orgSlug }: SaleActionsCellProps) {
   const rawSaleStatus = String(sale.status);
   const canManageSale = sale.access?.canManage ?? false;
   const canDispatchSale =
-    sale.status === "CONFIRMED" && !orgSettings?.remittance_fiscal_enabled;
+    sale.status === "CONFIRMED" &&
+    !orgSettings?.remittance_fiscal_enabled &&
+    (!orgSettings?.commercial_sale_review_enabled ||
+      Boolean(sale.commercial_approved_at));
   const canDeliverSale = sale.status === "DISPATCH";
   const canReturnProducts =
     canManageSale &&

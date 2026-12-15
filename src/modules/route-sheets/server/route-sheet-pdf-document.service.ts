@@ -195,12 +195,16 @@ export async function generateRouteSheetPdfDocument(params: {
     const quantities = quantitiesBySale.get(sale.id);
     return {
       date: sale.sale_date,
-      document: sale.remittance_number || `#${sale.sale_number ?? ""}`,
+      saleNumber: sale.sale_number,
+      remittanceNumber: sale.remittance_number,
+      invoiceNumber:
+        sale.arca_status === "authorized" ? sale.invoice_number : null,
       customer: sale.customer_name,
       siteName: sale.delivery_site_name,
       address: sale.delivery_site_address,
       city: sale.customer_delivery_city,
       amount: sale.total_amount,
+      currency: sale.currency ?? "ARS",
       bultos: quantities?.bultos ?? null,
       unidades: quantities?.unidades ?? null,
       kilograms: quantities?.kilograms ?? null,
@@ -219,10 +223,6 @@ export async function generateRouteSheetPdfDocument(params: {
       notes: routeSheet.notes,
       statusLabel: ROUTE_SHEET_STATUS_LABELS[routeSheet.status],
       rows,
-      total: routeSheet.sales.reduce(
-        (sum, sale) => sum + Number(sale.total_amount ?? 0),
-        0
-      ),
     },
     options
   );

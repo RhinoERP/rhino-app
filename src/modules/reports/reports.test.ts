@@ -79,6 +79,56 @@ describe("aggregate", () => {
     expect(result.rows.map((r) => r.label)).toContain("Sin dato");
   });
 
+  it("agrega unidades y kg/lt por cliente sin duplicar facturación ni ventas", () => {
+    const result = aggregate(
+      [
+        {
+          fecha: "2026-11-02",
+          cliente: "Hotel",
+          cliente_id: "c1",
+          total: 100,
+          unidades: 7,
+          kilos: 2.5,
+        },
+        {
+          fecha: "2026-11-03",
+          cliente: "Hotel",
+          cliente_id: "c1",
+          total: 50,
+          unidades: 3,
+          kilos: 1,
+        },
+        {
+          fecha: "2026-11-04",
+          cliente: "Bar",
+          cliente_id: "c2",
+          total: 75,
+          unidades: 4,
+          kilos: 0,
+        },
+      ],
+      ventas,
+      spec({
+        groupBy: "cliente",
+        measures: ["facturacion", "ventas", "ticket", "unidades", "kilos"],
+      })
+    );
+    expect(result.totals).toEqual({
+      facturacion: 225,
+      ventas: 3,
+      ticket: 75,
+      unidades: 14,
+      kilos: 3.5,
+    });
+    expect(result.rows.find((row) => row.label === "Hotel")?.values).toEqual({
+      facturacion: 150,
+      ventas: 2,
+      ticket: 75,
+      unidades: 10,
+      kilos: 3.5,
+    });
+  });
+
   it("agrupa fechas por mes en orden cronológico", () => {
     const result = aggregate(
       rows,
@@ -187,6 +237,22 @@ describe("catálogo", () => {
         template.spec.groupBy ?? clean?.groupBy
       );
     }
+  });
+
+  it("Mejores clientes muestra unidades y kg/lt por defecto", () => {
+    const template = REPORT_TEMPLATES.find(
+      (item) => item.id === "top-clientes"
+    );
+    expect(template?.spec.measures).toEqual([
+      "facturacion",
+      "ventas",
+      "ticket",
+      "unidades",
+      "kilos",
+    ]);
+    expect(sanitizeSpec(template?.spec ?? {})?.measures).toEqual(
+      template?.spec.measures
+    );
   });
 });
 

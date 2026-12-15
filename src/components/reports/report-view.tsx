@@ -236,7 +236,12 @@ export function ReportKpis({
 }) {
   const selectable = Boolean(report.spec.groupBy) && !report.series.length;
   return (
-    <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-4">
+    <div
+      className={cn(
+        "grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-4",
+        report.measures.length === 5 && "xl:grid-cols-5"
+      )}
+    >
       {report.measures.map((m, i) => (
         <KpiButton
           active={selectable && m.key === activeKey}

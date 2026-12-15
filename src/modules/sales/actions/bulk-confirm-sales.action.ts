@@ -40,6 +40,7 @@ function draftSalesQuery(
        sales_order_items(id, product_id, description, quantity, unit_quantity, unit_price, discount_percentage, quote_item_id, sales_order_item_extras(name_snapshot, price_snapshot))`
     )
     .eq("organization_id", orgId)
+    .eq("sales_channel", "WHOLESALE")
     .in("id", saleIds)
     .eq("status", "DRAFT");
 }
@@ -53,7 +54,9 @@ async function confirmOneSale(
   const saleLabel = sale.sale_number ? `#${sale.sale_number}` : sale.id;
   try {
     if (!sale.customer_id) {
-      throw new Error("La venta no tiene un cliente asociado.");
+      throw new Error(
+        "La confirmación mayorista requiere un cliente registrado."
+      );
     }
     await confirmSaleOrder({
       orgSlug,
