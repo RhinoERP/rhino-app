@@ -25,6 +25,17 @@ ALTER TABLE public.sales_order_items
   ADD COLUMN product_units_per_box_snapshot numeric,
   ADD COLUMN product_tracks_stock_units_snapshot boolean;
 
+-- El backfill sólo completa snapshots históricos. Los triggers de edición
+-- comercial bloquean preventas facturadas/Meli o invalidan aprobaciones aun
+-- cuando no cambian los datos comerciales. ALTER TABLE retiene el lock hasta
+-- el COMMIT, por lo que ninguna escritura concurrente puede eludirlos.
+ALTER TABLE public.sales_order_items
+  DISABLE TRIGGER lock_invoiced_preventa_items;
+ALTER TABLE public.sales_order_items
+  DISABLE TRIGGER sales_order_items_meli_fiscal_guard;
+ALTER TABLE public.sales_order_items
+  DISABLE TRIGGER sales_order_items_invalidate_commercial_approval;
+
 DO $$
 DECLARE v_table text;
 BEGIN
@@ -50,7 +61,6 @@ END;
 $$;
 
 UPDATE public.sales_order_items i SET
-  description = COALESCE(i.description, p.name),
   product_name_snapshot = p.name,
   product_sku_snapshot = p.sku,
   product_unit_snapshot = p.unit_of_measure,
@@ -59,6 +69,13 @@ UPDATE public.sales_order_items i SET
   product_tracks_stock_units_snapshot = p.tracks_stock_units
 FROM public.products p
 WHERE i.product_id = p.id AND i.organization_id = p.organization_id;
+
+ALTER TABLE public.sales_order_items
+  ENABLE TRIGGER lock_invoiced_preventa_items;
+ALTER TABLE public.sales_order_items
+  ENABLE TRIGGER sales_order_items_meli_fiscal_guard;
+ALTER TABLE public.sales_order_items
+  ENABLE TRIGGER sales_order_items_invalidate_commercial_approval;
 
 UPDATE public.quote_items i SET
   description = COALESCE(i.description, p.name),
@@ -87,6 +104,9 @@ UPDATE public.purchase_order_items i SET
 FROM public.products p
 WHERE i.product_id = p.id AND i.organization_id = p.organization_id;
 
+-- Las notas Meli autorizadas tampoco admiten escrituras de detalle normales.
+ALTER TABLE public.credit_note_items DISABLE TRIGGER credit_note_items_meli_guard;
+
 UPDATE public.credit_note_items i SET
   product_name_snapshot = p.name,
   product_sku_snapshot = p.sku,
@@ -94,6 +114,8 @@ UPDATE public.credit_note_items i SET
   product_supplier_id_snapshot = p.supplier_id
 FROM public.products p
 WHERE i.product_id = p.id AND i.organization_id = p.organization_id;
+
+ALTER TABLE public.credit_note_items ENABLE TRIGGER credit_note_items_meli_guard;
 
 UPDATE public.sales_return_items i SET
   product_name_snapshot = p.name,
