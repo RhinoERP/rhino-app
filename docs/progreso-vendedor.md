@@ -9,6 +9,15 @@
   - **Visitas realizadas:** visitas del vendedor en `commercial_visits` con `checked_in_at` en la agenda del mes, sin incluir las solo planificadas. Las preventas offline se reflejan tras sincronizarse y confirmarse.
 - El administrador define metas independientes para cada KPI (y cada unidad de cantidad) en el mes actual o el siguiente. Se guardan en `seller_progress_goals.metric_targets`, sin sumar unidades incompatibles; `target_amount` refleja solo la meta de facturación. Las metas antiguas de cuatro palancas no se reinterpretan ni borran. Cada vendedor solo ve las propias.
 - La vista del administrador muestra la suma por KPI de todo el equipo. Si faltan las migraciones de objetivos, **el avance sigue disponible**, aparece un aviso y se ocultan los controles para guardar metas. Otros errores de lectura no se ocultan.
+- Los campos de objetivos muestran el cero como campo vacío y aceptan miles con `.` y decimales con `,` mediante `src/lib/amounts.ts`; se guardan como números. Los conteos admiten enteros y las metas monetarias/KG admiten dos decimales.
+- «Venta x marca» muestra únicamente unidades vendidas (`UN` y `CAJA` en unidades individuales), sin selector, importes, símbolos monetarios ni metas en pesos. KG/LT/MT no se convierten a unidades. Los importes y las metas monetarias por marca permanecen almacenados, sin modificaciones; no se presentan ni se editan en esta vista.
+- En «Progreso del equipo» el administrador puede seleccionar desde/hasta inclusivos dentro del mes actual o siguiente. El avance de facturación usa fecha argentina de autorización ARCA (o fecha de venta en factura manual); los demás indicadores usan fecha de venta y las visitas la fecha de agenda. Los objetivos siguen siendo mensuales, sin prorrateo. El vendedor conserva la vista mensual y no puede solicitar el equipo con parámetros de URL. No se modifican metas ni datos guardados al consultar un rango.
+
+## Cierre funcional — 15 de diciembre de 2026
+
+El usuario confirmó que **todas las pruebas manuales fueron realizadas y aprobadas** para los tres requerimientos: carga y formato de objetivos, venta por marcas exclusivamente en unidades y consulta del progreso del equipo por rango dentro del mes. El cierre corresponde a la implementación local; no confirma despliegue ni aplicación de migraciones.
+
+La última ejecución de la suite acotada de Progreso comercial terminó con **41 pruebas automatizadas aprobadas en 5 archivos** (`progress-page.test.tsx`, `progress-layout-editor.test.tsx`, `progress.test.ts`, `progress.service.test.ts` y `billing-progress.test.ts`). `pnpm lint` y `git diff --check` finalizaron correctamente; lint informó una advertencia preexistente en `src/components/sales/detail/sale-detail.tsx`, ajena a este trabajo. La comprobación global `pnpm exec tsc --noEmit --pretty false` **no terminó satisfactoriamente**: falta resolver `pdf-lib` en `src/modules/route-sheets/merge-invoice-pdfs.ts` y su test, con un error de tipo derivado en ese test. Este bloqueo es externo al alcance de Progreso comercial y no se corrigió aquí.
 
 ## Migración pendiente
 
