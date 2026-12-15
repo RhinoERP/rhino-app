@@ -73,38 +73,27 @@ async function fetchSupplierNamesBySale(
 
   const { data: items } = await supabase
     .from("sales_order_items")
-    .select("sales_order_id, product_supplier_id_snapshot")
+    .select(
+      `
+        sales_order_id,
+        product:products!inner(
+          supplier:suppliers(name)
+        )
+      `
+    )
     .in("sales_order_id", saleIds);
 
-  const rows = items as unknown as Array<{
-    sales_order_id: string;
-    product_supplier_id_snapshot: string | null;
-  }> | null;
-  if (!rows?.length) {
+  if (!items) {
     return supplierNamesBySale;
   }
-  const supplierIds = [
-    ...new Set(
-      rows
-        .map((item) => item.product_supplier_id_snapshot)
-        .filter((id): id is string => Boolean(id))
-    ),
-  ];
-  if (!supplierIds.length) {
-    return supplierNamesBySale;
-  }
-  const { data: suppliers } = await supabase
-    .from("suppliers")
-    .select("id, name")
-    .in("id", supplierIds);
-  const namesById = new Map(
-    (suppliers ?? []).map((supplier) => [supplier.id, supplier.name])
-  );
 
   const namesBySale = new Map<string, Set<string>>();
-  for (const item of rows) {
-    const saleId = item.sales_order_id;
-    const name = namesById.get(item.product_supplier_id_snapshot ?? "");
+  for (const item of items) {
+    const saleId = item.sales_order_id as string;
+    const product = item.product as unknown as {
+      supplier: { name: string | null } | null;
+    } | null;
+    const name = product?.supplier?.name ?? null;
     if (!name) {
       continue;
     }
