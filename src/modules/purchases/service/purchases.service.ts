@@ -891,10 +891,6 @@ export type PurchaseExportItem = {
 type PurchaseOrderItemRaw = Partial<
   Database["public"]["Tables"]["purchase_order_items"]["Row"]
 > & {
-  product_name_snapshot?: string | null;
-  product_unit_snapshot?:
-    | Database["public"]["Enums"]["unit_of_measure_type"]
-    | null;
   product?: {
     id?: string | null;
     name?: string | null;
@@ -929,10 +925,7 @@ function normalizePurchaseExportItem(
 
   return {
     productId,
-    productName:
-      (item.product?.name as string | null) ??
-      item.product_name_snapshot ??
-      productId,
+    productName: (item.product?.name as string | null) ?? productId,
     units:
       item.quantity !== null && item.quantity !== undefined
         ? Number(item.quantity)
@@ -941,8 +934,7 @@ function normalizePurchaseExportItem(
       item.unit_quantity !== null && item.unit_quantity !== undefined
         ? Number(item.unit_quantity)
         : null,
-    unitOfMeasure:
-      item.product?.unit_of_measure ?? item.product_unit_snapshot ?? null,
+    unitOfMeasure: item.product?.unit_of_measure ?? null,
     unitsPerBox: item.product?.units_per_box ?? null,
     subtotal:
       item.subtotal !== null && item.subtotal !== undefined
@@ -977,8 +969,6 @@ export async function getPurchaseOrdersByOrgSlug(
         unit_quantity,
         subtotal,
         product_id,
-        product_name_snapshot,
-        product_unit_snapshot,
         product:products(id, name, unit_of_measure, units_per_box)
       )
     `)
@@ -998,7 +988,7 @@ export async function getPurchaseOrdersByOrgSlug(
     return [];
   }
 
-  return (data as unknown as PurchaseOrderWithSupplierRaw[]).map((order) => {
+  return data.map((order: PurchaseOrderWithSupplierRaw) => {
     const supplier = order.supplier;
     const supplierData = Array.isArray(supplier) ? supplier[0] : supplier;
     const purchaseItems: PurchaseExportItem[] = (order.items ?? []).map(
@@ -1272,8 +1262,6 @@ export async function getAllPurchasesForExport(
         unit_quantity,
         subtotal,
         product_id,
-        product_name_snapshot,
-        product_unit_snapshot,
         product:products(id, name, unit_of_measure)
       )
     `
@@ -1301,7 +1289,7 @@ export async function getAllPurchasesForExport(
     return [];
   }
 
-  return (data as unknown as PurchaseOrderWithSupplierRaw[]).map((order) => {
+  return data.map((order: PurchaseOrderWithSupplierRaw) => {
     const supplier = order.supplier;
     const supplierData = Array.isArray(supplier) ? supplier[0] : supplier;
     const purchaseItems = (order.items ?? []).map(normalizePurchaseExportItem);
@@ -2208,9 +2196,6 @@ export async function getPurchaseOrderWithItems(
           units_per_box?: number | null;
           has_variants?: boolean | null;
         } | null;
-        product_name_snapshot?: string | null;
-        product_sku_snapshot?: string | null;
-        product_unit_snapshot?: string | null;
       }
     ) => {
       const parsedOverride =
@@ -2227,15 +2212,13 @@ export async function getPurchaseOrderWithItems(
           (item.product?.category_id
             ? (accountingRuleByCategoryId.get(item.product.category_id) ?? null)
             : null),
-        product_name:
-          item.product?.name || item.product_name_snapshot || item.product_id,
-        product_sku: item.product?.sku ?? item.product_sku_snapshot ?? null,
+        product_name: item.product?.name || item.product_id,
+        product_sku: item.product?.sku ?? null,
         discount_percentage:
           (item as PurchaseOrderItem & { discount_percentage?: number | null })
             .discount_percentage ?? 0,
         weight_per_unit: item.product?.weight_per_unit ?? null,
-        unit_of_measure:
-          item.product?.unit_of_measure ?? item.product_unit_snapshot ?? null,
+        unit_of_measure: item.product?.unit_of_measure ?? null,
         units_per_box: item.product?.units_per_box ?? null,
         has_variants: item.product?.has_variants ?? false,
         tax_override: parsedOverride,
