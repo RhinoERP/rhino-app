@@ -57,6 +57,40 @@ describe("escrituras del tablero", () => {
     expect(mocks.admin).not.toHaveBeenCalled();
   });
 
+  it("guarda el valor solicitado por el primer clic del switch volumétrico", async () => {
+    const customerId = "11111111-1111-4111-8111-111111111111";
+    const upsert = vi.fn().mockResolvedValue({ error: null });
+    mocks.access.mockResolvedValue({
+      isManager: true,
+      organizationId: "org-1",
+      userId: "admin-1",
+    });
+    mocks.admin.mockReturnValue({
+      from: (table: string) => {
+        if (table === "report_dashboard_customer_flags") {
+          return { upsert };
+        }
+        const query = {
+          select: () => query,
+          eq: () => query,
+          maybeSingle: async () => ({ data: { id: customerId }, error: null }),
+        };
+        return query;
+      },
+    });
+    expect(await setVolumetricAction("demo", customerId, true)).toEqual({
+      success: true,
+    });
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organization_id: "org-1",
+        customer_id: customerId,
+        volumetric: true,
+      }),
+      { onConflict: "organization_id,customer_id" }
+    );
+  });
+
   it("no borra objetivos si se envía un vendedor ajeno", async () => {
     mocks.access.mockResolvedValue({
       isManager: true,

@@ -3,6 +3,7 @@
 import { ArrowDownIcon, ArrowUpIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
@@ -16,6 +17,7 @@ import {
 import type { DashboardWidgetKey } from "@/modules/reports/dashboard-layout";
 import { fmtUnits } from "./dashboard-parts";
 import { DashboardWidget } from "./dashboard-widget";
+import { formatValue } from "./report-format";
 
 /* Comprador / no comprador: los 5 estados, los que más crecen y caen, y la
  * lista de clientes con lo que compraron mes a mes. */
@@ -39,6 +41,7 @@ const STATUS_HELP: Record<BuyerStatus, string> = {
 };
 
 type Filter = BuyerStatus | "volumetricos" | null;
+const PAGE_SIZE = 5;
 
 function TopList({
   title,
@@ -103,18 +106,20 @@ function LastBuys({ row }: { row: BuyerRow }) {
   );
 }
 
-function CustomerTable({
+export function CustomerTable({
   rows,
   months,
   onOpen,
   onVolumetric,
   volumetricPending,
+  volumetricChange,
 }: {
   rows: BuyerRow[];
   months: string[];
   onOpen: (id: string) => void;
   onVolumetric?: (id: string, value: boolean) => void;
   volumetricPending?: boolean;
+  volumetricChange?: { id: string; checked: boolean } | null;
 }) {
   return (
     <div className="max-h-[480px] overflow-auto rounded-xl border">
@@ -180,7 +185,12 @@ function CustomerTable({
                 <td className="p-2">
                   <Switch
                     aria-label={`Volumétrico: ${r.name}`}
-                    checked={r.volumetric}
+                    checked={
+                      volumetricChange?.id === r.id
+                        ? volumetricChange.checked
+                        : r.volumetric
+                    }
+                    className="disabled:opacity-100"
                     disabled={volumetricPending}
                     onCheckedChange={(value) => onVolumetric(r.id, value)}
                   />
@@ -205,11 +215,107 @@ function CustomerTable({
   );
 }
 
+export function VolumetricTable({
+  rows,
+  onOpen,
+  onVolumetric,
+  volumetricPending,
+  volumetricChange,
+}: {
+  rows: BuyerRow[];
+  onOpen: (id: string) => void;
+  onVolumetric?: (id: string, value: boolean) => void;
+  volumetricPending?: boolean;
+  volumetricChange?: { id: string; checked: boolean } | null;
+}) {
+  return (
+    <div className="overflow-x-auto rounded-xl border">
+      <table className="w-full min-w-[700px] text-sm">
+        <thead>
+          <tr className="text-left text-muted-foreground text-xs">
+            <th className="p-2">Cliente</th>
+            <th className="p-2">Actividad</th>
+            <th className="p-2 text-right">Ventas</th>
+            <th className="p-2 text-right">Unidades vendidas</th>
+            <th className="p-2 text-right">KG vendidos</th>
+            <th className="p-2 text-right">Facturación neta</th>
+            <th className="p-2">Última venta</th>
+            {onVolumetric ? <th className="p-2">Volumétrico</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr className="border-t" key={row.id}>
+              <td className="p-2">
+                <button
+                  className="font-medium hover:underline"
+                  onClick={() => onOpen(row.id)}
+                  type="button"
+                >
+                  {row.name}
+                </button>
+                <span className="block text-muted-foreground text-xs">
+                  {row.seller}
+                </span>
+                {row.salesDetail?.length ? (
+                  <details className="mt-1">
+                    <summary className="cursor-pointer text-primary text-xs">
+                      Ver todas las ventas del período
+                    </summary>
+                    <ul className="mt-1 space-y-1 text-xs">
+                      {row.salesDetail.map((sale) => (
+                        <li key={sale.id}>
+                          {sale.date} · {fmtUnits(sale.units)} u. ·{" "}
+                          {formatValue(sale.amount, "money")}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+              </td>
+              <td className="p-2">{BUYER_STATUS_LABELS[row.status]}</td>
+              <td className="p-2 text-right tabular-nums">
+                {fmtUnits(row.sales ?? 0)}
+              </td>
+              <td className="p-2 text-right tabular-nums">
+                {fmtUnits(row.unitsSold ?? 0)}
+              </td>
+              <td className="p-2 text-right tabular-nums">
+                {formatValue(row.kilosSold ?? 0, "decimal")}
+              </td>
+              <td className="p-2 text-right tabular-nums">
+                {formatValue(row.revenue ?? 0, "money")}
+              </td>
+              <td className="p-2">{row.lastSale ?? "—"}</td>
+              {onVolumetric ? (
+                <td className="p-2">
+                  <Switch
+                    aria-label={`Volumétrico: ${row.name}`}
+                    checked={
+                      volumetricChange?.id === row.id
+                        ? volumetricChange.checked
+                        : row.volumetric
+                    }
+                    className="disabled:opacity-100"
+                    disabled={volumetricPending}
+                    onCheckedChange={(value) => onVolumetric(row.id, value)}
+                  />
+                </td>
+              ) : null}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function BuyersPanel({
   buyers,
   onOpenCustomer,
   onVolumetric,
   volumetricPending,
+  volumetricChange,
   editing = false,
   hiddenWidgets = [],
   onToggle,
@@ -218,18 +324,29 @@ export function BuyersPanel({
   onOpenCustomer: (id: string) => void;
   onVolumetric?: (id: string, value: boolean) => void;
   volumetricPending?: boolean;
+  volumetricChange?: { id: string; checked: boolean } | null;
   editing?: boolean;
   hiddenWidgets?: DashboardWidgetKey[];
   onToggle?: (key: DashboardWidgetKey) => void;
 }) {
   const [filter, setFilter] = useState<Filter>(null);
+  const [page, setPage] = useState(1);
   const rows = buyers.customers.filter((c) => {
     if (filter === "volumetricos") {
       return c.volumetric;
     }
-    return filter ? !c.volumetric && c.status === filter : true;
+    return filter ? !c.volumetric && c.status === filter : !c.volumetric;
   });
-  const toggle = (next: Filter) => setFilter(filter === next ? null : next);
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pages);
+  const visible = rows.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  );
+  const toggle = (next: Filter) => {
+    setFilter(filter === next ? null : next);
+    setPage(1);
+  };
   const toggleWidget = (key: DashboardWidgetKey) => {
     if (
       key === `buyer_${filter}` ||
@@ -361,19 +478,56 @@ export function BuyersPanel({
           <h4 className="font-medium text-sm">
             Detalle de clientes por mes · {rows.length}
           </h4>
-          {rows.length ? (
+          {rows.length && filter === "volumetricos" ? (
+            <VolumetricTable
+              onOpen={onOpenCustomer}
+              onVolumetric={onVolumetric}
+              rows={visible}
+              volumetricChange={volumetricChange}
+              volumetricPending={volumetricPending}
+            />
+          ) : null}
+          {rows.length && filter !== "volumetricos" ? (
             <CustomerTable
               months={buyers.months}
               onOpen={onOpenCustomer}
               onVolumetric={onVolumetric}
-              rows={rows}
+              rows={visible}
+              volumetricChange={volumetricChange}
               volumetricPending={volumetricPending}
             />
-          ) : (
+          ) : null}
+          {rows.length ? null : (
             <p className="rounded-xl border p-4 text-muted-foreground text-sm">
               No hay clientes en este estado.
             </p>
           )}
+          {pages > 1 ? (
+            <nav
+              aria-label="Páginas de clientes"
+              className="flex items-center justify-end gap-2"
+            >
+              <Button
+                disabled={currentPage === 1}
+                onClick={() => setPage(currentPage - 1)}
+                size="sm"
+                variant="outline"
+              >
+                Anterior
+              </Button>
+              <span className="text-sm">
+                Página {currentPage} de {pages} · {rows.length} clientes
+              </span>
+              <Button
+                disabled={currentPage === pages}
+                onClick={() => setPage(currentPage + 1)}
+                size="sm"
+                variant="outline"
+              >
+                Siguiente
+              </Button>
+            </nav>
+          ) : null}
         </section>
       </DashboardWidget>
     </div>

@@ -37,7 +37,26 @@ const EVOLUTION_LABELS = {
   units: "Unidades vendidas",
   outlets: "Puntos de venta con compra",
   revenue: "Facturación neta",
+  kilos: "Kilogramos vendidos",
 } as const;
+function chartValue(
+  value: number,
+  measure: "units" | "revenue" | "outlets" | "kilos"
+) {
+  if (measure === "revenue") {
+    return fmtMoney(value);
+  }
+  return measure === "kilos" ? formatValue(value, "decimal") : fmtUnits(value);
+}
+function exactChartValue(
+  value: number,
+  measure: "units" | "revenue" | "outlets" | "kilos"
+) {
+  if (measure === "revenue") {
+    return EXACT_MONEY.format(value);
+  }
+  return formatValue(value, measure === "kilos" ? "decimal" : "number");
+}
 const pct = (n: number | null) => (n === null ? "—" : `${Math.round(n)}%`);
 
 /** Verde si llega, ámbar si está cerca, rojo si no. */
@@ -177,11 +196,11 @@ export function EvolutionChart({
   fillHeight = false,
 }: {
   points: MonthPoint[];
-  measure: "units" | "revenue" | "outlets";
+  measure: "units" | "revenue" | "outlets" | "kilos";
   fillHeight?: boolean;
 }) {
-  const format = measure === "revenue" ? fmtMoney : fmtUnits;
-  const max = Math.max(1, ...points.map((p) => p[measure]));
+  const format = (value: number) => chartValue(value, measure);
+  const max = Math.max(1, ...points.map((p) => p[measure] ?? 0));
   return (
     <div
       className={cn(
@@ -192,10 +211,7 @@ export function EvolutionChart({
       {points.map((p, i) => {
         const current = i === points.length - 1;
         const month = LONG_MONTH.format(new Date(`${p.month}-01T12:00:00Z`));
-        const value =
-          measure === "revenue"
-            ? EXACT_MONEY.format(p.revenue)
-            : fmtUnits(p[measure]);
+        const value = exactChartValue(p[measure] ?? 0, measure);
         const label = EVOLUTION_LABELS[measure];
         return (
           <Tooltip key={p.month}>
@@ -206,7 +222,7 @@ export function EvolutionChart({
                 type="button"
               >
                 <span className="font-medium text-xs tabular-nums">
-                  {format(p[measure])}
+                  {format(p[measure] ?? 0)}
                 </span>
                 <span
                   className={cn(
@@ -214,7 +230,7 @@ export function EvolutionChart({
                     current ? "bg-primary" : "bg-primary/30"
                   )}
                   style={{
-                    height: `${Math.max(2, (p[measure] / max) * 100)}%`,
+                    height: `${Math.max(2, ((p[measure] ?? 0) / max) * 100)}%`,
                   }}
                 />
                 <span
@@ -335,7 +351,7 @@ export function CategoryList({
   );
 }
 
-type BreakdownMeasure = "units" | "outlets" | "revenue";
+type BreakdownMeasure = "units" | "outlets" | "revenue" | "kilos";
 const MONTH_OPACITY = [0.3, 0.5, 0.7, 1];
 
 function BreakdownBars({
@@ -349,7 +365,7 @@ function BreakdownBars({
   measure: BreakdownMeasure;
   max: number;
 }) {
-  const format = measure === "revenue" ? fmtMoney : fmtUnits;
+  const format = (value: number) => chartValue(value, measure);
   return (
     <div className="rounded-lg border p-3">
       <h4 className="truncate font-medium text-sm" title={row.name}>
@@ -357,12 +373,12 @@ function BreakdownBars({
       </h4>
       <ul className="mt-2 space-y-1.5">
         {row.months.map((month, index) => {
-          const value = month[measure];
+          const value = month[measure] ?? 0;
           return (
             <li
               className="flex items-center gap-2"
               key={months[index]?.month}
-              title={`${row.name} · ${months[index]?.label}: ${fmtUnits(month.units)} u. · ${fmtUnits(month.outlets)} PDV · ${EXACT_MONEY.format(month.revenue)} netos`}
+              title={`${row.name} · ${months[index]?.label}: ${fmtUnits(month.units)} u. · ${fmtUnits(month.kilos ?? 0)} KG · ${fmtUnits(month.outlets)} PDV · ${EXACT_MONEY.format(month.revenue)} netos`}
             >
               <span className="w-12 shrink-0 text-muted-foreground text-xs">
                 {months[index]?.label}
@@ -414,14 +430,14 @@ export function MonthlyBreakdownChart({
     )
     .sort(
       (a, b) =>
-        b.months.reduce((sum, month) => sum + month[measure], 0) -
-          a.months.reduce((sum, month) => sum + month[measure], 0) ||
+        b.months.reduce((sum, month) => sum + (month[measure] ?? 0), 0) -
+          a.months.reduce((sum, month) => sum + (month[measure] ?? 0), 0) ||
         a.name.localeCompare(b.name, "es")
     );
   const visible = showAll ? filtered : filtered.slice(0, 10);
   const max = Math.max(
     1,
-    ...visible.flatMap((row) => row.months.map((month) => month[measure]))
+    ...visible.flatMap((row) => row.months.map((month) => month[measure] ?? 0))
   );
   return (
     <div className="space-y-3">

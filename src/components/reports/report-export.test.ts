@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReportResult } from "@/modules/reports/run-report";
-import { downloadExcel, exportRows } from "./report-format";
+import {
+  downloadExcel,
+  exportRows,
+  generatedAtArgentina,
+} from "./report-format";
 import { downloadPdf } from "./report-pdf";
 
 const mocks = vi.hoisted(() => ({
@@ -88,6 +92,11 @@ const report: ReportResult = {
 };
 
 describe("exportación diseñada de reportes", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
   it("genera Excel con encabezados, variación, totales y formatos numéricos", async () => {
     const XLSX = await import("xlsx");
     await downloadExcel(report);
@@ -97,9 +106,84 @@ describe("exportación diseñada de reportes", () => {
     expect(sheet?.D6?.v).toBe("Variación %");
     expect(sheet?.B9?.v).toBe(1815);
     expect(sheet?.B7?.z).toBe('"$" #,##0');
+    expect(sheet?.B7?.t).toBe("n");
+    expect(sheet?.["!cols"]?.[2]?.wch).toBeGreaterThan(18);
     expect(sheet?.["!autofilter"]?.ref).toBe(
       XLSX.utils.encode_range({ s: { r: 5, c: 0 }, e: { r: 7, c: 3 } })
     );
+  });
+
+  it("ajusta anchos al encabezado y contenido sin dejar columnas excesivas", async () => {
+    const wide: ReportResult = {
+      ...report,
+      groupLabel: "Cliente",
+      measures: [
+        {
+          ...report.measures[0],
+          label: "Facturación neta acumulada por proveedor",
+        },
+      ],
+      previousByKey: null,
+      previousTotals: null,
+      rows: [
+        {
+          key: "c1",
+          label:
+            "Cliente con un nombre demasiado largo que debe quedar limitado por el ancho máximo",
+          values: { facturacion: 123_456_789_012.34 },
+        },
+      ],
+      totals: { facturacion: 123_456_789_012.34 },
+    };
+    await downloadExcel(wide);
+    const sheet = mocks.excel.mock.lastCall?.[0]?.Sheets.Reporte;
+    expect(sheet?.["!cols"]?.[0]?.wch).toBe(48);
+    expect(sheet?.["!cols"]?.[1]?.wch).toBeGreaterThan(18);
+    expect(sheet?.["!cols"]?.[1]?.wch).toBeLessThanOrEqual(48);
+    expect(sheet?.B7?.v).toBe(123_456_789_012.34);
+    expect(sheet?.B7?.t).toBe("n");
+  });
+
+  it("ensancha una columna de encabezado corto por sus importes y mantiene un mínimo para datos breves", async () => {
+    const compact: ReportResult = {
+      ...report,
+      measures: [{ ...report.measures[0], label: "ARS" }],
+      rows: [
+        {
+          key: "c1",
+          label: "A",
+          values: { facturacion: 123_456_789_012 },
+        },
+      ],
+      previousByKey: null,
+      previousTotals: null,
+      totals: { facturacion: 123_456_789_012 },
+    };
+    await downloadExcel(compact);
+    const sheet = mocks.excel.mock.lastCall?.[0]?.Sheets.Reporte;
+    expect(sheet?.["!cols"]?.[0]?.wch).toBe(12);
+    expect(sheet?.["!cols"]?.[1]?.wch).toBeGreaterThan(18);
+  });
+
+  it("conserva importes numéricos en el archivo xlsx sin imponer separadores como texto", async () => {
+    const XLSX = await import("xlsx");
+    await downloadExcel(report);
+    const book = mocks.excel.mock.lastCall?.[0];
+    const bytes = XLSX.write(book, { type: "buffer", bookType: "xlsx" });
+    const reopened = XLSX.read(bytes, { type: "buffer", cellNF: true });
+    expect(reopened.Sheets.Reporte?.B7?.v).toBe(1210);
+    expect(reopened.Sheets.Reporte?.B7?.t).toBe("n");
+    expect(reopened.Sheets.Reporte?.B7?.z).toBe('"$" #,##0');
+  });
+
+  it("indica la hora argentina en el archivo independientemente de la zona del navegador", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-14T12:34:00Z"));
+    expect(generatedAtArgentina()).toContain("09:34");
+    await downloadExcel(report);
+    const sheet = mocks.excel.mock.lastCall?.[0]?.Sheets.Reporte;
+    expect(sheet?.A4?.v).toContain("09:34");
+    expect(sheet?.A4?.v).toContain("hora de Argentina");
   });
 
   it("genera un PDF válido con el reporte y la organización", async () => {

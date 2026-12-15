@@ -257,6 +257,44 @@ export const DATASETS: Dataset[] = [
     defaultMeasures: ["importe", "unidades"],
   },
   {
+    id: "facturas",
+    label: "Facturas autorizadas",
+    group: "Ventas",
+    description:
+      "Comprobantes autorizados por ARCA según fecha de autorización.",
+    permissions: SALES,
+    dated: true,
+    dateLabel: "Fecha de autorización",
+    sellerScoped: true,
+    dimensions: [
+      FECHA,
+      ...CUSTOMER_DIMS,
+      { key: "comprobante", label: "Tipo de factura" },
+    ],
+    measures: [
+      {
+        key: "facturacion",
+        label: "Facturación",
+        format: "money",
+        agg: sum("total"),
+      },
+      {
+        key: "facturas",
+        label: "Cantidad de facturas",
+        format: "number",
+        agg: { kind: "count" },
+      },
+      {
+        key: "clientes",
+        label: "Clientes facturados",
+        format: "number",
+        agg: { kind: "distinct", field: "cliente_id" },
+      },
+    ],
+    defaultGroupBy: "fecha",
+    defaultMeasures: ["facturacion", "facturas"],
+  },
+  {
     id: "notas_credito",
     label: "Notas de crédito",
     group: "Ventas",

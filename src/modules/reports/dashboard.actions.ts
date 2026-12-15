@@ -339,6 +339,96 @@ export async function setVolumetricAction(
   }
 }
 
+/** Opciones de exclusión para la pestaña de configuración; nunca se exponen a vendedores. */
+async function configurationCustomers(
+  admin: ReturnType<typeof createAdminClient>,
+  organizationId: string
+) {
+  const customers: {
+    id: string;
+    business_name: string | null;
+    fantasy_name: string | null;
+    assigned_seller_id: string | null;
+  }[] = [];
+  for (let offset = 0; offset < 10_000; offset += 1000) {
+    const { data, error } = await admin
+      .from("customers")
+      .select("id, business_name, fantasy_name, assigned_seller_id")
+      .eq("organization_id", organizationId)
+      .order("id")
+      .range(offset, offset + 999);
+    if (error) {
+      throw new ReportError("No se pudo leer la lista de clientes.");
+    }
+    customers.push(...(data ?? []));
+    if ((data ?? []).length < 1000) {
+      return customers;
+    }
+  }
+  throw new ReportError(
+    "Hay más de 10.000 clientes. Contactá soporte para configurar exclusiones."
+  );
+}
+
+export async function getReportConfigurationAction(orgSlug: string) {
+  try {
+    const access = await resolveReportAccess(orgSlug);
+    if (!access.isManager) {
+      throw new ReportError("Solo un administrador puede configurar reportes.");
+    }
+    const admin = createAdminClient();
+    const [settings, customers] = await Promise.all([
+      admin
+        .from("organization_settings")
+        .select("settings")
+        .eq("organization_id", access.organizationId)
+        .maybeSingle(),
+      configurationCustomers(admin, access.organizationId),
+    ]);
+    if (settings.error) {
+      throw new ReportError("No se pudo leer la configuración de reportes.");
+    }
+    const parsed = organizationSettingsSchema.parse(
+      settings.data?.settings ?? {}
+    );
+    const sellerIds = [
+      ...new Set(
+        customers.flatMap((c) =>
+          c.assigned_seller_id ? [c.assigned_seller_id] : []
+        )
+      ),
+    ];
+    const sellers = await Promise.all(
+      sellerIds.map(async (id) => {
+        const { data } = await admin.auth.admin.getUserById(id);
+        return {
+          id,
+          name: String(
+            data.user?.user_metadata?.full_name ||
+              data.user?.email ||
+              "Vendedor"
+          ),
+        };
+      })
+    );
+    return {
+      success: true as const,
+      sellers: sellers.sort((a, b) => a.name.localeCompare(b.name, "es")),
+      customers: customers.map((c) => ({
+        id: c.id,
+        name: c.fantasy_name || c.business_name || "Sin nombre",
+        sellerId: c.assigned_seller_id,
+      })),
+      exclusions: {
+        report_excluded_seller_ids: parsed.report_excluded_seller_ids,
+        report_excluded_customer_ids: parsed.report_excluded_customer_ids,
+      },
+    };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
 export async function getDashboardDeliverySettingsAction(orgSlug: string) {
   try {
     const access = await resolveReportAccess(orgSlug);

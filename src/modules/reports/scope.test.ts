@@ -21,7 +21,7 @@ describe("alcance de los reportes", () => {
   });
 
   it("una venta propia no habilita datos de ventas ajenas", () => {
-    for (const dataset of ["ventas", "ventas_productos"]) {
+    for (const dataset of ["ventas", "ventas_productos", "facturas"]) {
       expect(canReadAllReportRows(dataset, ["sales.read"])).toBe(false);
       expect(
         canReadAllReportRows(dataset, ["reports.manage", "sales.read"])

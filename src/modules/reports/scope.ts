@@ -24,6 +24,7 @@ export function canReadAllReportRows(
   const allPermissions: Record<string, string[]> = {
     ventas: ["sales.read.all", "sales.manage.all"],
     ventas_productos: ["sales.read.all", "sales.manage.all"],
+    facturas: ["sales.read.all", "sales.manage.all"],
     notas_credito: ["creditnotes.read.all", "creditnotes.manage.all"],
     clientes: [
       "customers.read.all",

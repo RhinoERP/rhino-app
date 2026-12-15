@@ -43,6 +43,11 @@ export const organizationSettingsSchema = z.object({
   report_dashboard_hidden_widgets: z
     .array(z.enum(DASHBOARD_WIDGETS))
     .default([]),
+  report_excluded_seller_ids: z.array(z.string().uuid()).max(500).default([]),
+  report_excluded_customer_ids: z
+    .array(z.string().uuid())
+    .max(10_000)
+    .default([]),
   seller_progress_hidden_kpis: z.array(z.enum(PROGRESS_WIDGETS)).default([]),
   seller_progress_brands: z
     .array(z.string().trim().min(1).max(100))
@@ -149,6 +154,8 @@ export const ORGANIZATION_SETTINGS_DEFAULTS: OrganizationSettingsData = {
   lot_cost_tracking_enabled: false,
   seller_reports_enabled: false,
   report_dashboard_hidden_widgets: [],
+  report_excluded_seller_ids: [],
+  report_excluded_customer_ids: [],
   seller_progress_hidden_kpis: [],
   seller_progress_brands: [],
   seller_offline_snapshot_enabled: false,

@@ -38,7 +38,6 @@ import {
   sanitizeSpec,
 } from "@/modules/reports/catalog";
 import {
-  deleteReportAction,
   getReportsHomeAction,
   type ReportsHome,
   runReportAction,
@@ -49,7 +48,9 @@ import { REPORT_TEMPLATES } from "@/modules/reports/templates";
 import { BuilderPanel } from "./builder-panel";
 import { ChartGlyph, GROUP_COLORS } from "./chart-glyph";
 import { DashboardView } from "./dashboard-view";
+import { DeleteReportDialog } from "./delete-report-dialog";
 import { ReportBody } from "./report-body";
+import { ReportConfiguration } from "./report-configuration";
 import { downloadCsv, downloadExcel } from "./report-format";
 import { downloadPdf } from "./report-pdf";
 
@@ -75,6 +76,10 @@ function ReportsBuilderPage({
   const [trail, setTrail] = useState<ReportSpec[]>([]);
   const [group, setGroup] = useState<DatasetGroup | "Todos">("Todos");
   const [saveOpen, setSaveOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [name, setName] = useState("");
   const [shared, setShared] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -364,19 +369,9 @@ function ReportsBuilderPage({
                     {item.mine ? (
                       <Button
                         aria-label={`Borrar ${item.name}`}
-                        onClick={async () => {
-                          const result = await deleteReportAction(
-                            orgSlug,
-                            item.id
-                          );
-                          if (result.success) {
-                            setHome((prev) =>
-                              prev ? { ...prev, saved: result.saved } : prev
-                            );
-                          } else {
-                            toast.error(result.error);
-                          }
-                        }}
+                        onClick={() =>
+                          setDeleteTarget({ id: item.id, name: item.name })
+                        }
                         size="icon"
                         variant="ghost"
                       >
@@ -488,6 +483,14 @@ function ReportsBuilderPage({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <DeleteReportDialog
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={(saved) =>
+          setHome((prev) => (prev ? { ...prev, saved } : prev))
+        }
+        orgSlug={orgSlug}
+        report={deleteTarget}
+      />
     </div>
   );
 }
@@ -501,7 +504,9 @@ export function ReportsPage({
   orgName: string;
   isManager: boolean;
 }) {
-  const [view, setView] = useState<"tablero" | "reportes">("tablero");
+  const [view, setView] = useState<"tablero" | "reportes" | "configuracion">(
+    "tablero"
+  );
   return (
     <div className="space-y-5">
       <nav aria-label="Secciones de reportes" className="flex flex-wrap gap-2">
@@ -519,16 +524,27 @@ export function ReportsPage({
         >
           Reportes
         </Button>
+        {isManager ? (
+          <Button
+            aria-pressed={view === "configuracion"}
+            onClick={() => setView("configuracion")}
+            variant={view === "configuracion" ? "default" : "outline"}
+          >
+            Configuración
+          </Button>
+        ) : null}
       </nav>
-      {view === "tablero" ? (
-        <DashboardView orgSlug={orgSlug} />
-      ) : (
+      {view === "tablero" ? <DashboardView orgSlug={orgSlug} /> : null}
+      {view === "configuracion" && isManager ? (
+        <ReportConfiguration orgSlug={orgSlug} />
+      ) : null}
+      {view === "reportes" ? (
         <ReportsBuilderPage
           isManager={isManager}
           orgName={orgName}
           orgSlug={orgSlug}
         />
-      )}
+      ) : null}
     </div>
   );
 }

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   admin: vi.fn(),
   reader: vi.fn(),
   createReader: vi.fn(),
+  settings: { current: {} as Record<string, unknown> },
 }));
 
 vi.mock("@/lib/supabase/admin-client", () => ({
@@ -39,6 +40,7 @@ describe("Tablero comercial acotado al vendedor", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
     mocks.createReader.mockReturnValue(mocks.reader);
+    mocks.settings.current = {};
     mocks.reader.mockResolvedValue({
       rows: [
         {
@@ -98,6 +100,13 @@ describe("Tablero comercial acotado al vendedor", () => {
         const query = {
           select: () => query,
           eq: () => query,
+          maybeSingle: async () => ({
+            data:
+              table === "organization_settings"
+                ? { settings: mocks.settings.current }
+                : null,
+            error: null,
+          }),
           // biome-ignore lint/suspicious/noThenProperty: Supabase query builders are PromiseLike
           then: (resolve: (value: unknown) => void) => {
             resolve({ data, error: null });
@@ -177,5 +186,38 @@ describe("Tablero comercial acotado al vendedor", () => {
     expect(data.goals).toHaveLength(1);
     expect(data.revenueGoals).toEqual({ "seller-1": 1000 });
     expect(data.zones).toBeNull();
+  });
+
+  it("excluye clientes y objetivos de zonas del total del tablero", async () => {
+    mocks.settings.current = {
+      report_excluded_customer_ids: ["11111111-1111-4111-8111-111111111111"],
+      report_excluded_seller_ids: ["22222222-2222-4222-8222-222222222222"],
+    };
+    mocks.reader.mockResolvedValue({
+      rows: [
+        {
+          fecha: "2026-12-02",
+          cliente_id: "11111111-1111-4111-8111-111111111111",
+          vendedor_id: "seller-1",
+          unidad_medida: "UN",
+          unidades: 5,
+          importe: 500,
+        },
+        {
+          fecha: "2026-12-03",
+          cliente_id: "customer-2",
+          vendedor_id: "seller-1",
+          unidad_medida: "UN",
+          unidades: 3,
+          importe: 300,
+        },
+      ],
+      truncated: false,
+      notes: [],
+    });
+    const data = await loadDashboard(access, { withoutSession: true });
+    expect(data.units.actual).toBe(3);
+    expect(data.revenue.actual).toBe(300);
+    expect(data.buyers.customers.map((c) => c.id)).toEqual(["customer-2"]);
   });
 });

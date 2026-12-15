@@ -21,6 +21,7 @@ import {
   type ReportSpec,
   sanitizeSpec,
 } from "./catalog";
+import { excludeReportRows, type ReportExclusions } from "./exclusions";
 import { createDatasetReader, type LoadResult, MAX_ROWS } from "./loaders";
 import {
   type DateRange,
@@ -208,7 +209,8 @@ function byKey(rows: ReportRow[]): Record<string, Record<string, number>> {
 function compareWith(
   previous: LoadResult | null,
   dataset: Dataset,
-  spec: ReportSpec
+  spec: ReportSpec,
+  exclusions: ReportExclusions
 ): {
   previousTotals: Record<string, number> | null;
   previousByKey: Record<string, Record<string, number>> | null;
@@ -217,7 +219,7 @@ function compareWith(
     return { previousTotals: null, previousByKey: null };
   }
   const rows: FactRow[] = applyFilters(
-    previous.rows,
+    excludeReportRows(previous.rows, exclusions),
     spec.filters,
     dataset,
     spec.grain
@@ -329,12 +331,21 @@ export async function runReport(
     );
   });
 
-  const filtered = applyFilters(
-    current.rows,
-    spec.filters,
-    dataset,
-    spec.grain
+  const { data: settingsRow, error: settingsError } = await createAdminClient()
+    .from("organization_settings")
+    .select("settings")
+    .eq("organization_id", access.organizationId)
+    .maybeSingle();
+  if (settingsError) {
+    throw new ReportError("No se pudieron leer las exclusiones de reportes.");
+  }
+  const settings = organizationSettingsSchema.parse(
+    settingsRow?.settings ?? {}
   );
+  const exclusions: ReportExclusions = settings;
+  const visibleRows = excludeReportRows(current.rows, exclusions);
+
+  const filtered = applyFilters(visibleRows, spec.filters, dataset, spec.grain);
   const result = aggregate(filtered, dataset, spec);
 
   return {
@@ -351,11 +362,11 @@ export async function runReport(
     measures: measureColumns(dataset, spec),
     rows: result.rows,
     totals: result.totals,
-    ...compareWith(previous, dataset, spec),
+    ...compareWith(previous, dataset, spec, exclusions),
     series: result.series,
     groupCount: result.groupCount,
     factCount: filtered.length,
-    filterOptions: filterOptions(current.rows, dataset),
+    filterOptions: filterOptions(visibleRows, dataset),
     notes: reportNotes(current, scoped),
   };
 }

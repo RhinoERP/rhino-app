@@ -181,11 +181,19 @@ export function goalTarget(
   return team ? team.target : null;
 }
 
-type MonthTotals = { units: number; revenue: number; outlets: Set<string> };
+type MonthTotals = {
+  units: number;
+  kilos: number;
+  revenue: number;
+  outlets: Set<string>;
+};
 
 function totalsByMonth(rows: FactRow[], months: string[]) {
   const totals = new Map<string, MonthTotals>(
-    months.map((m) => [m, { units: 0, revenue: 0, outlets: new Set() }])
+    months.map((m) => [
+      m,
+      { units: 0, kilos: 0, revenue: 0, outlets: new Set() },
+    ])
   );
   for (const row of rows) {
     const bucket = totals.get(monthOf(row));
@@ -195,6 +203,7 @@ function totalsByMonth(rows: FactRow[], months: string[]) {
     bucket.revenue += num(row, "importe");
     if (!isVolumetric(row)) {
       bucket.units += num(row, "unidades");
+      bucket.kilos += num(row, "kilos_kg");
       bucket.outlets.add(text(row, "cliente_id"));
     }
   }
@@ -415,6 +424,13 @@ export type BuyerRow = {
   volumetric: boolean;
   /** Lo último que compró (del proveedor filtrado, si hay). */
   lastBuys: { product: string; month: string; units: number }[];
+  /** Actividad y ventas del período de cuatro meses del tablero. */
+  sales?: number;
+  revenue?: number;
+  unitsSold?: number;
+  kilosSold?: number;
+  lastSale?: string | null;
+  salesDetail?: { id: string; date: string; units: number; amount: number }[];
 };
 
 export type BuyerAnalysis = {
@@ -432,7 +448,40 @@ type CustomerAcc = {
   volumetric: boolean;
   monthly: number[];
   products: Map<string, Map<string, number>>;
+  sales: Set<string>;
+  revenue: number;
+  unitsSold: number;
+  kilosSold: number;
+  lastSale: string | null;
+  salesDetail: Map<
+    string,
+    { id: string; date: string; units: number; amount: number }
+  >;
 };
+
+function recordCustomerSale(acc: CustomerAcc, row: FactRow) {
+  const saleId = text(row, "venta_id");
+  const date = text(row, "fecha").slice(0, 10);
+  const units = num(row, "unidades");
+  const amount = num(row, "importe");
+  if (saleId) {
+    acc.sales.add(saleId);
+    const sale = acc.salesDetail.get(saleId) ?? {
+      id: saleId,
+      date,
+      units: 0,
+      amount: 0,
+    };
+    sale.units += units;
+    sale.amount += amount;
+    acc.salesDetail.set(saleId, sale);
+  }
+  acc.revenue += amount;
+  acc.unitsSold += units;
+  if (date && (!acc.lastSale || date > acc.lastSale)) {
+    acc.lastSale = date;
+  }
+}
 
 function accumulateCustomers(rows: FactRow[], months: string[]) {
   const customers = new Map<string, CustomerAcc>();
@@ -448,8 +497,16 @@ function accumulateCustomers(rows: FactRow[], months: string[]) {
       volumetric: isVolumetric(row),
       monthly: months.map(() => 0),
       products: new Map(),
+      sales: new Set<string>(),
+      revenue: 0,
+      unitsSold: 0,
+      kilosSold: 0,
+      lastSale: null,
+      salesDetail: new Map(),
     };
     const units = num(row, "unidades") || (num(row, "importe") > 0 ? 1 : 0);
+    recordCustomerSale(acc, row);
+    acc.kilosSold += num(row, "kilos_kg");
     acc.monthly[index] += units;
     const month = months[index];
     const byProduct = acc.products.get(month) ?? new Map<string, number>();
@@ -500,6 +557,14 @@ export function buyerAnalysis(rows: FactRow[], today: string): BuyerAnalysis {
       delta: (acc.monthly.at(-1) ?? 0) - (acc.monthly.at(-2) ?? 0),
       volumetric: acc.volumetric,
       lastBuys: lastBuysOf(acc, months),
+      sales: acc.sales.size,
+      revenue: acc.revenue,
+      unitsSold: acc.unitsSold,
+      kilosSold: acc.kilosSold,
+      lastSale: acc.lastSale,
+      salesDetail: [...acc.salesDetail.values()].sort((a, b) =>
+        b.date.localeCompare(a.date)
+      ),
     });
   }
   customers.sort(
@@ -533,6 +598,7 @@ export type MonthPoint = {
   units: number;
   revenue: number;
   outlets: number;
+  kilos?: number;
 };
 
 export type BreakdownKind = "categoria" | "producto" | "proveedor";
@@ -540,6 +606,7 @@ export type BreakdownMonth = {
   units: number;
   revenue: number;
   outlets: number;
+  kilos?: number;
 };
 export type BreakdownRow = {
   key: string;
@@ -578,6 +645,7 @@ function breakdownFor(
         units: 0,
         revenue: 0,
         outlets: 0,
+        kilos: 0,
         customers: new Set<string>(),
       })),
     };
@@ -585,6 +653,7 @@ function breakdownFor(
     bucket.revenue += num(row, "importe");
     if (!isVolumetric(row)) {
       bucket.units += num(row, "unidades");
+      bucket.kilos = (bucket.kilos ?? 0) + num(row, "kilos_kg");
       bucket.customers.add(text(row, "cliente_id"));
     }
     groups.set(key, entry);
@@ -597,6 +666,7 @@ function breakdownFor(
         units: bucket.units,
         revenue: bucket.revenue,
         outlets: bucket.customers.size,
+        kilos: bucket.kilos,
       })),
     }))
     .sort(
@@ -659,6 +729,7 @@ export function buildDashboard(input: DashboardInput): DashboardResult {
     units: 0,
     revenue: 0,
     outlets: new Set(),
+    kilos: 0,
   };
   const target = (kind: KpiGoalKind) =>
     goalTarget(goals, sellerIds, (g) => g.kind === kind);
@@ -698,6 +769,7 @@ export function buildDashboard(input: DashboardInput): DashboardResult {
         units: t?.units ?? 0,
         revenue: t?.revenue ?? 0,
         outlets: t?.outlets.size ?? 0,
+        kilos: t?.kilos ?? 0,
       };
     }),
     breakdown: monthlyBreakdown(rows, months),
