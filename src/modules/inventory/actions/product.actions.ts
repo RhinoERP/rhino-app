@@ -75,6 +75,50 @@ export async function updateProductAction(
   }
 }
 
+export async function setProductVisibilityAction(
+  orgSlug: string,
+  productId: string,
+  invisible: boolean
+): Promise<ProductActionResult> {
+  await ensure("inventory.manage", orgSlug);
+  await ensure("inventory.invisible", orgSlug);
+  if (typeof invisible !== "boolean") {
+    return { success: false, error: "Visibilidad inválida" };
+  }
+  try {
+    const supabase = await createClient();
+    const { data: org, error: orgError } = await supabase
+      .from("organizations")
+      .select("id")
+      .eq("slug", orgSlug)
+      .single();
+    if (orgError || !org) {
+      throw new Error("Organización no encontrada");
+    }
+    const { data, error } = await supabase
+      .from("products")
+      .update({ is_invisible: invisible } as never)
+      .eq("id", productId)
+      .eq("organization_id", org.id)
+      .select("id")
+      .maybeSingle();
+    if (error || !data) {
+      throw new Error(error?.message ?? "Producto no encontrado");
+    }
+    revalidatePath(`/org/${orgSlug}/stock`);
+    revalidatePath(`/org/${orgSlug}/stock/${productId}`);
+    return { success: true, productId };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "No se pudo cambiar la visibilidad",
+    };
+  }
+}
+
 export async function getProductVariantsAction(
   orgSlug: string,
   productId: string,

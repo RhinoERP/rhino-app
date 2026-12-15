@@ -44,7 +44,7 @@ async function fetchSalesQuantities(
   const { data: items, error } = await supabase
     .from("sales_order_items")
     .select(
-      "sales_order_id, quantity, unit_quantity, product_id, product:products(unit_of_measure, units_per_box, tracks_stock_units)"
+      "sales_order_id, quantity, unit_quantity, product_id, product_unit_snapshot, product_units_per_box_snapshot, product_tracks_stock_units_snapshot, product:products(unit_of_measure, units_per_box, tracks_stock_units)"
     )
     .eq("organization_id", orgId)
     .in("sales_order_id", saleIds);
@@ -58,9 +58,11 @@ async function fetchSalesQuantities(
   const quantitiesBySale = new Map<string, SaleQuantities>();
 
   for (const saleId of saleIds) {
-    const saleItems = (items ?? []).filter(
-      (item) => item.sales_order_id === saleId
-    );
+    const saleItems = (
+      (items ?? []) as unknown as Array<
+        SaleQuantityItem & { product_id: string | null; sales_order_id: string }
+      >
+    ).filter((item) => item.sales_order_id === saleId);
     const productItems = saleItems.filter((item) => item.product_id);
 
     let acc: QuantityAccumulator = createQuantityAccumulator();
@@ -90,6 +92,9 @@ type QuantityAccumulator = {
 type SaleQuantityItem = {
   quantity: number | null;
   unit_quantity: number | null;
+  product_unit_snapshot?: string | null;
+  product_units_per_box_snapshot?: number | null;
+  product_tracks_stock_units_snapshot?: boolean | null;
   product?: {
     unit_of_measure?: string | null;
     units_per_box?: number | null;
@@ -119,13 +124,18 @@ function accumulateItemQuantities(
   acc: QuantityAccumulator,
   item: SaleQuantityItem
 ): QuantityAccumulator {
-  const measure = item.product?.unit_of_measure ?? "UN";
+  const measure =
+    item.product?.unit_of_measure ?? item.product_unit_snapshot ?? "UN";
   const isWeightOrVolume =
     measure === "KG" || measure === "LT" || measure === "MT";
-  const tracksStockUnits = Boolean(item.product?.tracks_stock_units);
+  const tracksStockUnits = Boolean(
+    item.product?.tracks_stock_units ?? item.product_tracks_stock_units_snapshot
+  );
   const quantity = Number(item.quantity ?? 0);
   const unitQuantity = Number(item.unit_quantity ?? 0);
-  const unitsPerBox = Number(item.product?.units_per_box ?? 0);
+  const unitsPerBox = Number(
+    item.product?.units_per_box ?? item.product_units_per_box_snapshot ?? 0
+  );
 
   const next = { ...acc };
 

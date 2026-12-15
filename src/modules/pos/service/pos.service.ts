@@ -67,6 +67,13 @@ type PosSaleRaw = Database["public"]["Tables"]["pos_sales"]["Row"] & {
   } | null;
   items?:
     | (Database["public"]["Tables"]["pos_sale_items"]["Row"] & {
+        product_name_snapshot?: string | null;
+        product_sku_snapshot?: string | null;
+        product_unit_snapshot?:
+          | Database["public"]["Enums"]["unit_of_measure_type"]
+          | null;
+        variant_talle_snapshot?: string | null;
+        variant_color_snapshot?: string | null;
         variant?: { talle: string; color: string } | null;
         product?: {
           id?: string | null;
@@ -568,15 +575,29 @@ function resolveSaleTerminal(sale: PosSaleRaw): PosSale["terminal"] {
 function resolveSaleItems(sale: PosSaleRaw): PosSale["items"] {
   return (sale.items ?? []).map((item) => ({
     ...item,
-    variant: item.variant ?? null,
-    product: item.product?.id
-      ? {
-          id: item.product.id,
-          name: item.product.name ?? "Producto sin nombre",
-          sku: item.product.sku ?? "",
-          unitOfMeasure: item.product.unit_of_measure ?? null,
-        }
-      : null,
+    variant:
+      item.variant ??
+      (item.variant_talle_snapshot && item.variant_color_snapshot
+        ? {
+            talle: item.variant_talle_snapshot,
+            color: item.variant_color_snapshot,
+          }
+        : null),
+    product:
+      item.product?.id || item.product_name_snapshot
+        ? {
+            id: item.product?.id ?? item.product_id,
+            name:
+              item.product?.name ??
+              item.product_name_snapshot ??
+              "Producto sin nombre",
+            sku: item.product?.sku ?? item.product_sku_snapshot ?? "",
+            unitOfMeasure:
+              item.product?.unit_of_measure ??
+              item.product_unit_snapshot ??
+              null,
+          }
+        : null,
   }));
 }
 
