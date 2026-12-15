@@ -141,8 +141,16 @@ export function MySalesQuoteRequestsList({
             <CardTitle>Historial</CardTitle>
             <CardDescription>{requests.length} cotizaciones</CardDescription>
           </CardHeader>
-          <CardContent className="min-w-0">
-            <table className="block w-full text-sm xl:table xl:table-fixed">
+          <CardContent className="min-w-0 xl:overflow-x-auto">
+            <table className="block w-full text-sm xl:table xl:min-w-[1120px] xl:table-fixed">
+              <colgroup className="hidden xl:table-column-group">
+                <col className="w-[12%]" />
+                <col className="w-[22%]" />
+                <col className="w-[9%]" />
+                <col className="w-[15%]" />
+                <col className="w-[17%]" />
+                <col className="w-[25%]" />
+              </colgroup>
               <thead className="hidden xl:table-header-group">
                 <tr className="border-b text-muted-foreground">
                   <th className="whitespace-nowrap px-3 py-2 text-left align-middle font-medium">
@@ -216,7 +224,7 @@ function RequestRow({
 
   return (
     <tr className="mb-3 grid grid-cols-2 gap-x-3 rounded-lg border p-3 last:mb-0 xl:mb-0 xl:table-row xl:rounded-none xl:border-0 xl:border-b xl:p-0 xl:last:border-0">
-      <td className="block min-w-0 px-0 py-2 text-left align-middle xl:table-cell xl:px-3 xl:py-3">
+      <td className="block min-w-0 px-0 py-2 text-left align-middle xl:table-cell xl:whitespace-nowrap xl:px-3 xl:py-3">
         <span className="mb-1 block text-muted-foreground text-xs xl:hidden">
           Fecha
         </span>
@@ -240,13 +248,13 @@ function RequestRow({
           </p>
         )}
       </td>
-      <td className="block min-w-0 px-0 py-2 text-left align-middle xl:table-cell xl:px-3 xl:py-3">
+      <td className="block min-w-0 px-0 py-2 text-left align-middle xl:table-cell xl:whitespace-nowrap xl:px-3 xl:py-3">
         <span className="mb-1 block text-muted-foreground text-xs xl:hidden">
           Productos
         </span>
         {request.item_count}
       </td>
-      <td className="block min-w-0 px-0 py-2 text-left align-middle xl:table-cell xl:px-3 xl:py-3">
+      <td className="block min-w-0 px-0 py-2 text-left align-middle xl:table-cell xl:whitespace-nowrap xl:px-3 xl:py-3">
         <span className="mb-1 block text-muted-foreground text-xs xl:hidden">
           Total
         </span>
@@ -264,7 +272,7 @@ function RequestRow({
         <span className="mb-1 block text-muted-foreground text-xs xl:hidden">
           Acciones
         </span>
-        <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap xl:whitespace-nowrap">
+        <div className="flex flex-wrap items-center gap-2">
           {canShareApprovalRequest(request.status) && (
             <WhatsAppApprovalShare
               customerName={request.customer_name}
@@ -293,11 +301,11 @@ function RequestRow({
             </Button>
           )}
           {request.history.length > 0 && (
-            <details className="order-last w-full text-left xl:relative xl:order-none xl:w-auto">
+            <details className="order-last w-full min-w-0 text-left">
               <summary className="cursor-pointer py-2 text-primary text-sm hover:underline xl:py-0 xl:text-xs">
                 Historial ({request.history.length})
               </summary>
-              <div className="mt-2 max-h-[50vh] w-full overflow-y-auto rounded-md border bg-background p-3 shadow-sm xl:absolute xl:left-0 xl:z-10 xl:max-h-64 xl:w-72 xl:max-w-[calc(100vw-2rem)] xl:shadow-lg">
+              <div className="mt-2 max-h-64 w-full overflow-y-auto rounded-md border bg-background p-3 shadow-sm">
                 {request.history.map((entry) => (
                   <div className="border-b py-2 last:border-0" key={entry.id}>
                     <p className="font-medium text-xs">

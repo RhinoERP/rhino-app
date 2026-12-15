@@ -1115,9 +1115,9 @@ export function SalesQuoteRequestForm({
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-6 xl:flex-row">
+    <div className="flex min-w-0 flex-col gap-6 xl:grid xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
       {offlineQuoteCommands.length > 0 && (
-        <Card className="w-full xl:order-3">
+        <Card className="w-full min-w-0 xl:order-3 xl:col-span-2">
           <CardHeader>
             <CardTitle>Cotizaciones offline</CardTitle>
             <CardDescription>
@@ -1181,7 +1181,7 @@ export function SalesQuoteRequestForm({
           </CardContent>
         </Card>
       )}
-      <div className="min-w-0 flex-1 space-y-6">
+      <div className="min-w-0 flex-1 space-y-6 xl:order-1">
         {!(requestId || snapshotPriceByLevel) && (
           <Card>
             <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-6">
@@ -1456,8 +1456,8 @@ export function SalesQuoteRequestForm({
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
-            <div className="sales-quote-product-picker flex flex-col gap-4">
-              <div className="min-w-0">
+            <div className="sales-quote-product-picker grid min-w-0 gap-4 md:grid-cols-2">
+              <div className="min-w-0 md:col-span-2">
                 <Field label="Producto">
                   <SearchableCatalogPicker
                     label="Producto"
@@ -1530,7 +1530,7 @@ export function SalesQuoteRequestForm({
                 )}
               </Field>
               <Button
-                className="w-full md:w-auto md:min-w-40"
+                className="w-full md:col-span-2 md:w-auto md:min-w-40 md:justify-self-end"
                 disabled={
                   isAddingItem ||
                   !selectedProduct ||
@@ -1650,7 +1650,7 @@ export function SalesQuoteRequestForm({
         )}
       </div>
 
-      <div className="w-full min-w-0 xl:w-80 xl:max-w-xs">
+      <div className="w-full min-w-0 xl:order-2">
         <div className="space-y-4 xl:sticky xl:top-6">
           <Card className="h-fit min-w-0">
             <CardHeader>
@@ -1759,7 +1759,8 @@ function RequestItemCard({
   onRemove: () => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
-  const itemLabelClassName = "flex h-12 items-end overflow-hidden leading-5";
+  const itemLabelClassName =
+    "flex h-12 items-end overflow-hidden leading-5 md:h-auto md:min-h-10 md:overflow-visible";
   const quantity = Number(item.quantity);
   const caseUnitsPerBox =
     product?.unitOfMeasure === "CAJA" &&
@@ -1835,9 +1836,9 @@ function RequestItemCard({
             </p>
           </div>
         </div>
-        <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid min-w-0 gap-4 sm:grid-cols-2 2xl:grid-cols-3">
           {caseUnitsPerBox ? (
-            <div className="space-y-2 sm:col-span-2 xl:col-span-2">
+            <div className="space-y-2 sm:col-span-2">
               <p className="font-medium text-sm">Cantidad</p>
               <CaseUnitQuantityFields
                 onChange={(totalUnits) =>

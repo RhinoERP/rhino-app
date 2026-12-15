@@ -151,6 +151,31 @@ function groupBalanceByCurrency(
   }));
 }
 
+function GroupBalance({
+  type,
+  group,
+  orgSlug,
+}: {
+  type: "receivable" | "payable";
+  group: CustomerGroup | SupplierGroup;
+  orgSlug: string;
+}) {
+  const byCurrency = groupBalanceByCurrency(group.items);
+  return type === "receivable" ? (
+    <CustomerBalanceDisplay
+      byCurrency={byCurrency}
+      customerId={group.id}
+      orgSlug={orgSlug}
+    />
+  ) : (
+    <SupplierBalanceDisplay
+      byCurrency={byCurrency}
+      orgSlug={orgSlug}
+      supplierId={group.id}
+    />
+  );
+}
+
 function buildItemFromAccount(account: ReceivableAccount) {
   const saleNumber = account.sale?.sale_number;
   const invoice = account.sale?.invoice_number;
@@ -955,13 +980,15 @@ function GroupList({
 
     return result;
   }, [groups, query, type, selectedSeller, selectedSupplier]);
+  const detailTableWidth =
+    type === "receivable" ? "min-w-[1100px]" : "min-w-[780px]";
 
   return (
-    <section className="space-y-3">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap gap-2">
+    <section className="min-w-0 space-y-3">
+      <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
+        <div className="flex w-full min-w-0 flex-wrap gap-2 lg:w-auto lg:flex-1">
           <Input
-            className="w-full sm:w-64"
+            className="w-full min-w-0 sm:w-64"
             onChange={(event) => setQuery(event.target.value)}
             placeholder={placeholder}
             value={query}
@@ -973,7 +1000,7 @@ function GroupList({
               }}
               value={selectedSeller}
             >
-              <SelectTrigger className="w-44">
+              <SelectTrigger className="w-full min-w-0 sm:w-44">
                 <SelectValue placeholder="Vendedor" />
               </SelectTrigger>
               <SelectContent>
@@ -993,7 +1020,7 @@ function GroupList({
               }}
               value={selectedSupplier}
             >
-              <SelectTrigger className="w-44">
+              <SelectTrigger className="w-full min-w-0 sm:w-44">
                 <SelectValue placeholder="Proveedor" />
               </SelectTrigger>
               <SelectContent>
@@ -1058,7 +1085,7 @@ function GroupList({
           />
         ))}
 
-      <div className="space-y-2">
+      <div className="min-w-0 space-y-2">
         {filtered.length === 0 ? (
           <Card className="flex h-28 items-center justify-center text-muted-foreground text-sm">
             No hay cuentas para mostrar.
@@ -1066,14 +1093,14 @@ function GroupList({
         ) : (
           filtered.map((group) => (
             <Collapsible
-              className="rounded-md border bg-card px-3 py-2"
+              className="min-w-0 rounded-md border bg-card px-3 py-2"
               key={group.id}
               onOpenChange={(open) => handleCustomerOpenChange(group.id, open)}
               open={expandedCustomerIds.has(group.id)}
             >
-              <div className="flex w-full items-center justify-between gap-3 text-left">
-                <div className="space-y-0.5">
-                  <p className="font-semibold">{group.name}</p>
+              <div className="grid w-full min-w-0 gap-3 text-left xl:grid-cols-[minmax(0,1fr)_auto_auto] xl:items-center">
+                <div className="min-w-0 space-y-0.5">
+                  <p className="break-words font-semibold">{group.name}</p>
                   {"fantasyName" in group && group.fantasyName ? (
                     <p className="text-muted-foreground text-xs">
                       {group.fantasyName}
@@ -1084,58 +1111,51 @@ function GroupList({
                     {group.items.length === 1 ? "movimiento" : "movimientos"}
                   </p>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="min-w-0 max-w-full justify-self-end [overflow-wrap:anywhere] xl:justify-self-auto">
+                  <GroupBalance group={group} orgSlug={orgSlug} type={type} />
+                </div>
+                <div className="flex w-full min-w-0 flex-wrap gap-2 sm:w-auto xl:flex-nowrap">
                   {type === "receivable" ? (
-                    <>
-                      <CustomerBalanceDisplay
-                        byCurrency={groupBalanceByCurrency(group.items)}
-                        customerId={group.id}
-                        orgSlug={orgSlug}
-                      />
-                      <CustomerTransactionsDialog
-                        customerId={group.id}
-                        customerName={group.name}
-                        orgSlug={orgSlug}
-                        trigger={
-                          <Button
-                            className="h-8"
-                            onClick={(event) => event.stopPropagation()}
-                            onPointerDown={(event) => event.stopPropagation()}
-                            size="sm"
-                            variant="outline"
-                          >
-                            Ver transacciones
-                          </Button>
-                        }
-                      />
-                    </>
+                    <CustomerTransactionsDialog
+                      customerId={group.id}
+                      customerName={group.name}
+                      orgSlug={orgSlug}
+                      trigger={
+                        <Button
+                          className="h-auto min-h-8 min-w-0 flex-1 whitespace-normal sm:flex-none"
+                          onClick={(event) => event.stopPropagation()}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          size="sm"
+                          variant="outline"
+                        >
+                          Ver transacciones
+                        </Button>
+                      }
+                    />
                   ) : (
-                    <>
-                      <SupplierBalanceDisplay
-                        byCurrency={groupBalanceByCurrency(group.items)}
-                        orgSlug={orgSlug}
-                        supplierId={group.id}
-                      />
-                      <SupplierTransactionsDialog
-                        orgSlug={orgSlug}
-                        supplierId={group.id}
-                        supplierName={group.name}
-                        trigger={
-                          <Button
-                            className="h-8"
-                            onClick={(event) => event.stopPropagation()}
-                            onPointerDown={(event) => event.stopPropagation()}
-                            size="sm"
-                            variant="outline"
-                          >
-                            Ver transacciones
-                          </Button>
-                        }
-                      />
-                    </>
+                    <SupplierTransactionsDialog
+                      orgSlug={orgSlug}
+                      supplierId={group.id}
+                      supplierName={group.name}
+                      trigger={
+                        <Button
+                          className="h-auto min-h-8 min-w-0 flex-1 whitespace-normal sm:flex-none"
+                          onClick={(event) => event.stopPropagation()}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          size="sm"
+                          variant="outline"
+                        >
+                          Ver transacciones
+                        </Button>
+                      }
+                    />
                   )}
                   <CollapsibleTrigger asChild>
-                    <Button className="h-8" size="sm" variant="outline">
+                    <Button
+                      className="h-auto min-h-8 min-w-0 flex-1 whitespace-normal sm:flex-none"
+                      size="sm"
+                      variant="outline"
+                    >
                       <CaretDownIcon className="h-3.5 w-3.5" weight="duotone" />
                       Ver detalle
                     </Button>
@@ -1144,8 +1164,8 @@ function GroupList({
               </div>
               <CollapsibleContent className="pt-3">
                 <Separator className="mb-3" />
-                <div className="overflow-x-auto">
-                  <Table>
+                <div className="min-w-0 overflow-x-auto">
+                  <Table className={detailTableWidth}>
                     <TableHeader>
                       <TableRow>
                         <TableHead>

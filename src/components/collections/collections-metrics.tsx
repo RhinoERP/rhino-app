@@ -21,12 +21,19 @@ type CurrencyAmount = { currency: string; amount: number };
 
 function CurrencyAmounts({ values }: { values: CurrencyAmount[] }) {
   if (values.length === 0) {
-    return <div className="font-bold text-2xl">{formatCurrency(0)}</div>;
+    return (
+      <div className="font-bold text-2xl [overflow-wrap:anywhere]">
+        {formatCurrency(0)}
+      </div>
+    );
   }
   return (
     <div className="space-y-1">
       {values.map(({ currency, amount }) => (
-        <div className="font-bold text-2xl" key={currency}>
+        <div
+          className="font-bold text-2xl [overflow-wrap:anywhere]"
+          key={currency}
+        >
           {formatCurrency(amount, currency)}
         </div>
       ))}
