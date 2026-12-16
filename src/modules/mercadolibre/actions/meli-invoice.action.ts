@@ -7,7 +7,7 @@ import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 import { tryMeliFiscalAutomaticPublication } from "../service/meli-fiscal-automatic.service";
 import {
   emitMercadoLibreInvoice,
-  generateMeliInvoiceHtml,
+  generateMeliInvoicePdfDocument,
 } from "../service/meli-invoice.service";
 
 export async function emitMeliInvoiceAction(orgSlug: string, saleId: string) {
@@ -35,9 +35,13 @@ export async function downloadMeliInvoiceAction(
   saleId: string
 ) {
   try {
+    const document = await generateMeliInvoicePdfDocument(orgSlug, saleId);
     return {
       success: true as const,
-      data: await generateMeliInvoiceHtml(orgSlug, saleId),
+      data: {
+        filename: document.filename,
+        pdfBase64: document.content.toString("base64"),
+      },
     };
   } catch (error) {
     return { success: false as const, error: toArcaUserMessage(error) };

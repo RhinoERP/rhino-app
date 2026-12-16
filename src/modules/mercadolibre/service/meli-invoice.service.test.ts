@@ -1,7 +1,9 @@
+import { existsSync } from "node:fs";
+import { decodePDFRawStream, PDFDocument, PDFRawStream } from "pdf-lib";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ArcaValidationError } from "@/modules/arca/errors";
 import {
-  generateMeliInvoiceHtml,
+  generateMeliInvoicePdfDocument,
   tryAutomaticMeliInvoice,
 } from "./meli-invoice.service";
 
@@ -13,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   layout: vi.fn(),
   emit: vi.fn(),
   eq: vi.fn(),
+  renderPdf: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("./meli-read.service", () => ({ getMeliSale: mocks.scope }));
@@ -23,10 +26,10 @@ vi.mock("@/modules/arca/server/sale-invoicing.service", () => ({
   emitSaleInvoice: mocks.emit,
 }));
 vi.mock("@/modules/arca/server/html-to-pdf.service", () => ({
-  paginateFiscalInvoiceHtml: (html: string) => Promise.resolve(html),
+  renderHtmlToPdfDocument: mocks.renderPdf,
 }));
 vi.mock("@/modules/organizations/service/org-settings.service", () => ({
-  getOrgSettings: () => Promise.resolve({ invoice_print_duplicate: false }),
+  getOrgSettings: () => Promise.resolve({ invoice_print_duplicate: true }),
 }));
 vi.mock("@/modules/organizations/service/organizations.service", () => ({
   getOrganizationLayoutData: mocks.layout,
@@ -44,10 +47,22 @@ vi.mock("@/modules/orders/service/orders.service", () => ({
 }));
 
 const saleId = "00000000-0000-4000-8000-000000000001";
+const chromePath =
+  process.env.PUPPETEER_EXECUTABLE_PATH ||
+  process.env.CHROME_EXECUTABLE_PATH ||
+  [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+  ].find(existsSync);
+const PDF_TEXT_OPERATOR = /\bBT\b/;
 let sale: Record<string, unknown>;
 describe("Meli invoice rendering and automatic issuance", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.renderPdf.mockImplementation((html: string) =>
+      Promise.resolve({ html, content: Buffer.from("%PDF-test") })
+    );
     sale = {
       id: saleId,
       sale_number: 1,
@@ -159,7 +174,7 @@ describe("Meli invoice rendering and automatic issuance", () => {
     mocks.admin.mockReturnValue({ from: mocks.from });
   });
   it("renders DNI, buyer, persisted labels, taxes and CAE without a permanent customer", async () => {
-    const result = await generateMeliInvoiceHtml("org", saleId);
+    const result = await generateMeliInvoicePdfDocument("org", saleId);
     expect(result.html).toContain("Ana Pérez");
     expect(result.html).toContain("12345678");
     expect(result.html).toContain("Domicilio de la operación");
@@ -170,17 +185,18 @@ describe("Meli invoice rendering and automatic issuance", () => {
     expect(result.html).not.toContain("Rojo");
     expect(result.html).toContain("86462382117559");
     expect(result.html).toContain("121,00");
+    expect(result.html).toContain('data-invoice-duplicate="false"');
     expect(mocks.eq).toHaveBeenCalledWith("organization_id", "org");
     expect(mocks.eq).toHaveBeenCalledWith("sales_channel", "MERCADO_LIBRE");
   });
   it("rejects pending invoices and orphaned line snapshots", async () => {
     sale.arca_status = "pending";
-    await expect(generateMeliInvoiceHtml("org", saleId)).rejects.toThrow(
+    await expect(generateMeliInvoicePdfDocument("org", saleId)).rejects.toThrow(
       "autorizada"
     );
     sale.arca_status = "authorized";
     sale.commercial_snapshot = { meli_items: {} };
-    await expect(generateMeliInvoiceHtml("org", saleId)).rejects.toThrow(
+    await expect(generateMeliInvoicePdfDocument("org", saleId)).rejects.toThrow(
       "Falta el snapshot"
     );
   });
@@ -206,7 +222,7 @@ describe("Meli invoice rendering and automatic issuance", () => {
       },
     ];
 
-    const result = await generateMeliInvoiceHtml("org", saleId);
+    const result = await generateMeliInvoicePdfDocument("org", saleId);
     expect(result.html).toContain("Productos (neto)");
     expect(result.html).toContain("Costo de envío (neto)");
     expect(result.html).toContain("Bonificación global");
@@ -222,11 +238,67 @@ describe("Meli invoice rendering and automatic issuance", () => {
   });
   it("does not load a document outside the scoped warehouse/channel", async () => {
     mocks.scope.mockResolvedValueOnce(null);
-    await expect(generateMeliInvoiceHtml("org", saleId)).rejects.toThrow(
+    await expect(generateMeliInvoicePdfDocument("org", saleId)).rejects.toThrow(
       "fuera de tus depósitos"
     );
     expect(mocks.admin).not.toHaveBeenCalled();
   });
+  it.skipIf(!(chromePath && existsSync(chromePath)))(
+    "renders an ORIGINAL-only PDF under 1 MB with native text, QR and all product pages",
+    async () => {
+      const { renderHtmlToPdfDocument } = await vi.importActual<
+        typeof import("@/modules/arca/server/html-to-pdf.service")
+      >("@/modules/arca/server/html-to-pdf.service");
+      mocks.renderPdf.mockImplementation(renderHtmlToPdfDocument);
+
+      for (const count of [1, 45]) {
+        const item = (sale.items as Record<string, unknown>[])[0];
+        sale.items = Array.from({ length: count }, (_, index) => ({
+          ...item,
+          id: `item-${index}`,
+        }));
+        const snapshot = (
+          sale.commercial_snapshot as {
+            meli_items: Record<string, unknown>;
+          }
+        ).meli_items;
+        const label = Object.values(snapshot)[0];
+        sale.commercial_snapshot = {
+          meli_items: Object.fromEntries(
+            Array.from({ length: count }, (_, index) => [
+              `item-${index}`,
+              label,
+            ])
+          ),
+        };
+
+        const result = await generateMeliInvoicePdfDocument("org", saleId);
+        const pdf = await PDFDocument.load(result.content);
+        expect(result.content.byteLength).toBeLessThan(1_000_000);
+        if (count === 1) {
+          expect(pdf.getPageCount()).toBe(1);
+        } else {
+          expect(pdf.getPageCount()).toBeGreaterThan(1);
+        }
+        expect(result.html).not.toContain("DUPLICADO");
+        expect(result.html.match(/class="item-name"/g)).toHaveLength(count);
+        expect(result.html.match(/alt="QR fiscal ARCA"/g)).toHaveLength(1);
+        expect(result.html).toContain("86462382117559");
+        // Text operators ensure the PDF isn't a full-page raster screenshot.
+        const streams = pdf.context
+          .enumerateIndirectObjects()
+          .flatMap(([, object]) =>
+            object instanceof PDFRawStream
+              ? [Buffer.from(decodePDFRawStream(object).decode()).toString()]
+              : []
+          );
+        expect(streams.some((stream) => PDF_TEXT_OPERATOR.test(stream))).toBe(
+          true
+        );
+      }
+    },
+    30_000
+  );
   it("does not automatically issue on behalf of a user without the fiscal permission", async () => {
     expect(await tryAutomaticMeliInvoice("org", saleId)).toBeNull();
     expect(mocks.emit).not.toHaveBeenCalled();

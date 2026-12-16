@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
-import { generatePDFFromHTML } from "@/lib/pdf-generator";
+import { downloadPdfFromBase64 } from "@/lib/download-pdf";
 import {
   downloadMeliInvoiceAction,
   emitMeliInvoiceAction,
@@ -78,8 +78,8 @@ export function MeliInvoiceActions({
                     setError(result.error);
                     return;
                   }
-                  await generatePDFFromHTML(
-                    result.data.html,
+                  downloadPdfFromBase64(
+                    result.data.pdfBase64,
                     result.data.filename
                   );
                 } catch {
