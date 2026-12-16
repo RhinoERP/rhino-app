@@ -482,6 +482,7 @@ const loadVentas: Loader = async (ctx, lookups, range, measures) => {
   return { rows, truncated: orders.truncated, notes: [] };
 };
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: reads and enriches scoped sale lines for all product measures
 const loadVentasProductos: Loader = async (ctx, lookups, range) => {
   const [items, customers, products, members, warehouses] = await Promise.all([
     fetchAll<Record<string, unknown>>((from, to) => {
@@ -530,6 +531,8 @@ const loadVentasProductos: Loader = async (ctx, lookups, range) => {
       deposito: warehouses.get(String(order.warehouse_id)) ?? null,
       importe: toArs(item.subtotal, currency, order.exchange_rate),
       unidades: quantity,
+      __goal_units_actual:
+        product?.unit === "UN" || product?.unit === "CAJA" ? quantity : 0,
       kilos: byMeasure ? Number(item.unit_quantity ?? item.quantity) || 0 : 0,
       kilos_kg: measures.kilos,
       cajas: measures.cajas,

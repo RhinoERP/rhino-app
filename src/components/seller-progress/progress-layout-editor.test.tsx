@@ -9,6 +9,8 @@ import {
 } from "./progress-layout-editor";
 
 const DISABLED_SAVE = /disabled=""[^>]*>Guardar diseño/;
+const DISABLED_BRAND_TOGGLE =
+  /disabled=""[^>]*aria-label="Ocultar Venta x marca"/;
 
 const preview: SellerProgressRow = {
   sellerId: "seller-1",
@@ -17,6 +19,10 @@ const preview: SellerProgressRow = {
   targets: emptyKpis(),
   brands: { Sol: 50 },
   brandUnits: { Sol: 2 },
+  brandMeasures: { Sol: { units: 2, kilos: 0, billing: 50 } },
+  brandGoals: {},
+  supplierMeasures: {},
+  supplierGoals: {},
   brandTargets: { Sol: 100 },
 };
 
@@ -38,10 +44,15 @@ function renderEditor({
       changed={changed}
       hidden={hidden}
       onAddBrand={vi.fn()}
+      onAddSupplier={vi.fn()}
+      onBrandMeasure={vi.fn()}
       onCancel={vi.fn()}
       onRemoveBrand={vi.fn()}
+      onRemoveSupplier={vi.fn()}
       onSave={vi.fn()}
+      onSupplierMeasure={vi.fn()}
       onToggle={vi.fn()}
+      onToggleSuppliers={vi.fn()}
       preview={preview}
       saving={false}
     />
@@ -76,16 +87,20 @@ describe("edición de KPI de progreso", () => {
     expect(html).toContain('aria-label="Ocultar Ventas x cliente"');
     expect(html).toContain("Cambios sin guardar");
     expect(html).toContain("Guardar diseño");
+    expect(html).toContain('aria-label="Ocultar Venta x marca"');
     expect(html).toContain('aria-label="Quitar marca Sol"');
-    expect(html).toContain("+ Agregar Río");
-    expect(html).not.toContain("+ Agregar Sol");
+    expect(html).toContain('aria-label="Agregar marca Río"');
+    expect(html).not.toContain('aria-label="Agregar marca Sol"');
+    expect(html).toContain('aria-label="Marcas disponibles"');
     expect(html).not.toContain("Guardar objetivos");
   });
 
   it("explica la ausencia de marcas y evita guardar un diseño sin cambios o con marcas obsoletas", () => {
     const unchanged = renderEditor({ brands: [], brandOptions: [] });
-    expect(unchanged).toContain("Sin marcas");
+    expect(unchanged).toContain("Marcas a mostrar (0)");
+    expect(unchanged).toContain("Todavía no hay marcas seleccionadas.");
     expect(unchanged).toContain("Elegí marcas para activar");
+    expect(unchanged).toMatch(DISABLED_BRAND_TOGGLE);
     expect(unchanged).toContain("No hay marcas cargadas en productos.");
     expect(unchanged).toContain("Sin cambios");
     expect(unchanged).toMatch(DISABLED_SAVE);
@@ -133,10 +148,89 @@ describe("edición de KPI de progreso", () => {
     const html = renderEditor({ brands: [], brandOptions: options });
     expect(html).toContain("Página 1 de 3");
     expect(html).toContain("14 marcas disponibles");
-    expect(html).toContain("+ Agregar Marca 6");
-    expect(html).not.toContain("+ Agregar Marca 7");
+    expect(html).toContain('aria-label="Agregar marca Marca 6"');
+    expect(html).not.toContain('aria-label="Agregar marca Marca 7"');
+    expect(html).toContain("<th");
+    expect(html).toContain("Acción");
     expect(html).toContain("Siguiente");
     expect(html).toContain("top-1/2");
     expect(html).toContain("-translate-y-1/2");
+  });
+
+  it("ubica proveedores debajo de marcas y permite una medida distinta por entidad", () => {
+    const html = renderToStaticMarkup(
+      <ProgressLayoutEditor
+        brandMeasures={{ Sol: "billing" }}
+        brandOptions={["Sol", "Río"]}
+        brands={["Sol"]}
+        changed
+        hidden={[]}
+        onAddBrand={vi.fn()}
+        onAddSupplier={vi.fn()}
+        onBrandMeasure={vi.fn()}
+        onCancel={vi.fn()}
+        onRemoveBrand={vi.fn()}
+        onRemoveSupplier={vi.fn()}
+        onSave={vi.fn()}
+        onSupplierMeasure={vi.fn()}
+        onToggle={vi.fn()}
+        onToggleSuppliers={vi.fn()}
+        saving={false}
+        supplierMeasures={{ "supplier-1": "kilos" }}
+        supplierOptions={[
+          { id: "supplier-1", name: "Distribuidora Norte" },
+          { id: "supplier-2", name: "Distribuidora Sur" },
+        ]}
+        suppliers={["supplier-1"]}
+      />
+    );
+    expect(html.indexOf("Venta x marca")).toBeLessThan(
+      html.indexOf("Venta x proveedor")
+    );
+    expect(html).toContain("Proveedores a mostrar (1)");
+    expect(html).toContain("Medida de marca Sol");
+    expect(html).toContain("Medida de proveedor Distribuidora Norte");
+    expect(html).toContain('value="billing" selected=""');
+    expect(html).toContain('value="kilos" selected=""');
+    expect(html).toContain('aria-label="Agregar proveedor Distribuidora Sur"');
+    expect(html).toContain('aria-label="Proveedores disponibles"');
+    expect(html).not.toContain('data-progress-preview="Venta x marca"');
+    expect(html).not.toContain('data-progress-preview="Venta x proveedor"');
+    expect(html).toContain('aria-label="Ocultar Venta x marca"');
+    expect(html).toContain('aria-label="Ocultar Venta x proveedor"');
+    expect(html).toContain("Visible para vendedores");
+    expect(html).toContain("md:grid-cols-2");
+    expect(html).toContain('aria-label="Marcas disponibles"');
+    expect(html).toContain('aria-label="Proveedores disponibles"');
+    expect(html).toContain("Acción");
+    expect(html).toContain("Medir ventas por");
+  });
+
+  it("conserva Mostrar dentro del selector cuando las tarjetas están ocultas", () => {
+    const html = renderToStaticMarkup(
+      <ProgressLayoutEditor
+        brandOptions={["Sol"]}
+        brands={["Sol"]}
+        changed
+        hidden={["brandSales"]}
+        onAddBrand={vi.fn()}
+        onAddSupplier={vi.fn()}
+        onBrandMeasure={vi.fn()}
+        onCancel={vi.fn()}
+        onRemoveBrand={vi.fn()}
+        onRemoveSupplier={vi.fn()}
+        onSave={vi.fn()}
+        onSupplierMeasure={vi.fn()}
+        onToggle={vi.fn()}
+        onToggleSuppliers={vi.fn()}
+        saving={false}
+        supplierOptions={[{ id: "supplier-1", name: "Distribuidora Norte" }]}
+        suppliers={["supplier-1"]}
+        suppliersHidden
+      />
+    );
+    expect(html).toContain('aria-label="Mostrar Venta x marca"');
+    expect(html).toContain('aria-label="Mostrar Venta x proveedor"');
+    expect(html).toContain("Oculto para vendedores");
   });
 });

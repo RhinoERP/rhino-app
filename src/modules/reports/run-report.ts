@@ -30,6 +30,11 @@ import {
   resolveRange,
 } from "./periods";
 import { canUseReports, shouldScopeReportRows } from "./scope";
+import {
+  addSellerGoalMeasures,
+  hasSellerGoals,
+  validateSellerGoalSpec,
+} from "./seller-goal-measures";
 
 export type ReportColumn = {
   key: string;
@@ -174,9 +179,20 @@ export function availableDatasets(access: ReportAccess): Dataset[] {
     access.sellerReportsEnabled,
     access.isSeller === true
   )
-    ? datasetsFor(permissions, access.isManager && !access.isSeller).filter(
-        (dataset) => !access.isSeller || dataset.sellerScoped
-      )
+    ? datasetsFor(permissions, access.isManager && !access.isSeller)
+        .filter((dataset) => !access.isSeller || dataset.sellerScoped)
+        .map((dataset) => ({
+          ...dataset,
+          measures: access.isSeller
+            ? dataset.measures
+            : dataset.measures.filter(
+                (measure) =>
+                  !(
+                    measure.key.startsWith("meta_") ||
+                    measure.key.startsWith("cumplimiento_")
+                  )
+              ),
+        }))
     : [];
 }
 
@@ -256,7 +272,9 @@ function measureColumns(dataset: Dataset, spec: ReportSpec): ReportColumn[] {
       key: m.key,
       label: m.label,
       format: m.format,
-      additive: m.agg.kind === "sum" || m.agg.kind === "count",
+      additive:
+        m.format !== "percent" &&
+        (m.agg.kind === "sum" || m.agg.kind === "count"),
     }));
 }
 
@@ -264,6 +282,7 @@ function measureColumns(dataset: Dataset, spec: ReportSpec): ReportColumn[] {
  * Valida el pedido contra lo que este usuario puede ver: la fuente y las
  * métricas (un vendedor no ve datos generales de la empresa).
  */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: validates source, measures and goal grouping together
 export function checkedSpec(access: ReportAccess, input: Partial<ReportSpec>) {
   const spec = sanitizeSpec(input);
   if (!spec) {
@@ -277,20 +296,42 @@ export function checkedSpec(access: ReportAccess, input: Partial<ReportSpec>) {
   }
   const allowed = new Set(dataset.measures.map((m) => m.key));
   const measures = spec.measures.filter((m) => allowed.has(m));
+  const validated = {
+    ...spec,
+    measures: measures.length ? measures : dataset.defaultMeasures,
+    sort:
+      spec.sort && spec.sort.by !== "label" && !allowed.has(spec.sort.by)
+        ? null
+        : spec.sort,
+  };
+  if (hasSellerGoals(validated) && validated.groupBy === "fecha") {
+    validated.grain = "mes";
+  }
+  if (hasSellerGoals(validated)) {
+    validated.limit = null;
+    if (
+      validated.sort &&
+      (validated.sort.by.startsWith("meta_") ||
+        validated.sort.by.startsWith("cumplimiento_"))
+    ) {
+      validated.sort = { by: "label", dir: "asc" };
+    }
+  }
+  try {
+    validateSellerGoalSpec(validated, access.isSeller === true);
+  } catch (error) {
+    throw new ReportError(
+      error instanceof Error ? error.message : "Medida inválida."
+    );
+  }
   return {
-    spec: {
-      ...spec,
-      measures: measures.length ? measures : dataset.defaultMeasures,
-      sort:
-        spec.sort && spec.sort.by !== "label" && !allowed.has(spec.sort.by)
-          ? null
-          : spec.sort,
-    },
+    spec: validated,
     dataset,
   };
 }
 
 /** Corre un reporte con los permisos y la cartera del usuario. */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: coordinates scoped report loading, optional goal measures, and comparison
 export async function runReport(
   access: ReportAccess,
   input: Partial<ReportSpec>,
@@ -346,7 +387,56 @@ export async function runReport(
   const visibleRows = excludeReportRows(current.rows, exclusions);
 
   const filtered = applyFilters(visibleRows, spec.filters, dataset, spec.grain);
-  const result = aggregate(filtered, dataset, spec);
+  let actualForGoals: string[] = [];
+  if (hasSellerGoals(spec)) {
+    actualForGoals =
+      spec.dataset === "ventas"
+        ? ["facturacion"]
+        : ["__goal_units_actual", "kilos", "importe"];
+  }
+  const aggSpec = {
+    ...spec,
+    measures: [...new Set([...spec.measures, ...actualForGoals])],
+  };
+  const aggregateDataset =
+    hasSellerGoals(spec) && spec.dataset === "ventas_productos"
+      ? {
+          ...dataset,
+          measures: [
+            ...dataset.measures,
+            {
+              key: "__goal_units_actual",
+              label: "Unidades de la meta",
+              format: "number" as const,
+              agg: { kind: "sum" as const, field: "__goal_units_actual" },
+            },
+          ],
+        }
+      : dataset;
+  let result = aggregate(filtered, aggregateDataset, aggSpec);
+  if (hasSellerGoals(spec) && range) {
+    result = await addSellerGoalMeasures({
+      result,
+      spec,
+      range,
+      organizationId: access.organizationId,
+      userId: access.userId,
+    });
+  }
+  const comparison = compareWith(previous, dataset, spec, exclusions);
+  if (hasSellerGoals(spec)) {
+    for (const key of spec.measures.filter(
+      (measure) =>
+        measure.startsWith("meta_") || measure.startsWith("cumplimiento_")
+    )) {
+      if (comparison.previousTotals) {
+        delete comparison.previousTotals[key];
+      }
+      for (const row of Object.values(comparison.previousByKey ?? {})) {
+        delete row[key];
+      }
+    }
+  }
 
   return {
     spec,
@@ -362,11 +452,18 @@ export async function runReport(
     measures: measureColumns(dataset, spec),
     rows: result.rows,
     totals: result.totals,
-    ...compareWith(previous, dataset, spec, exclusions),
+    ...comparison,
     series: result.series,
     groupCount: result.groupCount,
     factCount: filtered.length,
     filterOptions: filterOptions(visibleRows, dataset),
-    notes: reportNotes(current, scoped),
+    notes: [
+      ...reportNotes(current, scoped),
+      ...(hasSellerGoals(spec)
+        ? [
+            "Se suma la meta mensual completa de cada mes incluido, incluso si el período contiene días parciales. El cumplimiento usa el total del informe (fecha de venta y criterio de importe del reporte), que puede diferir de Mi progreso.",
+          ]
+        : []),
+    ],
   };
 }

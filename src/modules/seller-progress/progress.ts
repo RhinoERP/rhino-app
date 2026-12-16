@@ -15,6 +15,9 @@ export type KpiField = (typeof KPI_FIELDS)[number];
 export type KpiValues = Record<KpiField, number>;
 export const PROGRESS_WIDGETS = [...KPI_FIELDS, "brandSales"] as const;
 export type ProgressWidget = (typeof PROGRESS_WIDGETS)[number];
+export const PRODUCT_GOAL_MEASURES = ["units", "kilos", "billing"] as const;
+export type ProductGoalMeasure = (typeof PRODUCT_GOAL_MEASURES)[number];
+export type ProductGoalValues = Record<ProductGoalMeasure, number>;
 
 export const KPI_LABELS: Record<KpiField, string> = {
   billing: "Facturación neta sin IVA ($)",
@@ -168,6 +171,7 @@ export type SoldLine = {
   unit: string;
   unitsPerBox: number | null;
   brand: string | null;
+  supplier?: string | null;
 };
 
 /** Los conteos distintos se hacen por vendedor; las líneas de ajustes se excluyen antes. */
@@ -192,6 +196,8 @@ export function salesActivity({
     metrics: KpiValues;
     brands: Record<string, number>;
     brandUnits: Record<string, number>;
+    brandMeasures: Record<string, ProductGoalValues>;
+    suppliers: Record<string, ProductGoalValues>;
   }
 > {
   const result = new Map<
@@ -200,6 +206,8 @@ export function salesActivity({
       metrics: KpiValues;
       brands: Record<string, number>;
       brandUnits: Record<string, number>;
+      brandMeasures: Record<string, ProductGoalValues>;
+      suppliers: Record<string, ProductGoalValues>;
     }
   >();
   const bySale = new Map(
@@ -221,6 +229,8 @@ export function salesActivity({
       metrics: emptyKpis(),
       brands: {},
       brandUnits: {},
+      brandMeasures: {},
+      suppliers: {},
     };
     if (sale.customerId) {
       const set = buyers.get(sale.sellerId) ?? new Set<string>();
@@ -249,6 +259,8 @@ export function salesActivity({
       metrics: emptyKpis(),
       brands: {},
       brandUnits: {},
+      brandMeasures: {},
+      suppliers: {},
     };
     const quantity = Number.isFinite(line.quantity) ? line.quantity : 0;
     record.metrics.units += soldUnits(quantity, line.unit);
@@ -274,6 +286,26 @@ export function salesActivity({
       record.brandUnits[line.brand] =
         (record.brandUnits[line.brand] ?? 0) + soldUnits(quantity, line.unit);
     }
+    const kilos =
+      line.unit === "KG" || line.unit === "LT"
+        ? (line.unitQuantity ?? quantity)
+        : 0;
+    const accumulate = (
+      bucket: Record<string, ProductGoalValues>,
+      key: string
+    ) => {
+      const values = bucket[key] ?? { units: 0, kilos: 0, billing: 0 };
+      values.units += soldUnits(quantity, line.unit);
+      values.kilos += kilos;
+      values.billing += line.subtotal;
+      bucket[key] = values;
+    };
+    if (line.brand) {
+      accumulate(record.brandMeasures, line.brand);
+    }
+    if (line.supplier) {
+      accumulate(record.suppliers, line.supplier);
+    }
     result.set(sale.sellerId, record);
   }
   for (const visit of visits) {
@@ -294,7 +326,13 @@ export function salesActivity({
     if (!result.has(sellerId)) {
       const metrics = emptyKpis();
       metrics.visitedCustomers = customers.size;
-      result.set(sellerId, { metrics, brands: {}, brandUnits: {} });
+      result.set(sellerId, {
+        metrics,
+        brands: {},
+        brandUnits: {},
+        brandMeasures: {},
+        suppliers: {},
+      });
     }
   }
   return result;

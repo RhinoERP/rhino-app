@@ -129,6 +129,18 @@ export const DATASETS: Dataset[] = [
     ],
     measures: [
       {
+        key: "meta_facturacion",
+        label: "Meta de facturación (mensual)",
+        format: "money",
+        agg: sum("__meta_facturacion"),
+      },
+      {
+        key: "cumplimiento_facturacion",
+        label: "Cumplimiento de meta (%)",
+        format: "percent",
+        agg: sum("__cumplimiento_facturacion"),
+      },
+      {
         key: "facturacion",
         label: "Facturación",
         format: "money",
@@ -204,6 +216,42 @@ export const DATASETS: Dataset[] = [
       { key: "deposito", label: "Depósito" },
     ],
     measures: [
+      {
+        key: "meta_unidades",
+        label: "Meta de unidades (mensual)",
+        format: "number",
+        agg: sum("__meta_unidades"),
+      },
+      {
+        key: "cumplimiento_unidades",
+        label: "Cumplimiento unidades (%)",
+        format: "percent",
+        agg: sum("__cumplimiento_unidades"),
+      },
+      {
+        key: "meta_kilos",
+        label: "Meta KG/LT (mensual)",
+        format: "decimal",
+        agg: sum("__meta_kilos"),
+      },
+      {
+        key: "cumplimiento_kilos",
+        label: "Cumplimiento KG/LT (%)",
+        format: "percent",
+        agg: sum("__cumplimiento_kilos"),
+      },
+      {
+        key: "meta_facturacion",
+        label: "Meta facturación (mensual)",
+        format: "money",
+        agg: sum("__meta_facturacion"),
+      },
+      {
+        key: "cumplimiento_facturacion",
+        label: "Cumplimiento facturación (%)",
+        format: "percent",
+        agg: sum("__cumplimiento_facturacion"),
+      },
       {
         key: "importe",
         label: "Importe vendido",

@@ -119,6 +119,31 @@ describe("acceso configurable a reportes", () => {
     ).not.toContain("compras");
   });
 
+  it("ofrece metas sólo al vendedor y agrupa por mes sin repetir la meta por día", async () => {
+    setup(["sales.read"], true);
+    const seller = await resolveReportAccess("demo");
+    expect(
+      availableDatasets(seller)
+        .find((dataset) => dataset.id === "ventas")
+        ?.measures.some((measure) => measure.key === "meta_facturacion")
+    ).toBe(true);
+    const { spec } = checkedSpec(seller, {
+      dataset: "ventas",
+      measures: ["facturacion", "meta_facturacion", "cumplimiento_facturacion"],
+      groupBy: "fecha",
+      grain: "dia",
+    });
+    expect(spec.grain).toBe("mes");
+
+    setup(["organization.admin"], false);
+    const admin = await resolveReportAccess("demo");
+    expect(
+      availableDatasets(admin)
+        .find((dataset) => dataset.id === "ventas")
+        ?.measures.some((measure) => measure.key === "meta_facturacion")
+    ).toBe(false);
+  });
+
   it("rechaza miembros inactivos incluso si la opción está habilitada", async () => {
     setup(["sales.read"], true, false);
     await expect(resolveReportAccess("demo")).rejects.toThrow("acceso");

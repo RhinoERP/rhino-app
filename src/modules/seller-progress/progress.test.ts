@@ -211,6 +211,7 @@ describe("KPI del vendedor", () => {
           unit: "CAJA",
           unitsPerBox: 6,
           brand: "Sol",
+          supplier: "proveedor-1",
         },
         {
           saleId: "s1",
@@ -221,6 +222,7 @@ describe("KPI del vendedor", () => {
           unit: "KG",
           unitsPerBox: null,
           brand: "Sol",
+          supplier: "proveedor-1",
         },
         {
           saleId: "s2",
@@ -231,6 +233,7 @@ describe("KPI del vendedor", () => {
           unit: "CAJA",
           unitsPerBox: 6,
           brand: "Sol",
+          supplier: "proveedor-1",
         },
         {
           saleId: "s3",
@@ -241,6 +244,7 @@ describe("KPI del vendedor", () => {
           unit: "LT",
           unitsPerBox: null,
           brand: "Río",
+          supplier: "proveedor-1",
         },
         {
           saleId: "s4",
@@ -281,6 +285,13 @@ describe("KPI del vendedor", () => {
     });
     expect(metrics.get("ana")?.brands).toEqual({ Sol: 180, Río: 40 });
     expect(metrics.get("ana")?.brandUnits).toEqual({ Sol: 19, Río: 0 });
+    expect(metrics.get("ana")?.brandMeasures).toEqual({
+      Sol: { units: 19, kilos: 3.5, billing: 180 },
+      Río: { units: 0, kilos: 4.25, billing: 40 },
+    });
+    expect(metrics.get("ana")?.suppliers).toEqual({
+      "proveedor-1": { units: 19, kilos: 7.75, billing: 220 },
+    });
     expect(metrics.get("beto")?.metrics).toMatchObject({
       units: 6,
       boxes: 1,

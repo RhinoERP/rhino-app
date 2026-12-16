@@ -13,9 +13,13 @@ import {
   emptyKpis,
   isSoldOrder,
   KPI_FIELDS,
+  KPI_LABELS,
   type KpiValues,
   monthlySellerKpis,
+  PRODUCT_GOAL_MEASURES,
   PROGRESS_WIDGETS,
+  type ProductGoalMeasure,
+  type ProductGoalValues,
   type ProgressWidget,
   type SaleFact,
   type SoldLine,
@@ -40,6 +44,10 @@ export type SellerProgressRow = {
   brands: Record<string, number>;
   brandUnits: Record<string, number>;
   brandTargets: Record<string, number>;
+  brandMeasures: Record<string, ProductGoalValues>;
+  brandGoals: Record<string, ProductGoalValues>;
+  supplierMeasures: Record<string, ProductGoalValues>;
+  supplierGoals: Record<string, ProductGoalValues>;
 };
 export type SellerProgressSnapshot = {
   month: string;
@@ -49,9 +57,27 @@ export type SellerProgressSnapshot = {
   hiddenKpis: ProgressWidget[];
   brands: string[];
   brandOptions: string[];
+  suppliers: { id: string; name: string }[];
+  supplierOptions: { id: string; name: string }[];
+  suppliersHidden: boolean;
+  brandMeasuresSelected: Record<string, ProductGoalMeasure>;
+  supplierMeasuresSelected: Record<string, ProductGoalMeasure>;
+  primary: {
+    kind: "kpi" | "brand" | "supplier";
+    ref: string;
+    measure: (typeof KPI_FIELDS)[number];
+  };
   rows: SellerProgressRow[];
   range?: { from: string; to: string };
 };
+
+function generalPrimary(
+  primary: SellerProgressSnapshot["primary"]
+): SellerProgressSnapshot["primary"] {
+  return primary.kind === "kpi" && primary.ref === ""
+    ? primary
+    : { kind: "kpi", ref: "", measure: "billing" };
+}
 
 /** El paginado nunca debe presentar como completo un avance truncado. */
 async function pages(
@@ -128,6 +154,35 @@ function brandGoalMetrics(value: unknown): Record<string, number> {
   }
   return Object.fromEntries(
     Object.entries(brands).map(([brand, amount]) => [brand, asAmount(amount)])
+  );
+}
+
+function productGoalMetrics(
+  value: unknown,
+  key: string
+): Record<string, ProductGoalValues> {
+  const record =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)[key]
+      : null;
+  if (!record || typeof record !== "object" || Array.isArray(record)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(record).map(([ref, targets]) => {
+      const fields =
+        targets && typeof targets === "object" && !Array.isArray(targets)
+          ? (targets as Record<string, unknown>)
+          : {};
+      return [
+        ref,
+        {
+          units: asAmount(fields.units),
+          kilos: asAmount(fields.kilos),
+          billing: asAmount(fields.billing),
+        },
+      ];
+    })
   );
 }
 
@@ -306,6 +361,44 @@ export async function getCurrentSellerBillingProgress(
   };
 }
 
+export async function getCurrentSellerPrimaryProgress(orgSlug: string) {
+  const billing = await getCurrentSellerBillingProgress(orgSlug);
+  const session = await createClient();
+  const organization = await getOrganizationBySlug(orgSlug, session);
+  if (!organization?.id) {
+    throw new SellerProgressAccessError("Organización no encontrada.");
+  }
+  const { data: settingsRow, error } = await createAdminClient()
+    .from("organization_settings")
+    .select("settings")
+    .eq("organization_id", organization.id)
+    .maybeSingle();
+  if (error) {
+    throw new Error(error.message);
+  }
+  const primary = generalPrimary(
+    organizationSettingsSchema.parse(settingsRow?.settings ?? {})
+      .seller_progress_primary
+  );
+  if (primary.measure === "billing") {
+    return {
+      ...billing,
+      label: "Facturación neta sin IVA",
+      measure: "billing" as const,
+    };
+  }
+  const snapshot = await getSellerProgress(orgSlug, undefined, undefined, true);
+  const row = snapshot.rows[0];
+  return {
+    month: snapshot.month,
+    actual: row?.actual[primary.measure] ?? 0,
+    target: row?.targets[primary.measure] ?? 0,
+    goalsAvailable: snapshot.goalsAvailable,
+    label: KPI_LABELS[primary.measure],
+    measure: primary.measure,
+  };
+}
+
 async function readGoals({
   db,
   organizationId,
@@ -404,7 +497,7 @@ async function loadSoldLines({
       ...(await pages((from, to) =>
         db
           .from("products")
-          .select("id, unit_of_measure, units_per_box, brand")
+          .select("id, unit_of_measure, units_per_box, brand, supplier_id")
           .eq("organization_id", organizationId)
           .in("id", productIds.slice(index, index + ID_BATCH))
           .order("id")
@@ -442,6 +535,7 @@ async function loadSoldLines({
       unitsPerBox:
         product.units_per_box == null ? null : asAmount(product.units_per_box),
       brand: String(product.brand ?? "").trim() || null,
+      supplier: product.supplier_id ? String(product.supplier_id) : null,
     });
   }
   return lines;
@@ -500,7 +594,8 @@ async function firstCustomerSales(
 export async function getSellerProgress(
   orgSlug: string,
   requestedMonth?: string,
-  requestedRange?: { from: string; to: string }
+  requestedRange?: { from: string; to: string },
+  includeHiddenPrimary = false
 ): Promise<SellerProgressSnapshot> {
   const access = await getSalesAccessContext(orgSlug);
   if (
@@ -553,70 +648,85 @@ export async function getSellerProgress(
       throw new Error("Rango de progreso inválido.");
     }
   }
-  const [members, sales, visits, goalResult, settingsResult, productsResult] =
-    await Promise.all([
-      isAdmin
-        ? activeMembers(db, organization.id)
-        : [
-            {
-              id: access.userId,
-              name:
-                access.currentUser?.name ||
-                access.currentUser?.email ||
-                "Mi avance",
-            },
-          ],
-      pages((from, to) => {
-        let query = db
-          .from("sales_orders")
-          .select(
-            "id, customer_id, user_id, sale_date, status, document_type, total_amount, total_tax_amount, sub_total, global_discount_amount, currency, exchange_rate, commercial_exchange_rate, arca_request_json, invoice_type, invoice_number, arca_status, arca_authorized_at"
-          )
-          .eq("organization_id", organization.id)
-          .eq("sales_channel", "WHOLESALE")
-          .lt("sale_date", until);
-        if (!isAdmin) {
-          query = query.eq("user_id", access.userId);
-        }
-        return query.order("id").range(from, to);
-      }),
-      pages((from, to) => {
-        let query = db
-          .from("commercial_visits")
-          .select(
-            "id, seller_id, customer_id, site_id, visit_date, checked_in_at"
-          )
-          .eq("organization_id", organization.id)
-          .gte("visit_date", range?.from ?? month)
-          .lt("visit_date", range ? nextDay(range.to) : until);
-        if (!isAdmin) {
-          query = query.eq("seller_id", access.userId);
-        }
-        return query.order("id").range(from, to);
-      }),
-      readGoals({
-        db,
-        organizationId: organization.id,
-        month,
-        userId: access.userId,
-        isAdmin,
-      }),
-      db
-        .from("organization_settings")
-        .select("settings")
+  const [
+    members,
+    sales,
+    visits,
+    goalResult,
+    settingsResult,
+    productsResult,
+    suppliersResult,
+  ] = await Promise.all([
+    isAdmin
+      ? activeMembers(db, organization.id)
+      : [
+          {
+            id: access.userId,
+            name:
+              access.currentUser?.name ||
+              access.currentUser?.email ||
+              "Mi avance",
+          },
+        ],
+    pages((from, to) => {
+      let query = db
+        .from("sales_orders")
+        .select(
+          "id, customer_id, user_id, sale_date, status, document_type, total_amount, total_tax_amount, sub_total, global_discount_amount, currency, exchange_rate, commercial_exchange_rate, arca_request_json, invoice_type, invoice_number, arca_status, arca_authorized_at"
+        )
         .eq("organization_id", organization.id)
-        .maybeSingle(),
-      isAdmin
-        ? pages((from, to) =>
-            db
-              .from("products")
-              .select("id, brand")
-              .eq("organization_id", organization.id)
-              .order("id")
-              .range(from, to)
-          )
-        : Promise.resolve([]),
-    ]);
+        .eq("sales_channel", "WHOLESALE")
+        .lt("sale_date", until);
+      if (!isAdmin) {
+        query = query.eq("user_id", access.userId);
+      }
+      return query.order("id").range(from, to);
+    }),
+    pages((from, to) => {
+      let query = db
+        .from("commercial_visits")
+        .select(
+          "id, seller_id, customer_id, site_id, visit_date, checked_in_at"
+        )
+        .eq("organization_id", organization.id)
+        .gte("visit_date", range?.from ?? month)
+        .lt("visit_date", range ? nextDay(range.to) : until);
+      if (!isAdmin) {
+        query = query.eq("seller_id", access.userId);
+      }
+      return query.order("id").range(from, to);
+    }),
+    readGoals({
+      db,
+      organizationId: organization.id,
+      month,
+      userId: access.userId,
+      isAdmin,
+    }),
+    db
+      .from("organization_settings")
+      .select("settings")
+      .eq("organization_id", organization.id)
+      .maybeSingle(),
+    isAdmin
+      ? pages((from, to) =>
+          db
+            .from("products")
+            .select("id, brand, supplier_id")
+            .eq("organization_id", organization.id)
+            .order("id")
+            .range(from, to)
+        )
+      : Promise.resolve([]),
+    pages((from, to) =>
+      db
+        .from("suppliers")
+        .select("id, name")
+        .eq("organization_id", organization.id)
+        .order("id")
+        .range(from, to)
+    ),
+  ]);
   if (settingsResult.error) {
     throw new Error(settingsResult.error.message);
   }
@@ -634,6 +744,20 @@ export async function getSellerProgress(
         .filter(Boolean)
     ),
   ].sort((a, b) => a.localeCompare(b, "es"));
+  const supplierOptions = suppliersResult.map((supplier) => ({
+    id: String(supplier.id),
+    name: String(supplier.name),
+  }));
+  const selectedSuppliers = suppliersResult
+    .filter(
+      (supplier) =>
+        settings.seller_progress_suppliers.includes(String(supplier.id)) &&
+        (isAdmin || !settings.seller_progress_suppliers_hidden)
+    )
+    .map((supplier) => ({
+      id: String(supplier.id),
+      name: String(supplier.name),
+    }));
 
   const facts: SaleFact[] = sales
     .filter((row) => row.user_id)
@@ -725,6 +849,16 @@ export async function getSellerProgress(
   const rows = members.map(({ id, name }): SellerProgressRow => {
     const goal = goalBySeller.get(id);
     const storedBrandTargets = brandGoalMetrics(goal?.metric_targets);
+    const brandGoals = productGoalMetrics(goal?.metric_targets, "brandGoals");
+    const supplierGoals = productGoalMetrics(
+      goal?.metric_targets,
+      "supplierGoals"
+    );
+    const emptyProduct = (): ProductGoalValues => ({
+      units: 0,
+      kilos: 0,
+      billing: 0,
+    });
     const actual = {
       ...(progress.get(id) ?? emptyKpis()),
       ...activity.get(id)?.metrics,
@@ -734,7 +868,14 @@ export async function getSellerProgress(
     const targets = goalMetrics(goal?.metric_targets);
     if (!isAdmin) {
       for (const key of settings.seller_progress_hidden_kpis) {
-        if (key !== "brandSales") {
+        if (
+          key !== "brandSales" &&
+          !(
+            includeHiddenPrimary &&
+            settings.seller_progress_primary.kind === "kpi" &&
+            settings.seller_progress_primary.measure === key
+          )
+        ) {
           actual[key] = 0;
           targets[key] = 0;
         }
@@ -760,6 +901,30 @@ export async function getSellerProgress(
       brandTargets: Object.fromEntries(
         visibleBrands.map((brand) => [brand, storedBrandTargets[brand] ?? 0])
       ),
+      brandMeasures: Object.fromEntries(
+        visibleBrands.map((brand) => [
+          brand,
+          activity.get(id)?.brandMeasures[brand] ?? emptyProduct(),
+        ])
+      ),
+      brandGoals: Object.fromEntries(
+        visibleBrands.map((brand) => [
+          brand,
+          brandGoals[brand] ?? emptyProduct(),
+        ])
+      ),
+      supplierMeasures: Object.fromEntries(
+        selectedSuppliers.map((supplier) => [
+          supplier.id,
+          activity.get(id)?.suppliers[supplier.id] ?? emptyProduct(),
+        ])
+      ),
+      supplierGoals: Object.fromEntries(
+        selectedSuppliers.map((supplier) => [
+          supplier.id,
+          supplierGoals[supplier.id] ?? emptyProduct(),
+        ])
+      ),
     };
   });
   return {
@@ -770,6 +935,22 @@ export async function getSellerProgress(
     hiddenKpis: settings.seller_progress_hidden_kpis,
     brands: visibleBrands,
     brandOptions,
+    suppliers: selectedSuppliers,
+    supplierOptions: isAdmin ? supplierOptions : [],
+    suppliersHidden: settings.seller_progress_suppliers_hidden,
+    brandMeasuresSelected: Object.fromEntries(
+      visibleBrands.map((brand) => [
+        brand,
+        settings.seller_progress_brand_measures[brand] ?? "units",
+      ])
+    ),
+    supplierMeasuresSelected: Object.fromEntries(
+      selectedSuppliers.map((supplier) => [
+        supplier.id,
+        settings.seller_progress_supplier_measures[supplier.id] ?? "units",
+      ])
+    ),
+    primary: generalPrimary(settings.seller_progress_primary),
     rows,
     range,
   };
@@ -782,6 +963,8 @@ export async function saveSellerProgressGoal(input: {
   month: string;
   targets: KpiValues;
   brandTargets?: Record<string, number>;
+  brandGoals?: Record<string, ProductGoalValues>;
+  supplierGoals?: Record<string, ProductGoalValues>;
 }): Promise<void> {
   const access = await getSalesAccessContext(input.orgSlug);
   if (!(access.isOrganizationAdmin && access.userId)) {
@@ -854,9 +1037,10 @@ export async function saveSellerProgressGoal(input: {
   if (settingsError) {
     throw new Error(settingsError.message);
   }
-  const brands = organizationSettingsSchema.parse(
+  const settings = organizationSettingsSchema.parse(
     settingsRow?.settings ?? {}
-  ).seller_progress_brands;
+  );
+  const brands = settings.seller_progress_brands;
   const brandTargets = input.brandTargets ?? {};
   if (
     Object.entries(brandTargets).some(
@@ -871,6 +1055,31 @@ export async function saveSellerProgressGoal(input: {
     throw new Error(
       "Las metas por marca deben corresponder a marcas configuradas y valores válidos."
     );
+  }
+  const validGoals = (
+    goals: Record<string, ProductGoalValues>,
+    allowed: string[]
+  ) =>
+    Object.entries(goals).every(
+      ([ref, goalValues]) =>
+        allowed.includes(ref) &&
+        goalValues &&
+        (["units", "kilos", "billing"] as const).every(
+          (key) =>
+            typeof goalValues[key] === "number" &&
+            Number.isFinite(goalValues[key]) &&
+            goalValues[key] >= 0 &&
+            goalValues[key] <= 1_000_000_000_000 &&
+            (key !== "units" || Number.isSafeInteger(goalValues[key]))
+        )
+    );
+  if (
+    !(
+      validGoals(input.brandGoals ?? {}, brands) &&
+      validGoals(input.supplierGoals ?? {}, settings.seller_progress_suppliers)
+    )
+  ) {
+    throw new Error("Las metas de marcas y proveedores deben ser válidas.");
   }
   const { data: previousGoal, error: previousError } = await (
     session as unknown as SupabaseClient
@@ -908,6 +1117,23 @@ export async function saveSellerProgressGoal(input: {
               ...brandTargets,
             },
           ],
+          [
+            "brandGoals",
+            {
+              ...productGoalMetrics(previousGoal?.metric_targets, "brandGoals"),
+              ...input.brandGoals,
+            },
+          ],
+          [
+            "supplierGoals",
+            {
+              ...productGoalMetrics(
+                previousGoal?.metric_targets,
+                "supplierGoals"
+              ),
+              ...input.supplierGoals,
+            },
+          ],
         ]),
         updated_by: access.userId,
         updated_at: new Date().toISOString(),
@@ -930,10 +1156,16 @@ export async function saveSellerProgressGoal(input: {
 }
 
 /** El diseño es común a la organización y no altera metas ni cálculos. */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: validates selected indicators and owned brands and suppliers
 export async function saveSellerProgressLayout(input: {
   orgSlug: string;
   hiddenKpis: ProgressWidget[];
   brands: string[];
+  suppliers?: string[];
+  suppliersHidden?: boolean;
+  brandMeasures?: Record<string, ProductGoalMeasure>;
+  supplierMeasures?: Record<string, ProductGoalMeasure>;
+  primary?: SellerProgressSnapshot["primary"];
 }): Promise<void> {
   const access = await getSalesAccessContext(input.orgSlug);
   if (!(access.isOrganizationAdmin && access.userId)) {
@@ -949,9 +1181,25 @@ export async function saveSellerProgressLayout(input: {
     .array(z.string().trim().min(1).max(100))
     .max(100)
     .parse(input.brands);
+  const suppliers = z
+    .array(z.uuid())
+    .max(100)
+    .parse(input.suppliers ?? []);
+  const suppliersHidden = z.boolean().parse(input.suppliersHidden ?? false);
+  const primary =
+    organizationSettingsSchema.shape.seller_progress_primary.parse(
+      input.primary ?? { kind: "kpi", ref: "", measure: "billing" }
+    );
+  const brandMeasures = z
+    .record(z.string(), z.enum(PRODUCT_GOAL_MEASURES))
+    .parse(input.brandMeasures ?? {});
+  const supplierMeasures = z
+    .record(z.string(), z.enum(PRODUCT_GOAL_MEASURES))
+    .parse(input.supplierMeasures ?? {});
   if (
     new Set(hidden).size !== hidden.length ||
-    new Set(brands).size !== brands.length
+    new Set(brands).size !== brands.length ||
+    new Set(suppliers).size !== suppliers.length
   ) {
     throw new Error("El diseño contiene indicadores o marcas repetidas.");
   }
@@ -986,8 +1234,43 @@ export async function saveSellerProgressLayout(input: {
   if (brands.some((brand) => !validBrands.has(brand))) {
     throw new Error("La marca elegida no pertenece a esta organización.");
   }
+  const validSuppliers = new Set(
+    (
+      await pages((from, to) =>
+        createAdminClient()
+          .from("suppliers")
+          .select("id")
+          .eq("organization_id", organization.id)
+          .order("id")
+          .range(from, to)
+      )
+    ).map((row) => String(row.id))
+  );
+  if (suppliers.some((supplier) => !validSuppliers.has(supplier))) {
+    throw new Error("El proveedor elegido no pertenece a esta organización.");
+  }
+  if (
+    Object.keys(brandMeasures).some((brand) => !brands.includes(brand)) ||
+    Object.keys(supplierMeasures).some(
+      (supplier) => !suppliers.includes(supplier)
+    )
+  ) {
+    throw new Error(
+      "Las medidas deben corresponder a marcas y proveedores seleccionados."
+    );
+  }
+  if (primary.kind !== "kpi" || primary.ref !== "") {
+    throw new Error(
+      "La meta principal de la PWA debe ser un indicador general."
+    );
+  }
   await updateOrgSettings(input.orgSlug, {
     seller_progress_hidden_kpis: hidden,
     seller_progress_brands: brands,
+    seller_progress_suppliers: suppliers,
+    seller_progress_suppliers_hidden: suppliersHidden,
+    seller_progress_brand_measures: brandMeasures,
+    seller_progress_supplier_measures: supplierMeasures,
+    seller_progress_primary: primary,
   });
 }

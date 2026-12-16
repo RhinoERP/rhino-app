@@ -25,6 +25,7 @@ vi.mock("@/lib/supabase/server", () => ({
 import { emptyKpis } from "./progress";
 import {
   getCurrentSellerBillingProgress,
+  getCurrentSellerPrimaryProgress,
   getSellerProgress,
   saveSellerProgressGoal,
   saveSellerProgressLayout,
@@ -410,6 +411,86 @@ describe("acceso al progreso", () => {
           seller_progress_brands: ["Sol"],
         }),
       }),
+    });
+  });
+
+  it("guarda una medida independiente por marca y proveedor y su visibilidad", async () => {
+    const { rows, upserts } = setup(true);
+    rows.products[0].brand = "Sol";
+    rows.suppliers = [
+      {
+        id: OTHER,
+        name: "Distribuidora",
+        organization_id: "org",
+      },
+    ];
+    await saveSellerProgressLayout({
+      orgSlug: "org",
+      hiddenKpis: [],
+      brands: ["Sol"],
+      suppliers: [OTHER],
+      suppliersHidden: true,
+      brandMeasures: { Sol: "billing" },
+      supplierMeasures: { [OTHER]: "kilos" },
+    });
+    expect(upserts).toContainEqual({
+      table: "organization_settings",
+      values: expect.objectContaining({
+        settings: expect.objectContaining({
+          seller_progress_suppliers: [OTHER],
+          seller_progress_suppliers_hidden: true,
+          seller_progress_brand_measures: { Sol: "billing" },
+          seller_progress_supplier_measures: { [OTHER]: "kilos" },
+        }),
+      }),
+    });
+    await expect(
+      saveSellerProgressLayout({
+        orgSlug: "org",
+        hiddenKpis: [],
+        brands: ["Sol"],
+        brandMeasures: { "Marca ajena": "billing" },
+      })
+    ).rejects.toThrow("medidas");
+    for (const kind of ["brand", "supplier"] as const) {
+      await expect(
+        saveSellerProgressLayout({
+          orgSlug: "org",
+          hiddenKpis: [],
+          brands: ["Sol"],
+          suppliers: [OTHER],
+          primary: {
+            kind,
+            ref: kind === "brand" ? "Sol" : OTHER,
+            measure: "billing",
+          },
+        })
+      ).rejects.toThrow("indicador general");
+    }
+  });
+
+  it("reemplaza una meta principal antigua de marca por facturación general", async () => {
+    const { rows } = setup();
+    rows.organization_settings = [
+      {
+        organization_id: "org",
+        settings: {
+          seller_progress_primary: {
+            kind: "brand",
+            ref: "Sol",
+            measure: "units",
+          },
+        },
+      },
+    ];
+    expect((await getSellerProgress("org")).primary).toEqual({
+      kind: "kpi",
+      ref: "",
+      measure: "billing",
+    });
+    expect(await getCurrentSellerPrimaryProgress("org")).toMatchObject({
+      measure: "billing",
+      label: "Facturación neta sin IVA",
     });
   });
 

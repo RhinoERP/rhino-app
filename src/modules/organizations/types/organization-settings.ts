@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { DASHBOARD_WIDGETS } from "@/modules/reports/dashboard-layout";
-import { PROGRESS_WIDGETS } from "@/modules/seller-progress/progress";
+import {
+  PRODUCT_GOAL_MEASURES,
+  PROGRESS_WIDGETS,
+} from "@/modules/seller-progress/progress";
 
 /**
  * Schema for organization_settings.settings JSONB column.
@@ -53,6 +56,31 @@ export const organizationSettingsSchema = z.object({
     .array(z.string().trim().min(1).max(100))
     .max(100)
     .default([]),
+  seller_progress_suppliers: z.array(z.uuid()).max(100).default([]),
+  seller_progress_suppliers_hidden: z.boolean().default(false),
+  seller_progress_brand_measures: z
+    .record(z.string(), z.enum(PRODUCT_GOAL_MEASURES))
+    .default({}),
+  seller_progress_supplier_measures: z
+    .record(z.string(), z.enum(PRODUCT_GOAL_MEASURES))
+    .default({}),
+  seller_progress_primary: z
+    .object({
+      kind: z.enum(["kpi", "brand", "supplier"]),
+      ref: z.string().max(100),
+      measure: z.enum([
+        "billing",
+        "buyingCustomers",
+        "products",
+        "boxes",
+        "units",
+        "kilos",
+        "sellingSites",
+        "newCustomers",
+        "visitedCustomers",
+      ]),
+    })
+    .default({ kind: "kpi", ref: "", measure: "billing" }),
   seller_offline_snapshot_enabled: z.boolean().default(false),
   seller_offline_snapshot_ttl_hours: z.number().int().min(1).default(12),
   seller_offline_purge_after_hours: z.number().int().min(1).default(72),
@@ -158,6 +186,11 @@ export const ORGANIZATION_SETTINGS_DEFAULTS: OrganizationSettingsData = {
   report_excluded_customer_ids: [],
   seller_progress_hidden_kpis: [],
   seller_progress_brands: [],
+  seller_progress_suppliers: [],
+  seller_progress_suppliers_hidden: false,
+  seller_progress_brand_measures: {},
+  seller_progress_supplier_measures: {},
+  seller_progress_primary: { kind: "kpi", ref: "", measure: "billing" },
   seller_offline_snapshot_enabled: false,
   seller_offline_snapshot_ttl_hours: 12,
   seller_offline_purge_after_hours: 72,
