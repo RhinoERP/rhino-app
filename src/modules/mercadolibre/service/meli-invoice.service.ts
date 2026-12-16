@@ -7,10 +7,9 @@ import {
   type FiscalInvoicePrintableSale,
   generateFiscalInvoiceHtml,
 } from "@/modules/arca/server/fiscal-invoice-pdf.service";
-import { paginateFiscalInvoiceHtml } from "@/modules/arca/server/html-to-pdf.service";
+import { renderHtmlToPdfDocument } from "@/modules/arca/server/html-to-pdf.service";
 import { getOrganizationArcaSettingsByOrganizationId } from "@/modules/arca/server/repository";
 import { emitSaleInvoice } from "@/modules/arca/server/sale-invoicing.service";
-import { getOrgSettings } from "@/modules/organizations/service/org-settings.service";
 import {
   getOrganizationBySlug,
   getOrganizationLayoutData,
@@ -50,7 +49,10 @@ export async function tryAutomaticMeliInvoice(
   }
 }
 
-export async function generateMeliInvoiceHtml(orgSlug: string, saleId: string) {
+export async function generateMeliInvoicePdfDocument(
+  orgSlug: string,
+  saleId: string
+) {
   const scopedSale = await getMeliSale(orgSlug, saleId);
   if (!scopedSale) {
     throw new Error("Venta Meli no encontrada o fuera de tus depósitos.");
@@ -156,10 +158,10 @@ export async function generateMeliInvoiceHtml(orgSlug: string, saleId: string) {
       };
     }),
   };
-  const [settings, orgSettings] = await Promise.all([
-    getOrganizationArcaSettingsByOrganizationId(org.id, "system"),
-    getOrgSettings(orgSlug),
-  ]);
+  const settings = await getOrganizationArcaSettingsByOrganizationId(
+    org.id,
+    "system"
+  );
   const html = await generateFiscalInvoiceHtml({
     sale,
     organization: org,
@@ -169,10 +171,11 @@ export async function generateMeliInvoiceHtml(orgSlug: string, saleId: string) {
       issuerLegalAddress: settings?.issuer_legal_address ?? null,
     },
     orderQuotePaymentCondition: "Mercado Libre",
-    printDuplicate: orgSettings.invoice_print_duplicate,
+    // The marketplace attachment needs only the complete ORIGINAL copy.
+    printDuplicate: false,
   });
   return {
-    html: await paginateFiscalInvoiceHtml(html),
+    ...(await renderHtmlToPdfDocument(html)),
     filename: `Factura_Meli_${(row.invoice_number ?? String(row.sale_number ?? row.id)).replace(/[^A-Za-z0-9_-]/g, "_")}.pdf`,
   };
 }
