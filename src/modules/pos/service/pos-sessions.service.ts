@@ -2,6 +2,7 @@ import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
 import { getAvailableWarehouses } from "@/modules/inventory/service/warehouse-stock.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
+import { cashRefundAmount } from "@/modules/pos/utils/cash-refund";
 import type { Database } from "@/types/supabase";
 import {
   type ClosePosSessionInput,
@@ -187,7 +188,77 @@ async function getCashTotalsBySessionId(params: {
     );
   }
 
+  const refunds = await getCashRefundsBySessionId(params);
+  for (const [sessionId, refund] of refunds) {
+    totalsBySession.set(
+      sessionId,
+      truncateMoney((totalsBySession.get(sessionId) ?? 0) - refund)
+    );
+  }
+
   return totalsBySession;
+}
+
+type ReturnWithSaleRow = {
+  refund_amount: number | null;
+  refund_method: string | null;
+  pos_sales:
+    | {
+        session_id: string | null;
+        pos_payments:
+          | { payment_method: string | null; amount: number | null }[]
+          | null;
+      }
+    | {
+        session_id: string | null;
+        pos_payments:
+          | { payment_method: string | null; amount: number | null }[]
+          | null;
+      }[]
+    | null;
+};
+
+// Las devoluciones en efectivo restan de lo esperado en la caja de la venta.
+async function getCashRefundsBySessionId(params: {
+  supabase: SupabaseServerClient;
+  orgId: string;
+  sessionIds: string[];
+}): Promise<Map<string, number>> {
+  const refunds = new Map<string, number>();
+  const { data, error } = await params.supabase
+    .from("pos_sales_returns" as "pos_sales")
+    .select(
+      "refund_amount, refund_method, pos_sales!inner(session_id, organization_id, pos_payments(payment_method, amount))"
+    )
+    .eq("pos_sales.organization_id", params.orgId)
+    .in("pos_sales.session_id", params.sessionIds);
+
+  if (error) {
+    // Sin tabla de devoluciones (o sin permiso) la caja sigue funcionando.
+    console.warn("[pos] devoluciones de caja:", error.message);
+    return refunds;
+  }
+
+  for (const row of (data ?? []) as unknown as ReturnWithSaleRow[]) {
+    const sale = Array.isArray(row.pos_sales)
+      ? row.pos_sales[0]
+      : row.pos_sales;
+    if (!sale?.session_id) {
+      continue;
+    }
+    const cash = cashRefundAmount(
+      row.refund_method,
+      Number(row.refund_amount ?? 0),
+      sale.pos_payments ?? []
+    );
+    if (cash > 0) {
+      refunds.set(
+        sale.session_id,
+        truncateMoney((refunds.get(sale.session_id) ?? 0) + cash)
+      );
+    }
+  }
+  return refunds;
 }
 
 async function getUserNamesById(params: {

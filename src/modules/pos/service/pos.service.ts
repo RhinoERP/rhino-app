@@ -1,5 +1,6 @@
 import { buildVentaPos } from "@/lib/accounting-client";
 import { truncateMoney } from "@/lib/decimal";
+import { createAdminClient } from "@/lib/supabase/admin-client";
 import { createClient } from "@/lib/supabase/server";
 import type { EventoVentaPos } from "@/modules/accounting/types";
 import { emitPosSaleInvoice } from "@/modules/arca/server/pos-sale-invoicing.service";
@@ -402,7 +403,10 @@ async function insertPosSaleTaxSnapshots(params: {
   }
 
   if (aggregateTaxesPayload.length > 0) {
-    const { error } = await params.supabase
+    // pos_sale_taxes no concede INSERT al cliente autenticado en algunos
+    // esquemas desplegados. El checkout ya comprobó permisos, organización y
+    // sesión; este snapshot solo contiene IDs construidos de la venta actual.
+    const { error } = await createAdminClient()
       .from("pos_sale_taxes")
       .insert(aggregateTaxesPayload);
 
@@ -2108,6 +2112,43 @@ export async function getPosSaleById(
   };
 }
 
+/**
+ * Busca por código de barras exacto y, si no hay, por SKU exacto: así el
+ * lector funciona aunque el producto solo tenga cargado el código interno.
+ */
+async function findProductIdsByCode(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  orgId: string,
+  codes: string[],
+  limit: number
+): Promise<string[]> {
+  // Priorizar cada PLU tal como se leyó antes de probar la versión sin ceros,
+  // incluso si el original coincide con SKU y el abreviado con barcode.
+  for (const code of codes) {
+    for (const column of ["barcode", "sku"] as const) {
+      const { data, error } = await supabase
+        .from("products")
+        .select("id")
+        .eq("organization_id", orgId)
+        .eq("is_active", true)
+        .eq(column, code)
+        .limit(limit);
+      if (error) {
+        throw new Error(
+          `No se pudo buscar por código de barras: ${error.message}`
+        );
+      }
+      const ids = (data ?? [])
+        .map((row) => row.id)
+        .filter((id): id is string => Boolean(id));
+      if (ids.length) {
+        return ids;
+      }
+    }
+  }
+  return [];
+}
+
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Product search aggregates stock totals and product metadata from multiple sources.
 export async function searchPosProductsForTerminal(params: {
   orgSlug: string;
@@ -2158,31 +2199,24 @@ export async function searchPosProductsForTerminal(params: {
   ) {
     throw new Error("No tenés acceso al depósito de la sesión de caja");
   }
-  const sanitizedBarcode = parsedParams.barcode
-    .replaceAll("%", "")
-    .replaceAll(",", "")
-    .trim();
+  // Puede venir más de un código separado por "|" (p. ej. el PLU de una
+  // etiqueta de balanza con y sin ceros adelante).
+  const barcodeCandidates = parsedParams.barcode
+    .split("|")
+    .map((code) => code.replaceAll("%", "").replaceAll(",", "").trim())
+    .filter(Boolean)
+    .slice(0, 5);
+  const sanitizedBarcode = barcodeCandidates.join("|");
 
   let barcodeProductIds: string[] | null = null;
 
   if (sanitizedBarcode) {
-    const { data: barcodeRows, error: barcodeError } = await supabase
-      .from("products")
-      .select("id")
-      .eq("organization_id", org.id)
-      .eq("is_active", true)
-      .eq("barcode", sanitizedBarcode)
-      .limit(parsedParams.limit);
-
-    if (barcodeError) {
-      throw new Error(
-        `No se pudo buscar por código de barras: ${barcodeError.message}`
-      );
-    }
-
-    barcodeProductIds = (barcodeRows ?? [])
-      .map((row) => row.id)
-      .filter((id): id is string => Boolean(id));
+    barcodeProductIds = await findProductIdsByCode(
+      supabase,
+      org.id,
+      barcodeCandidates,
+      parsedParams.limit
+    );
 
     if (!barcodeProductIds.length) {
       return [];
@@ -2227,6 +2261,11 @@ export async function searchPosProductsForTerminal(params: {
   const productIds = productRows
     .map((product) => product.id)
     .filter((id): id is string => Boolean(id));
+  const productTaxAssignments = await getProductTaxAssignments({
+    supabase,
+    orgId: org.id,
+    productIds,
+  });
 
   const [detailsResult, lotsResult, directSalePricesResult, variantsResult] =
     await Promise.all([
@@ -2374,6 +2413,7 @@ export async function searchPosProductsForTerminal(params: {
       brand: row.brand ?? null,
       price: directSalePrice ?? truncateMoney(row.calculated_sale_price ?? 0),
       directSalePrice,
+      taxes: productTaxAssignments.get(productId) ?? [],
       unitOfMeasure:
         (row.unit_of_measure as Database["public"]["Enums"]["unit_of_measure_type"]) ||
         "UN",

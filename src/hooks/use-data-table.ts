@@ -286,7 +286,9 @@ export function useDataTable<TData>(props: UseDataTableProps<TData>) {
     ...tableProps,
     columns,
     initialState,
-    pageCount,
+    // En tablas locales TanStack calcula páginas desde las filas filtradas
+    // y el tamaño elegido. -1 solo corresponde a paginación remota.
+    pageCount: manualPagination ? pageCount : undefined,
     state: {
       pagination,
       sorting,
