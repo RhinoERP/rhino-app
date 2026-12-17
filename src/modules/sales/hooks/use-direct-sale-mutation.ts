@@ -37,11 +37,22 @@ export function useDirectSaleMutation(
       return result;
     },
     onSuccess: async (result, payload) => {
-      await queryClient.invalidateQueries({
-        queryKey: directSalesQueryKey(orgSlug),
-      });
-
-      await options.onSuccess?.(result, payload);
+      try {
+        await options.onSuccess?.(result, payload);
+      } catch (error) {
+        // La venta ya se guardó; un fallo posventa no debe invitar a cobrarla otra vez.
+        console.error(
+          "Error posterior al registro de la venta directa:",
+          error
+        );
+      }
+      try {
+        await queryClient.invalidateQueries({
+          queryKey: directSalesQueryKey(orgSlug),
+        });
+      } catch (error) {
+        console.error("No se pudo actualizar el listado de ventas:", error);
+      }
     },
   });
 

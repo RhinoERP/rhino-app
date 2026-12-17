@@ -1,5 +1,6 @@
 import { buildVentaPos } from "@/lib/accounting-client";
 import { truncateMoney } from "@/lib/decimal";
+import { createAdminClient } from "@/lib/supabase/admin-client";
 import { createClient } from "@/lib/supabase/server";
 import type { EventoVentaPos } from "@/modules/accounting/types";
 import { emitPosSaleInvoice } from "@/modules/arca/server/pos-sale-invoicing.service";
@@ -395,7 +396,10 @@ async function insertPosSaleTaxSnapshots(params: {
   }
 
   if (aggregateTaxesPayload.length > 0) {
-    const { error } = await params.supabase
+    // pos_sale_taxes no concede INSERT al cliente autenticado en algunos
+    // esquemas desplegados. El checkout ya comprobó permisos, organización y
+    // sesión; este snapshot solo contiene IDs construidos de la venta actual.
+    const { error } = await createAdminClient()
       .from("pos_sale_taxes")
       .insert(aggregateTaxesPayload);
 
@@ -2097,24 +2101,28 @@ async function findProductIdsByCode(
   codes: string[],
   limit: number
 ): Promise<string[]> {
-  for (const column of ["barcode", "sku"] as const) {
-    const { data, error } = await supabase
-      .from("products")
-      .select("id")
-      .eq("organization_id", orgId)
-      .eq("is_active", true)
-      .in(column, codes)
-      .limit(limit);
-    if (error) {
-      throw new Error(
-        `No se pudo buscar por código de barras: ${error.message}`
-      );
-    }
-    const ids = (data ?? [])
-      .map((row) => row.id)
-      .filter((id): id is string => Boolean(id));
-    if (ids.length) {
-      return ids;
+  // Priorizar cada PLU tal como se leyó antes de probar la versión sin ceros,
+  // incluso si el original coincide con SKU y el abreviado con barcode.
+  for (const code of codes) {
+    for (const column of ["barcode", "sku"] as const) {
+      const { data, error } = await supabase
+        .from("products")
+        .select("id")
+        .eq("organization_id", orgId)
+        .eq("is_active", true)
+        .eq(column, code)
+        .limit(limit);
+      if (error) {
+        throw new Error(
+          `No se pudo buscar por código de barras: ${error.message}`
+        );
+      }
+      const ids = (data ?? [])
+        .map((row) => row.id)
+        .filter((id): id is string => Boolean(id));
+      if (ids.length) {
+        return ids;
+      }
     }
   }
   return [];
@@ -2232,6 +2240,11 @@ export async function searchPosProductsForTerminal(params: {
   const productIds = productRows
     .map((product) => product.id)
     .filter((id): id is string => Boolean(id));
+  const productTaxAssignments = await getProductTaxAssignments({
+    supabase,
+    orgId: org.id,
+    productIds,
+  });
 
   const [detailsResult, lotsResult, directSalePricesResult, variantsResult] =
     await Promise.all([
@@ -2379,6 +2392,7 @@ export async function searchPosProductsForTerminal(params: {
       brand: row.brand ?? null,
       price: directSalePrice ?? truncateMoney(row.calculated_sale_price ?? 0),
       directSalePrice,
+      taxes: productTaxAssignments.get(productId) ?? [],
       unitOfMeasure:
         (row.unit_of_measure as Database["public"]["Enums"]["unit_of_measure_type"]) ||
         "UN",

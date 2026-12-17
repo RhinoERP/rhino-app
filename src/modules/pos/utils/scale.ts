@@ -57,7 +57,10 @@ export function sanitizeScaleLabel(input: unknown): ScaleLabelConfig {
   const prefix = String(raw.prefix ?? d.prefix).trim();
   return {
     enabled: raw.enabled !== false,
-    prefix: DIGITS.test(prefix) && prefix.length <= 3 ? prefix : d.prefix,
+    prefix:
+      DIGITS.test(prefix) && prefix.length > 0 && prefix.length <= 3
+        ? prefix
+        : d.prefix,
     pluStart: clampInt(raw.pluStart, 0, 11, d.pluStart),
     pluLength: clampInt(raw.pluLength, 1, 8, d.pluLength),
     valueStart: clampInt(raw.valueStart, 1, 11, d.valueStart),
@@ -83,6 +86,16 @@ export type ScaleLabel = {
   value: number;
 };
 
+export function scaleLabelLayoutValid(config: ScaleLabelConfig): boolean {
+  return Boolean(
+    config.prefix &&
+      config.pluStart + config.pluLength <= 12 &&
+      config.valueStart + config.valueLength <= 12 &&
+      (config.pluStart >= config.valueStart + config.valueLength ||
+        config.valueStart >= config.pluStart + config.pluLength)
+  );
+}
+
 /** Lee una etiqueta de balanza; `null` si el código no es de balanza. */
 export function parseScaleLabel(
   code: string,
@@ -92,6 +105,9 @@ export function parseScaleLabel(
   if (
     !(config.enabled && EAN13.test(clean) && clean.startsWith(config.prefix))
   ) {
+    return null;
+  }
+  if (!scaleLabelLayoutValid(config)) {
     return null;
   }
   if (ean13CheckDigit(clean.slice(0, 12)) !== Number(clean[12])) {
@@ -189,6 +205,40 @@ export function priceInList(
   return (
     Math.round(generalPrice * (1 + list.adjustmentPercent / 100) * 100) / 100
   );
+}
+
+/** Los precios propios de productos CAJA se configuran por caja, no por unidad. */
+export function unitPriceInList(
+  list: PosPriceList | null,
+  productId: string,
+  generalUnitPrice: number,
+  unitsPerBox: number | null
+): number {
+  if (!(unitsPerBox && Number.isSafeInteger(unitsPerBox)) || unitsPerBox < 1) {
+    return priceInList(list, productId, generalUnitPrice);
+  }
+  const own = list?.prices[productId];
+  if (typeof own === "number" && Number.isFinite(own) && own > 0) {
+    return own / unitsPerBox;
+  }
+  return priceInList(list, productId, generalUnitPrice);
+}
+
+/** Peso facturable de una unidad cerrada, coherente con el descuento de stock. */
+export function wholeUnitWeight(
+  count: number,
+  weightPerUnit: number | null
+): number | null {
+  if (
+    !Number.isSafeInteger(count) ||
+    count < 1 ||
+    weightPerUnit === null ||
+    !Number.isFinite(weightPerUnit) ||
+    weightPerUnit <= 0
+  ) {
+    return null;
+  }
+  return Math.round(count * weightPerUnit * 1_000_000) / 1_000_000;
 }
 
 /** F3: general → lista 2 → lista 3 → … → general. */

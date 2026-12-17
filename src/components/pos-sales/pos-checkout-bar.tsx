@@ -40,7 +40,11 @@ export function usePosShortcuts(handlers: PosShortcutHandlers, enabled = true) {
     }
     const onKey = (event: KeyboardEvent) => {
       const name = KEY_TO_HANDLER[event.key];
-      if (!name || event.repeat) {
+      if (
+        !name ||
+        event.repeat ||
+        document.querySelector('[role="dialog"][data-state="open"]')
+      ) {
         return;
       }
       event.preventDefault();

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { EventoVentaPos } from "@/modules/accounting/types";
 import type { PaymentMethod } from "@/modules/collections/types";
+import type { ItemTaxInput } from "@/modules/taxes/item-tax-calculations";
 import type { Database } from "@/types/supabase";
 
 const idSchema = z.string().trim().min(1);
@@ -206,6 +207,7 @@ export type PosTerminalProduct = {
   brand: string | null;
   price: number;
   directSalePrice: number | null;
+  taxes?: ItemTaxInput[];
   unitOfMeasure: Database["public"]["Enums"]["unit_of_measure_type"];
   unitsPerBox?: number | null;
   tracksStockUnits: boolean;

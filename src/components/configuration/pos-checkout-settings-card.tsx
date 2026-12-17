@@ -440,7 +440,16 @@ export function PosCheckoutSettingsCard({
   const load = () => {
     getPosCheckoutSettingsAction(orgSlug)
       .then(setSettings)
-      .catch(() => setSettings({ lists: [], scaleLabel: DEFAULT_SCALE_LABEL }));
+      .catch((error) =>
+        setSettings({
+          lists: [],
+          scaleLabel: DEFAULT_SCALE_LABEL,
+          warning:
+            error instanceof Error
+              ? error.message
+              : "No se pudo cargar la configuración de caja.",
+        })
+      );
   };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: carga al abrir.
@@ -457,7 +466,12 @@ export function PosCheckoutSettingsCard({
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
-          {settings ? (
+          {settings?.warning && (
+            <p className="text-destructive text-sm" role="alert">
+              {settings.warning}
+            </p>
+          )}
+          {settings && !settings.warning && (
             <>
               <ListsEditor
                 onSaved={load}
@@ -471,9 +485,8 @@ export function PosCheckoutSettingsCard({
                 settings={settings}
               />
             </>
-          ) : (
-            <Spinner />
           )}
+          {!settings && <Spinner />}
         </CardContent>
       </Card>
       <Card>
@@ -485,11 +498,15 @@ export function PosCheckoutSettingsCard({
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {settings ? (
-            <ScaleEditor onSaved={load} orgSlug={orgSlug} settings={settings} />
-          ) : (
-            <Spinner />
+          {settings?.warning && (
+            <p className="text-destructive text-sm" role="alert">
+              {settings.warning}
+            </p>
           )}
+          {settings && !settings.warning && (
+            <ScaleEditor onSaved={load} orgSlug={orgSlug} settings={settings} />
+          )}
+          {!settings && <Spinner />}
         </CardContent>
       </Card>
     </>

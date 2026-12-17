@@ -3,12 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin-client";
+import { guardOrganizationModuleAccess } from "@/modules/organizations/service/module-access.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 import {
+  DEFAULT_SCALE_LABEL,
   type PosPriceList,
   type ScaleLabelConfig,
   sanitizeScaleLabel,
+  scaleLabelLayoutValid,
 } from "../utils/scale";
 
 /*
@@ -21,10 +24,15 @@ type Fail = { success: false; error: string };
 export type PosCheckoutSettings = {
   lists: PosPriceList[];
   scaleLabel: ScaleLabelConfig;
+  warning?: string;
 };
 
-async function orgIdFor(orgSlug: string): Promise<string> {
-  await ensure("pos.manage", orgSlug);
+async function orgIdFor(orgSlug: string, canSell = false): Promise<string> {
+  await ensure(
+    canSell ? ["pos.manage", "sales.manage"] : "pos.manage",
+    orgSlug
+  );
+  await guardOrganizationModuleAccess(orgSlug, "pos");
   const org = await getOrganizationBySlug(orgSlug);
   if (!org?.id) {
     throw new Error("Organización no encontrada");
@@ -44,28 +52,51 @@ function fail(error: unknown, fallback: string): Fail {
 export async function getPosCheckoutSettingsAction(
   orgSlug: string
 ): Promise<PosCheckoutSettings> {
-  const orgId = await orgIdFor(orgSlug);
+  const orgId = await orgIdFor(orgSlug, true);
   const admin = createAdminClient();
-  const [{ data: lists }, { data: items }, { data: scale }] = await Promise.all(
-    [
-      admin
-        .from("pos_price_lists" as never)
-        .select("id, position, name, adjustment_percent")
-        .eq("organization_id", orgId)
-        .eq("is_active", true)
-        .order("position"),
-      admin
-        .from("pos_price_list_items" as never)
-        .select("list_id, product_id, price")
-        .eq("organization_id", orgId)
-        .limit(50_000),
-      admin
-        .from("pos_scale_settings" as never)
-        .select("label_config")
-        .eq("organization_id", orgId)
-        .maybeSingle(),
-    ]
+  const [listsResult, itemsResult, scaleResult] = await Promise.all([
+    admin
+      .from("pos_price_lists" as never)
+      .select("id, position, name, adjustment_percent")
+      .eq("organization_id", orgId)
+      .eq("is_active", true)
+      .order("position"),
+    admin
+      .from("pos_price_list_items" as never)
+      .select("list_id, product_id, price")
+      .eq("organization_id", orgId)
+      .limit(50_000),
+    admin
+      .from("pos_scale_settings" as never)
+      .select("label_config")
+      .eq("organization_id", orgId)
+      .maybeSingle(),
+  ]);
+  const missingTable = [listsResult, itemsResult, scaleResult].some(
+    (result) =>
+      result.error &&
+      (result.error.code === "PGRST205" ||
+        result.error.code === "42P01" ||
+        result.error.message.includes("Could not find the table"))
   );
+  if (missingTable) {
+    return {
+      lists: [],
+      scaleLabel: DEFAULT_SCALE_LABEL,
+      warning:
+        "Falta aplicar la migración de listas y balanza POS. La caja puede vender con precios generales; las listas F3 y etiquetas personalizadas no están disponibles.",
+    };
+  }
+  for (const result of [listsResult, itemsResult, scaleResult]) {
+    if (result.error) {
+      throw new Error(
+        `No se pudo cargar la configuración de caja: ${result.error.message}`
+      );
+    }
+  }
+  const { data: lists } = listsResult;
+  const { data: items } = itemsResult;
+  const { data: scale } = scaleResult;
   const pricesByList = new Map<string, Record<string, number>>();
   for (const row of (items ?? []) as unknown as {
     list_id: string;
@@ -179,6 +210,15 @@ export async function setPosListPriceAction(
     if (!list) {
       throw new Error("No encontré esa lista");
     }
+    const { data: product, error: productError } = await admin
+      .from("products")
+      .select("id")
+      .eq("id", productId)
+      .eq("organization_id", orgId)
+      .maybeSingle();
+    if (productError || !product) {
+      throw new Error("El producto no pertenece a esta organización");
+    }
     const query =
       price === null
         ? admin
@@ -214,6 +254,11 @@ export async function savePosScaleLabelAction(
   try {
     const orgId = await orgIdFor(orgSlug);
     const config = sanitizeScaleLabel(input);
+    if (!scaleLabelLayoutValid(config)) {
+      throw new Error(
+        "El código y el peso/importe deben ocupar posiciones distintas dentro de los primeros 12 dígitos EAN."
+      );
+    }
     const { error } = await createAdminClient()
       .from("pos_scale_settings" as never)
       .upsert(

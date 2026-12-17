@@ -8,6 +8,9 @@ import {
   parseScaleReading,
   priceInList,
   sanitizeScaleLabel,
+  scaleLabelLayoutValid,
+  unitPriceInList,
+  wholeUnitWeight,
 } from "./scale";
 
 function withCheck(first12: string): string {
@@ -28,6 +31,21 @@ describe("etiqueta de balanza", () => {
   it("rechaza códigos comunes o con dígito verificador mal", () => {
     expect(parseScaleLabel("7790001234567", DEFAULT_SCALE_LABEL)).toBeNull();
     expect(parseScaleLabel("2000123012350", DEFAULT_SCALE_LABEL)).toBeNull();
+    expect(
+      parseScaleLabel(withCheck("200012301235"), {
+        ...DEFAULT_SCALE_LABEL,
+        valueStart: 10,
+        valueLength: 5,
+      })
+    ).toBeNull();
+    expect(sanitizeScaleLabel({ prefix: "" }).prefix).toBe("2");
+    expect(scaleLabelLayoutValid(DEFAULT_SCALE_LABEL)).toBe(true);
+    expect(
+      scaleLabelLayoutValid({
+        ...DEFAULT_SCALE_LABEL,
+        valueStart: 5,
+      })
+    ).toBe(false);
   });
 
   it("etiqueta de importe → kilos con el precio por kilo", () => {
@@ -75,5 +93,23 @@ describe("listas de precio de la caja", () => {
     expect(nextListIndex(0, 2)).toBe(1);
     expect(nextListIndex(1, 2)).toBe(-1);
     expect(nextListIndex(-1, 0)).toBe(-1);
+  });
+
+  it("precio propio por caja se divide en unidades, sin redondeo prematuro", () => {
+    expect(unitPriceInList(list, "p1", 1000, 12)).toBe(750);
+    expect(unitPriceInList(list, "p2", 1000, 12)).toBe(900);
+    expect(unitPriceInList(null, "p1", 1000, 12)).toBe(1000);
+    expect(
+      unitPriceInList({ ...list, prices: { p1: 100 } }, "p1", 10, 3)
+    ).toBeCloseTo(100 / 3);
+  });
+});
+
+describe("unidades cerradas pesables", () => {
+  it("factura el peso total y no el peso anterior del carrito", () => {
+    expect(wholeUnitWeight(3, 1.25)).toBe(3.75);
+    expect(wholeUnitWeight(1, null)).toBeNull();
+    expect(wholeUnitWeight(0, 1.25)).toBeNull();
+    expect(wholeUnitWeight(1.5, 1.25)).toBeNull();
   });
 });

@@ -59,15 +59,18 @@ import {
   type ScaleStatus,
   useSerialScale,
 } from "@/modules/pos/hooks/use-serial-scale";
+import { cashChange } from "@/modules/pos/utils/cash-change";
+import { checkoutPreview } from "@/modules/pos/utils/checkout-preview";
 import {
   DEFAULT_SCALE_LABEL,
   kilosFromLabel,
   nextListIndex,
   type PosPriceList,
   parseScaleLabel,
-  priceInList,
   type ScaleLabel,
   type ScaleReading,
+  unitPriceInList,
+  wholeUnitWeight,
 } from "@/modules/pos/utils/scale";
 import type { CreateDirectSaleActionResult } from "@/modules/sales/actions/create-direct-sale.action";
 import { useDirectSaleCustomers } from "@/modules/sales/hooks/use-direct-sale-customers";
@@ -116,6 +119,24 @@ type CartItem = {
   isWholeWheel: boolean;
   wholeWheelCount: number;
 };
+
+type HeldCart = {
+  id: string;
+  label: string;
+  items: CartItem[];
+  values: DirectSaleFormValues;
+  listIndex: number;
+  cashReceived: string;
+};
+
+function cartEffectiveQuantity(item: CartItem): number {
+  if (item.isWholeWheel) {
+    return (
+      wholeUnitWeight(item.wholeWheelCount, item.product.weightPerUnit) ?? 0
+    );
+  }
+  return item.weightQuantity ?? item.quantity;
+}
 
 type PrintTicketFn = ReturnType<typeof usePrintTicket>["printTicket"];
 const STOCK_ERROR_REGEX = /stock|variante|lotes|unidades insuficientes/i;
@@ -420,6 +441,15 @@ async function printDirectSaleTicketAfterSuccess({
     );
     return;
   }
+  if (
+    !result.ticketSaleData &&
+    cartItems.some((item) => (item.product.taxes?.length ?? 0) > 0)
+  ) {
+    toast.error(
+      "Venta guardada, pero no se pudo obtener el detalle tributario para imprimir. Reimprimí desde el detalle de la venta."
+    );
+    return;
+  }
 
   const fallbackTicketSaleData = mapPayloadToTicketSaleData(
     payload,
@@ -427,14 +457,9 @@ async function printDirectSaleTicketAfterSuccess({
     result.posSaleId
   );
 
-  const ticketSaleData = result.ticketSaleData
-    ? {
-        ...result.ticketSaleData,
-        taxAmount:
-          fallbackTicketSaleData.taxAmount ?? result.ticketSaleData.taxAmount,
-        taxes: fallbackTicketSaleData.taxes ?? result.ticketSaleData.taxes,
-      }
-    : fallbackTicketSaleData;
+  // El detalle persistido incluye impuestos reales por producto: nunca
+  // reemplazarlo por el cálculo aproximado del carrito.
+  const ticketSaleData = result.ticketSaleData ?? fallbackTicketSaleData;
 
   try {
     const didPrint = await printTicket({
@@ -606,7 +631,7 @@ function listAt(lists: PosPriceList[], index: number): PosPriceList | null {
 
 /** Kilos que marca la balanza conectada (0 si no hay). */
 function currentKg(status: ScaleStatus, reading: ScaleReading | null): number {
-  return status === "conectada" && reading ? reading.kg : 0;
+  return status === "conectada" && reading?.stable ? reading.kg : 0;
 }
 
 /** Busca por PLU si es etiqueta de balanza; si no, por el código leído. */
@@ -614,6 +639,7 @@ function lookupCode(barcode: string, label: ScaleLabel | null): string {
   return label ? label.pluCandidates.join("|") : barcode;
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: caja integra carrito, sesiones, balanza y acciones de cobro
 export function PosTerminal({
   orgSlug,
   taxes,
@@ -623,6 +649,8 @@ export function PosTerminal({
   const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState("");
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [heldCarts, setHeldCarts] = useState<HeldCart[]>([]);
+  const [cashReceived, setCashReceived] = useState("");
   const [variantProduct, setVariantProduct] =
     useState<DirectSaleProduct | null>(null);
   const reservedByVariant = useMemo(() => {
@@ -639,6 +667,7 @@ export function PosTerminal({
   const [scanFeedback, setScanFeedback] = useState<string | null>(null);
   const [didInitializeDefaultTax, setDidInitializeDefaultTax] = useState(false);
   const scanFeedbackTimerRef = useRef<number | null>(null);
+  const saleInFlightRef = useRef(false);
   const saleConfirmedAtRef = useRef<string | null>(null);
   const [checkout, setCheckout] = useState<PosCheckoutSettings>({
     lists: [],
@@ -650,8 +679,15 @@ export function PosTerminal({
 
   useEffect(() => {
     getPosCheckoutSettingsAction(orgSlug)
-      .then(setCheckout)
-      .catch(() => null);
+      .then((settings) => {
+        setCheckout(settings);
+        if (settings.warning) {
+          toast.warning(settings.warning);
+        }
+      })
+      .catch(() =>
+        toast.error("No se pudo cargar la configuración de precios y balanza.")
+      );
   }, [orgSlug]);
 
   const deferredSearch = useDeferredValue(searchTerm);
@@ -796,63 +832,43 @@ export function PosTerminal({
     form,
   });
 
-  const cartSummary = useMemo(() => {
-    const subtotal = cartItems.reduce((sum, item) => {
-      const effectiveQuantity = item.weightQuantity ?? item.quantity;
-      const gross = effectiveQuantity * item.unitPrice;
-      const discount = Math.min(
-        Math.max(0, (item.discountPercentage / 100) * gross),
-        Math.max(0, gross)
-      );
-
-      return sum + Math.max(0, gross - discount);
-    }, 0);
-
-    const lineDiscountAmount = cartItems.reduce((sum, item) => {
-      const effectiveQuantity = item.weightQuantity ?? item.quantity;
-      const gross = effectiveQuantity * item.unitPrice;
-      const discount = Math.min(
-        Math.max(0, (item.discountPercentage / 100) * gross),
-        Math.max(0, gross)
-      );
-      return sum + discount;
-    }, 0);
-
-    const safeGlobalDiscountPercentage = Math.min(
-      Math.max(0, globalDiscountPercentage),
-      100
-    );
-
-    const globalDiscountAmount =
-      (safeGlobalDiscountPercentage / 100) * subtotal;
-    const subtotalAfterDiscount = Math.max(0, subtotal - globalDiscountAmount);
-
-    const totalTaxAmount = selectedTaxes.reduce(
-      (sum, tax) => sum + subtotalAfterDiscount * (tax.rate / 100),
-      0
-    );
-
-    return {
-      subtotal,
-      lineDiscountAmount,
-      globalDiscountAmount,
-      totalTaxAmount,
-      totalDiscount: lineDiscountAmount + globalDiscountAmount,
-      total: subtotalAfterDiscount + totalTaxAmount,
-    };
-  }, [cartItems, globalDiscountPercentage, selectedTaxes]);
+  const cartSummary = useMemo(
+    () =>
+      checkoutPreview(
+        cartItems.map((item) => ({
+          lineId: item.lineId,
+          productId: item.product.id,
+          quantity: cartEffectiveQuantity(item),
+          unitPrice: item.unitPrice,
+          discountPercentage: item.discountPercentage,
+          taxes: item.product.taxes,
+        })),
+        globalDiscountPercentage,
+        selectedTaxes.map((tax) => ({
+          taxId: tax.id,
+          name: tax.name,
+          rate: tax.rate,
+        }))
+      ),
+    [cartItems, globalDiscountPercentage, selectedTaxes]
+  );
+  const changeDue =
+    cashReceived.trim() && paymentMethod === "efectivo"
+      ? cashChange(cartSummary.total, Number(cashReceived))
+      : null;
 
   // Precio según la lista activa (F3); la lista 1 es la general de siempre.
   const priceFor = useCallback(
     (product: DirectSaleProduct) =>
-      priceInList(
+      unitPriceInList(
         activeList,
         product.id,
         resolveDirectSaleUnitPrice(
           product,
           directSaleMarkupPercentage,
           isConsumerFinalSale
-        )
+        ),
+        product.unitOfMeasure === "CAJA" ? (product.unitsPerBox ?? null) : null
       ),
     [activeList, directSaleMarkupPercentage, isConsumerFinalSale]
   );
@@ -910,7 +926,7 @@ export function PosTerminal({
         setVariantProduct(product);
         return;
       }
-      if (isWeightOrVolumeProduct(product) && scaleKg > 0) {
+      if (product.unitOfMeasure === "KG" && scaleKg > 0) {
         addWeighedLine(product, scaleKg);
         return;
       }
@@ -1042,6 +1058,7 @@ export function PosTerminal({
   );
 
   const handleBarcodeScanned = useCallback(
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: escaneo valida respuesta, PLU, peso y tipo de producto antes de cobrar
     async (barcode: string) => {
       setScanFeedback(null);
 
@@ -1094,7 +1111,26 @@ export function PosTerminal({
         }
 
         if (label) {
-          addWeighedLine(product, kilosFromLabel(label, priceFor(product)));
+          if (product.unitOfMeasure !== "KG") {
+            setErrorMessage(
+              "El PLU de la balanza no corresponde a un producto vendido por kilo."
+            );
+            showScanFeedback(
+              "Producto incompatible con la etiqueta de balanza."
+            );
+            playScanErrorBeep();
+            return;
+          }
+          const kg = kilosFromLabel(label, priceFor(product));
+          if (!(kg > 0)) {
+            setErrorMessage(
+              "No se puede calcular el peso: revisá el precio por kilo y la etiqueta."
+            );
+            showScanFeedback("Peso o precio inválido en la etiqueta.");
+            playScanErrorBeep();
+            return;
+          }
+          addWeighedLine(product, kg);
         } else {
           addProductToCart(product);
         }
@@ -1203,6 +1239,17 @@ export function PosTerminal({
   };
 
   const toggleWholeWheel = (lineId: string) => {
+    const line = cartItems.find((item) => item.lineId === lineId);
+    if (
+      line &&
+      !line.isWholeWheel &&
+      wholeUnitWeight(1, line.product.weightPerUnit) === null
+    ) {
+      toast.error(
+        "Configurá el peso por unidad del producto antes de venderlo cerrado."
+      );
+      return;
+    }
     setCartItems((prev) =>
       prev.map((item) => {
         if (item.lineId !== lineId) {
@@ -1305,68 +1352,149 @@ export function PosTerminal({
     form.setValue("paymentReference", null);
     form.setValue("cardBrand", null);
     form.setValue("globalDiscountPercentage", 0);
+    setCashReceived("");
     form.setValue("shouldPrintTicket", true);
+    form.setValue("saleDate", toDateOnlyString(new Date()));
     setActiveListIndex(-1);
     toast.success("Venta registrada. Caja lista para el próximo cliente.");
     requestAnimationFrame(() => searchInputRef.current?.focus());
   };
 
-  const onSubmit = form.handleSubmit(async (values) => {
-    const validationError = getSaleSubmissionError(
-      activeTerminals.length,
-      cartItems.length
-    );
-    if (validationError) {
-      setErrorMessage(validationError);
+  const holdCart = () => {
+    if (!cartItems.length || isSubmitting || saleInFlightRef.current) {
       return;
     }
+    setHeldCarts((previous) => [
+      ...previous,
+      {
+        id: crypto.randomUUID(),
+        label: `${new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })} · ${cartItems.length} ítems`,
+        items: cartItems,
+        values: form.getValues(),
+        listIndex: activeListIndex,
+        cashReceived,
+      },
+    ]);
+    setCartItems([]);
+    setSearchTerm("");
+    form.setValue("customerId", null);
+    form.setValue("paymentReference", null);
+    form.setValue("cardBrand", null);
+    form.setValue("globalDiscountPercentage", 0);
+    setCashReceived("");
+    form.setValue("shouldPrintTicket", true);
+    form.setValue("saleDate", toDateOnlyString(new Date()));
+    setActiveListIndex(-1);
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  };
 
-    setErrorMessage(null);
-
-    try {
-      const now = new Date();
-      // Si se eligió otra fecha (venta cargada después), se respeta.
-      saleConfirmedAtRef.current =
-        values.saleDate && values.saleDate !== toDateOnlyString(now)
-          ? new Date(
-              `${values.saleDate}T${now.toTimeString().slice(0, 8)}`
-            ).toISOString()
-          : now.toISOString();
-
-      const taxesPayload = selectedTaxes.map((tax) => ({
-        taxId: tax.id,
-        name: tax.name,
-        rate: tax.rate,
-      }));
-
-      await createDirectSale.mutateAsync({
-        terminalId: values.terminalId,
-        customerId: values.customerId ?? null,
-        saleDate: saleConfirmedAtRef.current,
-        paymentMethod: values.paymentMethod,
-        paymentReference: values.paymentReference ?? null,
-        cardBrand: values.cardBrand ?? null,
-        shouldPrintTicket: values.shouldPrintTicket,
-        globalDiscountPercentage: values.globalDiscountPercentage,
-        items: cartItems.map((item) => ({
-          productId: item.product.id,
-          productVariantId: item.variant?.id ?? null,
-          quantity: item.isWholeWheel ? item.wholeWheelCount : item.quantity,
-          weightQuantity: item.weightQuantity,
-          isWholeUnit: item.isWholeWheel,
-          unitPrice: item.unitPrice,
-          unitOfMeasure: item.product.unitOfMeasure,
-          discountPercentage: item.discountPercentage,
-        })),
-        taxes: taxesPayload.length ? taxesPayload : undefined,
-      });
-
-      // La caja queda lista para el próximo cliente.
-      resetForNextSale();
-    } catch (error) {
-      await handleSaleError(error);
+  const resumeCart = (held: HeldCart) => {
+    if (cartItems.length || isSubmitting || saleInFlightRef.current) {
+      toast.error(
+        "Poné en espera o cobrá la venta actual antes de retomar otra."
+      );
+      return;
     }
-  });
+    setCartItems(held.items);
+    form.reset(held.values);
+    setCashReceived(held.cashReceived);
+    setActiveListIndex(held.listIndex);
+    setHeldCarts((previous) => previous.filter((item) => item.id !== held.id));
+  };
+
+  const onSubmit = form.handleSubmit(
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: validar caja, pesos, impuestos y registrar una venta atómica desde UI
+    async (values) => {
+      if (saleInFlightRef.current) {
+        return;
+      }
+      const validationError = getSaleSubmissionError(
+        activeTerminals.length,
+        cartItems.length
+      );
+      if (validationError) {
+        setErrorMessage(validationError);
+        return;
+      }
+      if (
+        values.paymentMethod === "efectivo" &&
+        cashReceived.trim() &&
+        cashChange(cartSummary.total, Number(cashReceived)) === null
+      ) {
+        setErrorMessage(
+          "El efectivo recibido debe alcanzar el total a cobrar."
+        );
+        return;
+      }
+      if (
+        cartItems.some(
+          (item) =>
+            item.isWholeWheel &&
+            wholeUnitWeight(
+              item.wholeWheelCount,
+              item.product.weightPerUnit
+            ) === null
+        )
+      ) {
+        setErrorMessage("Una unidad cerrada tiene cantidad o peso inválido.");
+        return;
+      }
+
+      saleInFlightRef.current = true;
+      setErrorMessage(null);
+
+      try {
+        const now = new Date();
+        // Si se eligió otra fecha (venta cargada después), se respeta.
+        saleConfirmedAtRef.current =
+          values.saleDate && values.saleDate !== toDateOnlyString(now)
+            ? new Date(
+                `${values.saleDate}T${now.toTimeString().slice(0, 8)}`
+              ).toISOString()
+            : now.toISOString();
+
+        const taxesPayload = selectedTaxes.map((tax) => ({
+          taxId: tax.id,
+          name: tax.name,
+          rate: tax.rate,
+        }));
+
+        await createDirectSale.mutateAsync({
+          terminalId: values.terminalId,
+          customerId: values.customerId ?? null,
+          saleDate: saleConfirmedAtRef.current,
+          paymentMethod: values.paymentMethod,
+          paymentReference: values.paymentReference ?? null,
+          cardBrand: values.cardBrand ?? null,
+          shouldPrintTicket: values.shouldPrintTicket,
+          globalDiscountPercentage: values.globalDiscountPercentage,
+          items: cartItems.map((item) => ({
+            productId: item.product.id,
+            productVariantId: item.variant?.id ?? null,
+            quantity: item.isWholeWheel ? item.wholeWheelCount : item.quantity,
+            weightQuantity: item.isWholeWheel
+              ? wholeUnitWeight(
+                  item.wholeWheelCount,
+                  item.product.weightPerUnit
+                )
+              : item.weightQuantity,
+            isWholeUnit: item.isWholeWheel,
+            unitPrice: item.unitPrice,
+            unitOfMeasure: item.product.unitOfMeasure,
+            discountPercentage: item.discountPercentage,
+          })),
+          taxes: taxesPayload.length ? taxesPayload : undefined,
+        });
+
+        // La caja queda lista para el próximo cliente.
+        resetForNextSale();
+      } catch (error) {
+        await handleSaleError(error);
+      } finally {
+        saleInFlightRef.current = false;
+      }
+    }
+  );
 
   const isSubmitting = createDirectSale.isPending;
 
@@ -1580,8 +1708,7 @@ export function PosTerminal({
                   {cartItems.map(
                     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: existing POS cart branches on quantity, weight and price per product
                     (item) => {
-                      const effectiveQuantity =
-                        item.weightQuantity ?? item.quantity;
+                      const effectiveQuantity = cartEffectiveQuantity(item);
                       const gross = effectiveQuantity * item.unitPrice;
                       const discount = Math.min(
                         Math.max(0, (item.discountPercentage / 100) * gross),
@@ -1607,6 +1734,7 @@ export function PosTerminal({
                               Peso (gramos)
                             </p>
                             <Input
+                              disabled={item.isWholeWheel}
                               inputMode={item.variant ? "numeric" : "decimal"}
                               max={item.variant?.stock}
                               min={item.variant ? 1 : 0}
@@ -1840,6 +1968,31 @@ export function PosTerminal({
                   <span>Total</span>
                   <span>{formatCurrency(cartSummary.total)}</span>
                 </div>
+                {paymentMethod === "efectivo" && (
+                  <div className="space-y-2 border-t pt-3">
+                    <label
+                      className="block font-medium"
+                      htmlFor="pos-cash-received"
+                    >
+                      Efectivo recibido (opcional)
+                    </label>
+                    <Input
+                      id="pos-cash-received"
+                      inputMode="decimal"
+                      min={0}
+                      onChange={(event) => setCashReceived(event.target.value)}
+                      placeholder="Importe entregado"
+                      step="0.01"
+                      type="number"
+                      value={cashReceived}
+                    />
+                    {changeDue !== null && (
+                      <p className="font-semibold">
+                        Vuelto: {formatCurrency(changeDue)}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {errorMessage && (
                   <div className="rounded-md bg-destructive/10 px-3 py-2 text-destructive text-sm">
@@ -1854,6 +2007,38 @@ export function PosTerminal({
                 >
                   {isSubmitting ? "Registrando venta..." : "Registrar venta"}
                 </Button>
+                <Button
+                  className="w-full"
+                  disabled={isSubmitting || !cartItems.length}
+                  onClick={holdCart}
+                  type="button"
+                  variant="outline"
+                >
+                  Poner carrito en espera
+                </Button>
+                {heldCarts.length > 0 && (
+                  <div className="space-y-2 border-t pt-3">
+                    <p className="font-medium">
+                      Carritos en espera ({heldCarts.length})
+                    </p>
+                    {heldCarts.map((held) => (
+                      <Button
+                        className="w-full justify-start"
+                        disabled={isSubmitting || cartItems.length > 0}
+                        key={held.id}
+                        onClick={() => resumeCart(held)}
+                        type="button"
+                        variant="secondary"
+                      >
+                        Retomar {held.label}
+                      </Button>
+                    ))}
+                    <p className="text-muted-foreground text-xs">
+                      Solo en esta pestaña; se pierden al recargar. No son
+                      pedidos ni reservan stock.
+                    </p>
+                  </div>
+                )}
               </CardContent>
             </Card>
 
@@ -2076,29 +2261,34 @@ export function PosTerminal({
                     name="selectedTaxIds"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Impuestos</FormLabel>
-                        <Select
-                          onValueChange={(value) =>
-                            field.onChange(value === "__none__" ? [] : [value])
-                          }
-                          value={field.value[0] ?? "__none__"}
-                        >
-                          <FormControl>
-                            <SelectTrigger className="w-full">
-                              <SelectValue placeholder="Selecciona un impuesto" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            <SelectItem value="__none__">
-                              Sin impuestos
-                            </SelectItem>
-                            {taxes.map((tax) => (
-                              <SelectItem key={tax.id} value={tax.id}>
+                        <FormLabel>
+                          Impuestos generales (si el producto no tiene propios)
+                        </FormLabel>
+                        <div className="space-y-2 rounded-md border p-3">
+                          {taxes.map((tax) => (
+                            <div
+                              className="flex items-center gap-2"
+                              key={tax.id}
+                            >
+                              <Checkbox
+                                checked={field.value.includes(tax.id)}
+                                id={`pos-tax-${tax.id}`}
+                                onCheckedChange={(checked) =>
+                                  field.onChange(
+                                    checked
+                                      ? [...field.value, tax.id]
+                                      : field.value.filter(
+                                          (id) => id !== tax.id
+                                        )
+                                  )
+                                }
+                              />
+                              <label htmlFor={`pos-tax-${tax.id}`}>
                                 {tax.name} ({tax.rate}%)
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                              </label>
+                            </div>
+                          ))}
+                        </div>
                         <FormMessage />
                       </FormItem>
                     )}
