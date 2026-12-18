@@ -11,6 +11,7 @@ import {
   netPurchaseCost,
   type ProductCostState,
   purchaseUnitCost,
+  replacementCost,
   type SaleLine,
 } from "./costs";
 import {
@@ -137,6 +138,8 @@ export type ProductInfo = {
   supplier: string;
   listCost: number | null;
   listCurrency: string | null;
+  /** Desde cuándo rige la lista vigente. */
+  listDate: string | null;
 };
 
 async function loadProducts(
@@ -162,7 +165,7 @@ async function loadProducts(
     const prices = await fetchAll((from, to) => {
       let q = db
         .from("products_with_price")
-        .select("id, cost_price, currency")
+        .select("id, cost_price, currency, active_price_list_valid_from")
         .eq("organization_id", organizationId);
       if (group) {
         q = q.in("id", group);
@@ -182,6 +185,7 @@ async function loadProducts(
         supplier: String((p.suppliers as Row | null)?.name ?? "Sin proveedor"),
         listCost: cost === null || cost === undefined ? null : num(cost),
         listCurrency: text(price?.currency) ?? "ARS",
+        listDate: text(price?.active_price_list_valid_from),
       });
     }
   }
@@ -624,6 +628,34 @@ async function loadListHistory(
   return history;
 }
 
+/** Último costo que el Kardex escribió en la lista de cada producto. */
+async function loadKardexWrites(
+  db: SupabaseClient,
+  organizationId: string,
+  productIds: string[]
+): Promise<Map<string, { cost: number; date: string }>> {
+  const last = new Map<string, { cost: number; date: string }>();
+  for (const group of chunks(productIds)) {
+    const { data } = await db
+      .from("product_cost_updates")
+      .select("product_id, new_cost, created_at")
+      .eq("organization_id", organizationId)
+      .in("product_id", group)
+      .order("created_at", { ascending: false })
+      .limit(5000);
+    for (const row of data ?? []) {
+      const key = String(row.product_id);
+      if (!last.has(key)) {
+        last.set(key, {
+          cost: num(row.new_cost),
+          date: String(row.created_at),
+        });
+      }
+    }
+  }
+  return last;
+}
+
 /** Costo de lista vigente en una fecha (o la primera lista, si es anterior). */
 function listCostAt(
   points: ListPoint[] | undefined,
@@ -671,7 +703,12 @@ function groupByProduct(movements: RawMovement[]): Map<string, RawMovement[]> {
 function productState(
   info: ProductInfo,
   list: RawMovement[],
-  options: { method: CostMethod; openingQty: number; history?: ListPoint[] }
+  options: {
+    method: CostMethod;
+    openingQty: number;
+    history?: ListPoint[];
+    kardexWrite?: { cost: number; date: string };
+  }
 ): ProductCostState {
   // Una lista en dólares no sirve para valuar en pesos.
   const listCost =
@@ -691,6 +728,10 @@ function productState(
     openingCost: listAtOpening ?? firstPurchase ?? listCost,
     fallbackCost: listCost ?? firstPurchase,
   });
+  const purchases = kardex.rows
+    .filter((r) => r.kind === "compra" && !r.estimated)
+    .map((r) => ({ date: r.date, cost: r.unitCost }));
+  const write = options.kardexWrite;
   return {
     productId: info.id,
     product: info.name,
@@ -698,10 +739,20 @@ function productState(
     unitCost: kardex.final.unitCost,
     listCost: info.listCost,
     listCurrency: info.listCurrency,
+    replacement: replacementCost({
+      listCost,
+      listDate: info.listDate,
+      // Si el costo de la lista lo puso el Kardex, no es precio del proveedor.
+      listWrittenByKardex: Boolean(
+        write &&
+          listCost !== null &&
+          Math.abs(write.cost - listCost) < 0.01 &&
+          write.date.slice(0, 10) >= (info.listDate ?? "")
+      ),
+      lastPurchase: purchases.at(-1) ?? null,
+    }),
     kardex,
-    purchases: kardex.rows
-      .filter((r) => r.kind === "compra" && !r.estimated)
-      .map((r) => ({ date: r.date, cost: r.unitCost })),
+    purchases,
   };
 }
 
@@ -743,9 +794,10 @@ export async function buildCostBook(
       ids.add(lot.productId);
     }
   }
-  const [products, history] = await Promise.all([
+  const [products, history, writes] = await Promise.all([
     loadProducts(db, organizationId, [...ids]),
     loadListHistory(db, organizationId, [...ids]),
+    loadKardexWrites(db, organizationId, [...ids]),
   ]);
   const states: ProductCostState[] = [];
   for (const productId of ids) {
@@ -756,6 +808,7 @@ export async function buildCostBook(
           method,
           openingQty: opening.get(productId) ?? 0,
           history: history.get(productId),
+          kardexWrite: writes.get(productId),
         })
       );
     }

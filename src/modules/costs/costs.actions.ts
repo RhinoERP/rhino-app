@@ -11,6 +11,10 @@ import {
   type MarginRow,
   marginBy,
   marginTotals,
+  type ShrinkageRow,
+  type ShrinkageView,
+  shrinkageMotive,
+  shrinkageView,
   type ValuationRow,
 } from "./costs";
 import {
@@ -106,6 +110,7 @@ export type KardexView = {
     supplier: string;
     listCost: number | null;
     listCurrency: string | null;
+    replacementCost: number | null;
   };
   method: CostMethod;
   rows: (KardexRow & { warehouse: string | null })[];
@@ -167,6 +172,7 @@ export async function getKardexAction(
           supplier: info.supplier,
           listCost: info.listCost,
           listCurrency: info.listCurrency,
+          replacementCost: state?.replacement ?? null,
         },
         method: book.settings.method,
         rows: inRange.map((r) => ({
@@ -198,8 +204,15 @@ export type CostsOverview = {
     byCategory: GroupTotal[];
     bySupplier: GroupTotal[];
     byWarehouse: GroupTotal[];
-    total: { qty: number; value: number; products: number };
+    total: {
+      qty: number;
+      value: number;
+      products: number;
+      /** Lo que costaría reponer todo el stock hoy. */
+      replacementValue: number;
+    };
   };
+  shrinkage: ShrinkageView;
   margin: {
     total: Omit<MarginRow, "key">;
     byProduct: MarginRow[];
@@ -270,6 +283,7 @@ function valuationAt(
     asOf: string;
     warehouseId: string | null;
     names: Map<string, string>;
+    limit?: number;
   }
 ): CostsOverview["valuation"] {
   const qty = quantitiesAt(book, options.asOf);
@@ -297,11 +311,12 @@ function valuationAt(
       value: options.warehouseId ? q * unitCost : at.value,
       unitCost,
       listCost: info.listCost,
+      replacementCost: state.replacement,
     });
   }
   rows.sort((a, b) => b.value - a.value);
   return {
-    rows: rows.slice(0, 2000),
+    rows: rows.slice(0, options.limit ?? 2000),
     byCategory: groupValuation(rows, "category"),
     bySupplier: groupValuation(rows, "supplier"),
     byWarehouse: warehouseGroups(book, qty, unitCostOf, options.names),
@@ -309,8 +324,58 @@ function valuationAt(
       qty: rows.reduce((s, r) => s + r.qty, 0),
       value: rows.reduce((s, r) => s + r.value, 0),
       products: rows.length,
+      replacementValue: rows.reduce(
+        (s, r) => s + r.qty * (r.replacementCost ?? r.unitCost),
+        0
+      ),
     },
   };
+}
+
+type Kardexed = Book["states"][number];
+
+function toShrinkageRow(
+  r: KardexRow,
+  state: Kardexed,
+  category: string,
+  names: Map<string, string>
+): ShrinkageRow {
+  const out = r.qtyOut > 0;
+  return {
+    id: r.id,
+    date: r.date,
+    productId: state.productId,
+    product: state.product,
+    category,
+    warehouse: r.warehouseId
+      ? (names.get(r.warehouseId) ?? "Depósito")
+      : "Sin depósito",
+    motive: shrinkageMotive(r.document),
+    detail: r.document,
+    qty: out ? -r.qtyOut : r.qtyIn,
+    value: out ? -r.valueOut : r.valueIn,
+  };
+}
+
+/** Ajustes manuales (merma, roturas, sobrantes) valuados al costo del Kardex. */
+function shrinkageRows(
+  book: Book,
+  names: Map<string, string>,
+  range: { from: string; to: string }
+): ShrinkageRow[] {
+  const rows: ShrinkageRow[] = [];
+  const inRange = (r: KardexRow) => {
+    const d = r.date.slice(0, 10);
+    return r.kind === "ajuste" && d >= range.from && d <= range.to;
+  };
+  for (const state of book.states) {
+    const category =
+      book.products.get(state.productId)?.category ?? "Sin categoría";
+    for (const r of state.kardex.rows.filter(inRange)) {
+      rows.push(toShrinkageRow(r, state, category, names));
+    }
+  }
+  return rows;
 }
 
 function overviewNotes(book: Book, truncated: boolean): string[] {
@@ -367,7 +432,11 @@ export async function getCostsOverviewAction(
     const lookups = new Map(
       book.states.map((s) => [s.productId, costLookup(s.kardex)])
     );
-    const costed = costSales(sales.lines, lookups);
+    const costed = costSales(
+      sales.lines,
+      lookups,
+      new Map(book.states.map((s) => [s.productId, s.replacement]))
+    );
     const notes = overviewNotes(book, sales.truncated);
 
     return {
@@ -376,6 +445,9 @@ export async function getCostsOverviewAction(
         method: book.settings.method,
         asOf: parsed.asOf,
         valuation,
+        shrinkage: shrinkageView(
+          shrinkageRows(book, names, { from: parsed.from, to: parsed.to })
+        ),
         margin: {
           total: marginTotals(costed),
           byProduct: marginBy(costed, "product").slice(0, TOP),
@@ -640,5 +712,284 @@ export async function applyCostsNowAction(
     };
   } catch (error) {
     return fail(error, "No se pudieron actualizar los costos.");
+  }
+}
+
+// ─── Cierre de mes ─────────────────────────────────────────────────────────
+
+const PERIOD = /^\d{4}-\d{2}$/;
+const CLOSING_CHUNK = 500;
+
+export type ClosingSummary = {
+  id: string;
+  period: string;
+  asOf: string;
+  method: CostMethod;
+  totalQty: number;
+  totalValue: number;
+  totalReplacement: number;
+  products: number;
+  cogs: number;
+  netSales: number;
+  shrinkage: number;
+  closedAt: string;
+};
+
+function lastDayOf(period: string): string {
+  const [y, m] = period.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+}
+
+function currentPeriod(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Argentina/Buenos_Aires",
+  })
+    .format(new Date())
+    .slice(0, 7);
+}
+
+function previousPeriod(period: string): string {
+  const [y, m] = period.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 2, 1));
+  return d.toISOString().slice(0, 7);
+}
+
+function toSummary(row: Record<string, unknown>): ClosingSummary {
+  const n = (v: unknown) => Number(v) || 0;
+  return {
+    id: String(row.id),
+    period: String(row.period),
+    asOf: String(row.as_of),
+    method: row.method === "PEPS" ? "PEPS" : "PPP",
+    totalQty: n(row.total_qty),
+    totalValue: n(row.total_value),
+    totalReplacement: n(row.total_replacement),
+    products: n(row.products),
+    cogs: n(row.cogs),
+    netSales: n(row.net_sales),
+    shrinkage: n(row.shrinkage),
+    closedAt: String(row.closed_at),
+  };
+}
+
+export async function listClosingsAction(orgSlug: string): Promise<
+  | {
+      success: true;
+      closings: ClosingSummary[];
+      /** El último mes terminado, si todavía no se cerró. */
+      pending: string | null;
+      canManage: boolean;
+    }
+  | Fail
+> {
+  try {
+    const access = await resolveCostsAccess(orgSlug);
+    const { data, error } = await serviceDb()
+      .from("cost_closings")
+      .select("*")
+      .eq("organization_id", access.organizationId)
+      .order("period", { ascending: false })
+      .limit(36);
+    if (error) {
+      throw new CostsError(error.message);
+    }
+    const closings = (data ?? []).map(toSummary);
+    const last = previousPeriod(currentPeriod());
+    return {
+      success: true,
+      closings,
+      pending: closings.some((c) => c.period === last) ? null : last,
+      canManage: access.canManage,
+    };
+  } catch (error) {
+    return fail(error, "No se pudieron leer los cierres.");
+  }
+}
+
+/** Saca la foto del stock valuado al último día del mes y la guarda. */
+export async function closeMonthAction(
+  orgSlug: string,
+  period: string
+): Promise<{ success: true; closing: ClosingSummary } | Fail> {
+  try {
+    const p = z.string().regex(PERIOD).parse(period);
+    if (p >= currentPeriod()) {
+      throw new CostsError("Solo se pueden cerrar meses terminados.");
+    }
+    const access = await requireManage(orgSlug);
+    const db = serviceDb();
+    const { data: existing } = await db
+      .from("cost_closings")
+      .select("id")
+      .eq("organization_id", access.organizationId)
+      .eq("period", p)
+      .maybeSingle();
+    if (existing) {
+      throw new CostsError(
+        "Ese mes ya está cerrado. Reabrilo si necesitás volver a cerrarlo."
+      );
+    }
+    const asOf = lastDayOf(p);
+    const range = { from: `${p}-01`, to: asOf };
+    const [book, names, sales] = await Promise.all([
+      buildCostBook(db, access.organizationId),
+      warehouseNames(access.organizationId),
+      loadSaleLines(access, range),
+    ]);
+    const valuation = valuationAt(book, {
+      asOf,
+      warehouseId: null,
+      names,
+      limit: Number.POSITIVE_INFINITY,
+    });
+    const lookups = new Map(
+      book.states.map((s) => [s.productId, costLookup(s.kardex)])
+    );
+    const margin = marginTotals(costSales(sales.lines, lookups));
+    const shrink = shrinkageView(shrinkageRows(book, names, range));
+
+    const { data: closing, error } = await db
+      .from("cost_closings")
+      .insert({
+        organization_id: access.organizationId,
+        period: p,
+        as_of: asOf,
+        method: book.settings.method,
+        total_qty: valuation.total.qty,
+        total_value: Math.round(valuation.total.value * 100) / 100,
+        total_replacement:
+          Math.round(valuation.total.replacementValue * 100) / 100,
+        products: valuation.total.products,
+        cogs: Math.round(margin.cost * 100) / 100,
+        net_sales: Math.round(margin.amount * 100) / 100,
+        shrinkage: Math.round(shrink.totals.loss * 100) / 100,
+        closed_by: access.userId || null,
+      })
+      .select("*")
+      .single();
+    if (error || !closing) {
+      throw new CostsError(`No se pudo cerrar el mes: ${error?.message ?? ""}`);
+    }
+    const items = valuation.rows.map((r) => ({
+      closing_id: closing.id,
+      organization_id: access.organizationId,
+      product_id: r.productId,
+      product_name: r.product,
+      category: r.category,
+      supplier: r.supplier,
+      qty: r.qty,
+      unit_cost: Math.round(r.unitCost * 10_000) / 10_000,
+      value: Math.round(r.value * 100) / 100,
+      replacement_cost: r.replacementCost,
+    }));
+    for (let i = 0; i < items.length; i += CLOSING_CHUNK) {
+      const { error: itemsError } = await db
+        .from("cost_closing_items")
+        .insert(items.slice(i, i + CLOSING_CHUNK));
+      if (itemsError) {
+        await db.from("cost_closings").delete().eq("id", closing.id);
+        throw new CostsError(
+          `No se pudo guardar el detalle: ${itemsError.message}`
+        );
+      }
+    }
+    return { success: true, closing: toSummary(closing) };
+  } catch (error) {
+    return fail(error, "No se pudo cerrar el mes.");
+  }
+}
+
+export async function reopenMonthAction(
+  orgSlug: string,
+  period: string
+): Promise<{ success: true } | Fail> {
+  try {
+    const p = z.string().regex(PERIOD).parse(period);
+    const access = await requireManage(orgSlug);
+    const { error } = await serviceDb()
+      .from("cost_closings")
+      .delete()
+      .eq("organization_id", access.organizationId)
+      .eq("period", p);
+    if (error) {
+      throw new CostsError(error.message);
+    }
+    return { success: true };
+  } catch (error) {
+    return fail(error, "No se pudo reabrir el mes.");
+  }
+}
+
+export type ClosingDetail = {
+  closing: ClosingSummary;
+  items: {
+    productId: string;
+    product: string;
+    category: string | null;
+    supplier: string | null;
+    qty: number;
+    unitCost: number;
+    value: number;
+    replacementCost: number | null;
+  }[];
+  /** Valor recalculado hoy para la misma fecha (cambia si se cargó algo atrasado). */
+  recalculatedValue: number;
+};
+
+export async function getClosingAction(
+  orgSlug: string,
+  period: string
+): Promise<{ success: true; detail: ClosingDetail } | Fail> {
+  try {
+    const p = z.string().regex(PERIOD).parse(period);
+    const access = await resolveCostsAccess(orgSlug);
+    const db = serviceDb();
+    const { data: closing } = await db
+      .from("cost_closings")
+      .select("*")
+      .eq("organization_id", access.organizationId)
+      .eq("period", p)
+      .maybeSingle();
+    if (!closing) {
+      throw new CostsError("Ese mes no está cerrado.");
+    }
+    const [{ data: items }, book, names] = await Promise.all([
+      db
+        .from("cost_closing_items")
+        .select("*")
+        .eq("closing_id", closing.id)
+        .order("value", { ascending: false })
+        .limit(3000),
+      buildCostBook(db, access.organizationId, {
+        method: closing.method === "PEPS" ? "PEPS" : "PPP",
+      }),
+      warehouseNames(access.organizationId),
+    ]);
+    const now = valuationAt(book, {
+      asOf: String(closing.as_of),
+      warehouseId: null,
+      names,
+      limit: 1,
+    });
+    return {
+      success: true,
+      detail: {
+        closing: toSummary(closing),
+        items: (items ?? []).map((i) => ({
+          productId: String(i.product_id),
+          product: String(i.product_name),
+          category: i.category ? String(i.category) : null,
+          supplier: i.supplier ? String(i.supplier) : null,
+          qty: Number(i.qty) || 0,
+          unitCost: Number(i.unit_cost) || 0,
+          value: Number(i.value) || 0,
+          replacementCost:
+            i.replacement_cost === null ? null : Number(i.replacement_cost),
+        })),
+        recalculatedValue: now.total.value,
+      },
+    };
+  } catch (error) {
+    return fail(error, "No se pudo leer el cierre.");
   }
 }

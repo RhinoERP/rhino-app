@@ -82,6 +82,8 @@ export type ValuationRow = {
   value: number;
   unitCost: number;
   listCost: number | null;
+  /** Costo de reposición unitario (null = desconocido). */
+  replacementCost: number | null;
 };
 
 export type GroupTotal = {
@@ -133,21 +135,26 @@ export type CostedLine = SaleLine & {
   unitCost: number | null;
   cost: number;
   margin: number;
+  /** Costo de reponer lo vendido (si no se conoce, el del Kardex). */
+  replacement: number;
 };
 
 export function costSales(
   lines: SaleLine[],
-  lookups: Map<string, (day: string) => number | null>
+  lookups: Map<string, (day: string) => number | null>,
+  replacement: Map<string, number | null> = new Map()
 ): CostedLine[] {
   return lines.map((line) => {
     const unitCost =
       lookups.get(line.productId)?.(line.date.slice(0, 10)) ?? null;
     const cost = unitCost === null ? 0 : unitCost * line.qty;
+    const repo = replacement.get(line.productId) ?? unitCost;
     return {
       ...line,
       unitCost,
       cost,
       margin: unitCost === null ? 0 : line.amount - cost,
+      replacement: unitCost === null || repo === null ? 0 : repo * line.qty,
     };
   });
 }
@@ -161,6 +168,9 @@ export type MarginRow = {
   marginPct: number | null;
   /** Ventas sin costo conocido (no entran al margen). */
   uncostedAmount: number;
+  /** Lo que costaría reponer lo vendido hoy. */
+  replacement: number;
+  replacementMarginPct: number | null;
 };
 
 export type MarginDimension =
@@ -187,6 +197,8 @@ export function marginBy(
         margin: 0,
         marginPct: null,
         uncostedAmount: 0,
+        replacement: 0,
+        replacementMarginPct: null,
       } as MarginRow);
     acc.qty += line.qty;
     if (line.unitCost === null) {
@@ -195,6 +207,7 @@ export function marginBy(
       acc.amount += line.amount;
       acc.cost += line.cost;
       acc.margin += line.margin;
+      acc.replacement += line.replacement;
     }
     map.set(key, acc);
   }
@@ -202,6 +215,8 @@ export function marginBy(
     .map((row) => ({
       ...row,
       marginPct: row.amount > 0 ? row.margin / row.amount : null,
+      replacementMarginPct:
+        row.amount > 0 ? (row.amount - row.replacement) / row.amount : null,
     }))
     .sort(
       (a, b) => b.amount + b.uncostedAmount - (a.amount + a.uncostedAmount)
@@ -221,6 +236,8 @@ export function marginTotals(lines: CostedLine[]): Omit<MarginRow, "key"> {
       margin: 0,
       marginPct: null,
       uncostedAmount: 0,
+      replacement: 0,
+      replacementMarginPct: null,
     }
   );
 }
@@ -242,6 +259,8 @@ export type ProductCostState = {
   unitCost: number;
   listCost: number | null;
   listCurrency: string | null;
+  /** Costo de reponer hoy (lista nueva o última compra). */
+  replacement: number | null;
   kardex: KardexResult;
   /** Costos de compra en orden: fecha y costo unitario. */
   purchases: { date: string; cost: number }[];
@@ -397,4 +416,126 @@ export function costAlerts(input: {
     });
   }
   return list;
+}
+
+// ─── Merma y ajustes ───────────────────────────────────────────────────────
+
+const MOTIVES: { label: string; match: RegExp }[] = [
+  { label: "Vencido", match: /venc/i },
+  { label: "Rotura o daño", match: /rot|romp|da[ñn]|golpe|roto/i },
+  { label: "Faltante o robo", match: /falt|robo|hurto|perdid/i },
+  {
+    label: "Diferencia de inventario",
+    match: /inventario|conteo|recuento|diferencia|ajuste/i,
+  },
+  { label: "Degustación o muestra", match: /degust|muestra|promo/i },
+  { label: "Consumo interno", match: /consumo|interno|uso propio/i },
+  {
+    label: "Calidad o devolución a proveedor",
+    match: /calidad|proveedor|devol/i,
+  },
+];
+
+/** Agrupa el motivo escrito a mano en una categoría. */
+export function shrinkageMotive(reason: string | null): string {
+  const text = (reason ?? "").trim();
+  if (!text) {
+    return "Sin motivo";
+  }
+  return MOTIVES.find((m) => m.match.test(text))?.label ?? "Otros";
+}
+
+export type ShrinkageRow = {
+  id: string;
+  date: string;
+  productId: string;
+  product: string;
+  category: string;
+  warehouse: string;
+  motive: string;
+  detail: string | null;
+  /** + sobrante / ingreso manual, − merma. */
+  qty: number;
+  /** Valor al costo del Kardex en ese momento (con el signo de qty). */
+  value: number;
+};
+
+export type ShrinkageGroup = {
+  key: string;
+  loss: number;
+  gain: number;
+  count: number;
+};
+
+function groupShrinkage(
+  rows: ShrinkageRow[],
+  key: (r: ShrinkageRow) => string
+): ShrinkageGroup[] {
+  const map = new Map<string, ShrinkageGroup>();
+  for (const r of rows) {
+    const k = key(r) || "Sin dato";
+    const acc = map.get(k) ?? { key: k, loss: 0, gain: 0, count: 0 };
+    if (r.value < 0) {
+      acc.loss += -r.value;
+    } else {
+      acc.gain += r.value;
+    }
+    acc.count += 1;
+    map.set(k, acc);
+  }
+  return [...map.values()].sort((a, b) => b.loss - a.loss || b.gain - a.gain);
+}
+
+export type ShrinkageView = {
+  totals: { loss: number; gain: number; net: number; count: number };
+  byMotive: ShrinkageGroup[];
+  byProduct: ShrinkageGroup[];
+  byWarehouse: ShrinkageGroup[];
+  byMonth: ShrinkageGroup[];
+  rows: ShrinkageRow[];
+};
+
+export function shrinkageView(rows: ShrinkageRow[]): ShrinkageView {
+  const loss = rows.reduce((s, r) => s + (r.value < 0 ? -r.value : 0), 0);
+  const gain = rows.reduce((s, r) => s + (r.value > 0 ? r.value : 0), 0);
+  return {
+    totals: { loss, gain, net: gain - loss, count: rows.length },
+    byMotive: groupShrinkage(rows, (r) => r.motive),
+    byProduct: groupShrinkage(rows, (r) => r.product),
+    byWarehouse: groupShrinkage(rows, (r) => r.warehouse),
+    byMonth: groupShrinkage(rows, (r) => r.date.slice(0, 7)).sort((a, b) =>
+      a.key.localeCompare(b.key)
+    ),
+    rows: [...rows].sort((a, b) => b.date.localeCompare(a.date)),
+  };
+}
+
+// ─── Costo de reposición ───────────────────────────────────────────────────
+
+/**
+ * Lo que cuesta reponer hoy: lo más nuevo entre la última compra y la lista
+ * del proveedor. Si la lista la pisó el Kardex (costo promedio), no cuenta
+ * como precio del proveedor y vale la última compra.
+ */
+export function replacementCost(input: {
+  listCost: number | null;
+  listDate: string | null;
+  listWrittenByKardex: boolean;
+  lastPurchase: { date: string; cost: number } | null;
+}): number | null {
+  const list =
+    input.listCost && input.listCost > 0 && !input.listWrittenByKardex
+      ? { date: input.listDate ?? "", cost: input.listCost }
+      : null;
+  const buy = input.lastPurchase;
+  if (list && buy) {
+    return list.date.slice(0, 10) >= buy.date.slice(0, 10)
+      ? list.cost
+      : buy.cost;
+  }
+  return (
+    list?.cost ??
+    buy?.cost ??
+    (input.listCost && input.listCost > 0 ? input.listCost : null)
+  );
 }

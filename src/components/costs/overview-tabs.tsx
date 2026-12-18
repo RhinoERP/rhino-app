@@ -103,9 +103,18 @@ export function ValuationTab({
           "Costo unit.",
           "Valor",
           "Costo de lista",
+          "Costo reposición",
+          "Valor a reposición",
         ],
-        widths: [3, 1.2, 1.6, 1.6, 1, 1.2, 1.3, 1.2],
-        formats: { 4: NUM_FMT, 5: MONEY2_FMT, 6: MONEY_FMT, 7: MONEY2_FMT },
+        widths: [3, 1.2, 1.6, 1.6, 1, 1.2, 1.3, 1.2, 1.2, 1.3],
+        formats: {
+          4: NUM_FMT,
+          5: MONEY2_FMT,
+          6: MONEY_FMT,
+          7: MONEY2_FMT,
+          8: MONEY2_FMT,
+          9: MONEY_FMT,
+        },
         rows: v.rows.map((r) => [
           r.product,
           r.sku,
@@ -115,6 +124,8 @@ export function ValuationTab({
           Math.round(r.unitCost * 100) / 100,
           Math.round(r.value),
           r.listCost,
+          r.replacementCost,
+          Math.round(r.qty * (r.replacementCost ?? r.unitCost)),
         ]),
       },
       {
@@ -189,8 +200,16 @@ export function ValuationTab({
           note={`Costo ${METHOD[overview.method]}`}
           value={money(v.total.value)}
         />
-        <Tile label="Productos con stock" value={num(v.total.products)} />
-        <Tile label="Unidades y kilos" value={num(v.total.qty)} />
+        <Tile
+          label="A costo de reposición"
+          note={`${v.total.replacementValue >= v.total.value ? "+" : ""}${money(v.total.replacementValue - v.total.value)} contra el Kardex`}
+          value={money(v.total.replacementValue)}
+        />
+        <Tile
+          label="Productos con stock"
+          note={`${num(v.total.qty)} unidades y kilos`}
+          value={num(v.total.products)}
+        />
       </div>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
         <GroupBars rows={v.byCategory} title="Por categoría" />
@@ -217,9 +236,7 @@ export function ValuationTab({
               <th className="px-3 py-2 text-right font-medium">Cantidad</th>
               <th className="px-3 py-2 text-right font-medium">Costo unit.</th>
               <th className="px-3 py-2 text-right font-medium">Valor</th>
-              <th className="px-3 py-2 text-right font-medium">
-                Costo de lista
-              </th>
+              <th className="px-3 py-2 text-right font-medium">Reposición</th>
             </tr>
           </thead>
           <tbody>
@@ -251,7 +268,9 @@ export function ValuationTab({
                   {money(r.value)}
                 </td>
                 <td className="px-3 py-2 text-right text-muted-foreground tabular-nums">
-                  {r.listCost === null ? "—" : moneyCents(r.listCost)}
+                  {r.replacementCost === null
+                    ? "—"
+                    : moneyCents(r.replacementCost)}
                 </td>
               </tr>
             ))}
@@ -292,16 +311,18 @@ function marginTable(name: string, rows: MarginRow[]) {
       "Costo",
       "Margen",
       "Margen %",
+      "Margen a reposición %",
       "Venta sin costo",
     ],
-    widths: [3, 1, 1.3, 1.3, 1.3, 1, 1.3],
+    widths: [3, 1, 1.3, 1.3, 1.3, 1, 1.2, 1.3],
     formats: {
       1: NUM_FMT,
       2: MONEY_FMT,
       3: MONEY_FMT,
       4: MONEY_FMT,
       5: PCT_FMT,
-      6: MONEY_FMT,
+      6: PCT_FMT,
+      7: MONEY_FMT,
     },
     rows: rows.map((r) => [
       r.key,
@@ -310,6 +331,7 @@ function marginTable(name: string, rows: MarginRow[]) {
       Math.round(r.cost),
       Math.round(r.margin),
       r.marginPct,
+      r.replacementMarginPct,
       Math.round(r.uncostedAmount),
     ]),
   };
@@ -339,6 +361,7 @@ export function MarginTab({
       ["Costo de lo vendido", money(m.total.cost)],
       ["Margen bruto", money(m.total.margin)],
       ["Margen %", share(m.total.marginPct)],
+      ["Margen a reposición", share(m.total.replacementMarginPct)],
     ],
     tables: DIMENSIONS.map((d) =>
       marginTable(d.label, m[d.field] as MarginRow[])
@@ -387,6 +410,7 @@ export function MarginTab({
         />
         <Tile
           label="Margen %"
+          note={`a reposición: ${share(m.total.replacementMarginPct)}`}
           tone={marginTone(m.total.marginPct)}
           value={share(m.total.marginPct)}
         />
@@ -409,6 +433,7 @@ export function MarginTab({
               <th className="px-3 py-2 text-right font-medium">Costo</th>
               <th className="px-3 py-2 text-right font-medium">Margen</th>
               <th className="px-3 py-2 text-right font-medium">Margen %</th>
+              <th className="px-3 py-2 text-right font-medium">A reposición</th>
             </tr>
           </thead>
           <tbody>
@@ -444,6 +469,14 @@ export function MarginTab({
                   )}
                 >
                   {share(r.marginPct)}
+                </td>
+                <td
+                  className={cn(
+                    "px-3 py-2 text-right tabular-nums",
+                    marginTone(r.replacementMarginPct)
+                  )}
+                >
+                  {share(r.replacementMarginPct)}
                 </td>
               </tr>
             ))}

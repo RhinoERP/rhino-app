@@ -269,6 +269,62 @@ function KardexTable({ k }: { k: KardexView }) {
   );
 }
 
+function costNote(k: KardexView): string {
+  if (k.product.replacementCost !== null) {
+    return `reponer hoy: ${moneyCents(k.product.replacementCost)}`;
+  }
+  return k.method === "PPP" ? "promedio ponderado" : "PEPS";
+}
+
+function KardexSummary({ k: kardex }: { k: KardexView }) {
+  return (
+    <>
+      <div>
+        <p className="font-semibold text-lg">{kardex.product.name}</p>
+        <p className="text-muted-foreground text-sm">
+          {[
+            kardex.product.sku,
+            kardex.product.category,
+            kardex.product.supplier,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          {kardex.product.listCost !== null
+            ? ` · costo de lista ${moneyCents(kardex.product.listCost)}${kardex.product.listCurrency && kardex.product.listCurrency !== "ARS" ? ` ${kardex.product.listCurrency}` : ""}`
+            : ""}
+        </p>
+      </div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <Tile
+          label="Saldo inicial"
+          note={money(kardex.start.value)}
+          value={`${num(kardex.start.qty)} ${kardex.product.unit}`}
+        />
+        <Tile
+          label="Entradas"
+          note={money(kardex.totals.valueIn)}
+          value={num(kardex.totals.qtyIn)}
+        />
+        <Tile
+          label="Salidas (costo)"
+          note={money(kardex.totals.valueOut)}
+          value={num(kardex.totals.qtyOut)}
+        />
+        <Tile
+          label="Saldo final"
+          note={money(kardex.end.value)}
+          value={`${num(kardex.end.qty)} ${kardex.product.unit}`}
+        />
+        <Tile
+          label="Costo unitario"
+          note={costNote(kardex)}
+          value={moneyCents(kardex.end.unitCost)}
+        />
+      </div>
+    </>
+  );
+}
+
 export function KardexTab({
   orgSlug,
   orgName,
@@ -361,48 +417,7 @@ export function KardexTab({
       {loading ? <Skeleton className="h-64 w-full" /> : null}
       {kardex && !loading ? (
         <>
-          <div>
-            <p className="font-semibold text-lg">{kardex.product.name}</p>
-            <p className="text-muted-foreground text-sm">
-              {[
-                kardex.product.sku,
-                kardex.product.category,
-                kardex.product.supplier,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-              {kardex.product.listCost !== null
-                ? ` · costo de lista ${moneyCents(kardex.product.listCost)}${kardex.product.listCurrency && kardex.product.listCurrency !== "ARS" ? ` ${kardex.product.listCurrency}` : ""}`
-                : ""}
-            </p>
-          </div>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-            <Tile
-              label="Saldo inicial"
-              note={money(kardex.start.value)}
-              value={`${num(kardex.start.qty)} ${kardex.product.unit}`}
-            />
-            <Tile
-              label="Entradas"
-              note={money(kardex.totals.valueIn)}
-              value={num(kardex.totals.qtyIn)}
-            />
-            <Tile
-              label="Salidas (costo)"
-              note={money(kardex.totals.valueOut)}
-              value={num(kardex.totals.qtyOut)}
-            />
-            <Tile
-              label="Saldo final"
-              note={money(kardex.end.value)}
-              value={`${num(kardex.end.qty)} ${kardex.product.unit}`}
-            />
-            <Tile
-              label="Costo unitario"
-              note={kardex.method === "PPP" ? "promedio ponderado" : "PEPS"}
-              value={moneyCents(kardex.end.unitCost)}
-            />
-          </div>
+          <KardexSummary k={kardex} />
           <KardexTable k={kardex} />
           {kardex.estimatedRows ? (
             <p className="text-muted-foreground text-xs">

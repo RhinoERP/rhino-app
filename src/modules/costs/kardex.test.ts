@@ -6,6 +6,9 @@ import {
   marginBy,
   netPurchaseCost,
   purchaseUnitCost,
+  replacementCost,
+  shrinkageMotive,
+  shrinkageView,
 } from "./costs";
 import {
   balanceAt,
@@ -256,6 +259,7 @@ describe("costo de lo vendido, margen y alertas", () => {
           unitCost: 130,
           listCost: 100,
           listCurrency: "ARS",
+          replacement: null,
           kardex: k,
           purchases: [
             { date: "2026-02-01", cost: 100 },
@@ -294,5 +298,87 @@ describe("tipo de movimiento", () => {
       "stock_inicial"
     );
     expect(k("ADJUSTMENT", "MANUAL", "Rotura")).toBe("ajuste");
+  });
+});
+
+describe("merma y ajustes", () => {
+  it("agrupa motivos escritos a mano", () => {
+    expect(shrinkageMotive("Queso vencido")).toBe("Vencido");
+    expect(shrinkageMotive("se rompió la horma")).toBe("Rotura o daño");
+    expect(shrinkageMotive("Diferencia de inventario")).toBe(
+      "Diferencia de inventario"
+    );
+    expect(shrinkageMotive("degustación en local")).toBe(
+      "Degustación o muestra"
+    );
+    expect(shrinkageMotive("")).toBe("Sin motivo");
+    expect(shrinkageMotive("xyz")).toBe("Otros");
+  });
+
+  it("suma pérdida, sobrantes y neto", () => {
+    const row = (motive: string, value: number) => ({
+      id: motive + value,
+      date: "2026-12-01T10:00:00Z",
+      productId: "p1",
+      product: "Queso",
+      category: "Lácteos",
+      warehouse: "Central",
+      motive,
+      detail: null,
+      qty: value / 100,
+      value,
+    });
+    const v = shrinkageView([
+      row("Vencido", -500),
+      row("Vencido", -300),
+      row("Otros", 200),
+    ]);
+    expect(v.totals).toEqual({ loss: 800, gain: 200, net: -600, count: 3 });
+    expect(v.byMotive[0]).toEqual({
+      key: "Vencido",
+      loss: 800,
+      gain: 0,
+      count: 2,
+    });
+  });
+});
+
+describe("costo de reposición", () => {
+  const buy = { date: "2026-12-02", cost: 100 };
+  it("toma lo más nuevo entre lista del proveedor y última compra", () => {
+    expect(
+      replacementCost({
+        listCost: 120,
+        listDate: "2026-12-10",
+        listWrittenByKardex: false,
+        lastPurchase: buy,
+      })
+    ).toBe(120);
+    expect(
+      replacementCost({
+        listCost: 120,
+        listDate: "2026-11-01",
+        listWrittenByKardex: false,
+        lastPurchase: buy,
+      })
+    ).toBe(100);
+  });
+  it("si la lista la escribió el Kardex usa la última compra", () => {
+    expect(
+      replacementCost({
+        listCost: 105,
+        listDate: "2026-12-10",
+        listWrittenByKardex: true,
+        lastPurchase: buy,
+      })
+    ).toBe(100);
+    expect(
+      replacementCost({
+        listCost: null,
+        listDate: null,
+        listWrittenByKardex: false,
+        lastPurchase: null,
+      })
+    ).toBeNull();
   });
 });

@@ -12,24 +12,41 @@ import {
   getCostConfigAction,
   getCostsOverviewAction,
 } from "@/modules/costs/costs.actions";
+import { ClosingsTab } from "./closings-tab";
 import { CostSettingsTab } from "./cost-settings-tab";
 import { PRESETS, type Range, today } from "./costs-format";
 import { KardexTab } from "./kardex-tab";
 import { AlertsTab, MarginTab, ValuationTab } from "./overview-tabs";
+import { ShrinkageTab } from "./shrinkage-tab";
 
 /* Costos (Kardex): Kardex por producto, valorización, CMV y margen, alertas. */
 
-type Tab = "kardex" | "valorizacion" | "margen" | "alertas" | "config";
+type Tab =
+  | "kardex"
+  | "valorizacion"
+  | "margen"
+  | "merma"
+  | "cierres"
+  | "alertas"
+  | "config";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "kardex", label: "Kardex" },
   { key: "valorizacion", label: "Valorización" },
   { key: "margen", label: "Costo de lo vendido" },
+  { key: "merma", label: "Merma y ajustes" },
+  { key: "cierres", label: "Cierres de mes" },
   { key: "alertas", label: "Alertas" },
   { key: "config", label: "Configuración" },
 ];
 
-const NEEDS_OVERVIEW = new Set<Tab>(["valorizacion", "margen", "alertas"]);
+const NEEDS_OVERVIEW = new Set<Tab>([
+  "valorizacion",
+  "margen",
+  "merma",
+  "alertas",
+]);
+const NO_RANGE = new Set<Tab>(["config", "valorizacion", "cierres"]);
 
 function RangeBar({
   range,
@@ -109,6 +126,13 @@ function OverviewBody(props: {
       ) : null}
       {tab === "margen" ? (
         <MarginTab
+          orgName={props.orgName}
+          overview={overview}
+          range={props.range}
+        />
+      ) : null}
+      {tab === "merma" ? (
+        <ShrinkageTab
           orgName={props.orgName}
           overview={overview}
           range={props.range}
@@ -235,9 +259,13 @@ export function CostsView({
         ))}
       </div>
 
-      {tab === "config" || tab === "valorizacion" ? null : (
+      {NO_RANGE.has(tab) ? null : (
         <RangeBar onChange={setRange} range={range} />
       )}
+
+      {tab === "cierres" ? (
+        <ClosingsTab orgName={orgName} orgSlug={orgSlug} />
+      ) : null}
 
       {tab === "kardex" ? (
         <KardexTab
