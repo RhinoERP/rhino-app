@@ -1,3 +1,5 @@
+import type { CotFunctions, CotTables } from "./cot-supabase";
+
 export type Json = string | number | boolean | null | {
     [key: string]: Json | undefined;
 } | Json[];
@@ -538,9 +540,11 @@ export type Database = {
             carriers: {
                 Row: {
                     created_at: string;
+                    cuit: string | null;
                     email: string | null;
                     id: string;
                     is_active: boolean;
+                    is_own_fleet: boolean | null;
                     name: string;
                     organization_id: string;
                     phone: string | null;
@@ -549,9 +553,11 @@ export type Database = {
                 ComputedFields: never;
                 Insert: {
                     created_at?: string;
+                    cuit?: string | null;
                     email?: string | null;
                     id?: string;
                     is_active?: boolean;
+                    is_own_fleet?: boolean | null;
                     name: string;
                     organization_id: string;
                     phone?: string | null;
@@ -559,9 +565,11 @@ export type Database = {
                 };
                 Update: {
                     created_at?: string;
+                    cuit?: string | null;
                     email?: string | null;
                     id?: string;
                     is_active?: boolean;
+                    is_own_fleet?: boolean | null;
                     name?: string;
                     organization_id?: string;
                     phone?: string | null;
@@ -2703,6 +2711,11 @@ export type Database = {
                     active: boolean;
                     address: string;
                     city: string;
+                    cot_locality: string | null;
+                    cot_province_code: string | null;
+                    cot_street: string | null;
+                    cot_street_complement: string | null;
+                    cot_street_number: string | null;
                     created_at: string;
                     customer_id: string;
                     id: string;
@@ -2719,6 +2732,11 @@ export type Database = {
                     active?: boolean;
                     address?: string;
                     city?: string;
+                    cot_locality?: string | null;
+                    cot_province_code?: string | null;
+                    cot_street?: string | null;
+                    cot_street_complement?: string | null;
+                    cot_street_number?: string | null;
                     created_at?: string;
                     customer_id: string;
                     id?: string;
@@ -2734,6 +2752,11 @@ export type Database = {
                     active?: boolean;
                     address?: string;
                     city?: string;
+                    cot_locality?: string | null;
+                    cot_province_code?: string | null;
+                    cot_street?: string | null;
+                    cot_street_complement?: string | null;
+                    cot_street_number?: string | null;
                     created_at?: string;
                     customer_id?: string;
                     id?: string;
@@ -2914,6 +2937,11 @@ export type Database = {
                     business_name: string;
                     city: string | null;
                     client_number: string | null;
+                    cot_delivery_postal_code: string | null;
+                    cot_delivery_street: string | null;
+                    cot_delivery_street_complement: string | null;
+                    cot_delivery_street_number: string | null;
+                    cot_province_code: string | null;
                     created_at: string | null;
                     credit_limit: number | null;
                     cuit: string | null;
@@ -2941,6 +2969,11 @@ export type Database = {
                     business_name: string;
                     city?: string | null;
                     client_number?: string | null;
+                    cot_delivery_postal_code?: string | null;
+                    cot_delivery_street?: string | null;
+                    cot_delivery_street_complement?: string | null;
+                    cot_delivery_street_number?: string | null;
+                    cot_province_code?: string | null;
                     created_at?: string | null;
                     credit_limit?: number | null;
                     cuit?: string | null;
@@ -2967,6 +3000,11 @@ export type Database = {
                     business_name?: string;
                     city?: string | null;
                     client_number?: string | null;
+                    cot_delivery_postal_code?: string | null;
+                    cot_delivery_street?: string | null;
+                    cot_delivery_street_complement?: string | null;
+                    cot_delivery_street_number?: string | null;
+                    cot_province_code?: string | null;
                     created_at?: string | null;
                     credit_limit?: number | null;
                     cuit?: string | null;
@@ -7462,6 +7500,7 @@ export type Database = {
                 Row: {
                     accounting_enabled: boolean;
                     commissions_enabled: boolean | null;
+                    cot_enabled: boolean;
                     created_at: string | null;
                     credit_note_last_number: number;
                     credit_note_prefix: string;
@@ -7496,6 +7535,7 @@ export type Database = {
                 Insert: {
                     accounting_enabled?: boolean;
                     commissions_enabled?: boolean | null;
+                    cot_enabled?: boolean;
                     created_at?: string | null;
                     credit_note_last_number?: number;
                     credit_note_prefix?: string;
@@ -7529,6 +7569,7 @@ export type Database = {
                 Update: {
                     accounting_enabled?: boolean;
                     commissions_enabled?: boolean | null;
+                    cot_enabled?: boolean;
                     created_at?: string | null;
                     credit_note_last_number?: number;
                     credit_note_prefix?: string;
@@ -9499,6 +9540,8 @@ export type Database = {
                     can_produce: boolean;
                     can_sell: boolean;
                     category_id: string | null;
+                    cot_nomenclator_code: string | null;
+                    cot_unit_code: number | null;
                     created_at: string | null;
                     description: string | null;
                     has_variants: boolean;
@@ -9532,6 +9575,8 @@ export type Database = {
                     can_produce?: boolean;
                     can_sell?: boolean;
                     category_id?: string | null;
+                    cot_nomenclator_code?: string | null;
+                    cot_unit_code?: number | null;
                     created_at?: string | null;
                     description?: string | null;
                     has_variants?: boolean;
@@ -9564,6 +9609,8 @@ export type Database = {
                     can_produce?: boolean;
                     can_sell?: boolean;
                     category_id?: string | null;
+                    cot_nomenclator_code?: string | null;
+                    cot_unit_code?: number | null;
                     created_at?: string | null;
                     description?: string | null;
                     has_variants?: boolean;
@@ -11671,36 +11718,59 @@ export type Database = {
             route_sheets: {
                 Row: {
                     carrier_id: string;
+                    cot_origin_id: string | null;
                     created_at: string | null;
+                    departure_at: string | null;
                     id: string;
                     notes: string | null;
                     organization_id: string;
                     scheduled_date: string;
                     status: Database["public"]["Enums"]["route_sheet_status"];
                     updated_at: string | null;
+                    vehicle_id: string | null;
                 };
                 ComputedFields: never;
                 Insert: {
                     carrier_id: string;
+                    cot_origin_id?: string | null;
                     created_at?: string | null;
+                    departure_at?: string | null;
                     id?: string;
                     notes?: string | null;
                     organization_id: string;
                     scheduled_date: string;
                     status?: Database["public"]["Enums"]["route_sheet_status"];
                     updated_at?: string | null;
+                    vehicle_id?: string | null;
                 };
                 Update: {
                     carrier_id?: string;
+                    cot_origin_id?: string | null;
                     created_at?: string | null;
+                    departure_at?: string | null;
                     id?: string;
                     notes?: string | null;
                     organization_id?: string;
                     scheduled_date?: string;
                     status?: Database["public"]["Enums"]["route_sheet_status"];
                     updated_at?: string | null;
+                    vehicle_id?: string | null;
                 };
                 Relationships: [
+                    {
+                        foreignKeyName: "route_sheets_cot_origin_org_fk";
+                        columns: ["organization_id", "cot_origin_id"];
+                        isOneToOne: false;
+                        referencedRelation: "cot_origins";
+                        referencedColumns: ["organization_id", "id"];
+                    },
+                    {
+                        foreignKeyName: "route_sheets_cot_vehicle_org_fk";
+                        columns: ["organization_id", "vehicle_id"];
+                        isOneToOne: false;
+                        referencedRelation: "vehicles";
+                        referencedColumns: ["organization_id", "id"];
+                    },
                     {
                         foreignKeyName: "route_sheets_carrier_id_fkey";
                         columns: [
@@ -16770,7 +16840,7 @@ export type Database = {
                     }
                 ];
             };
-        };
+        } & CotTables;
         Views: {
             price_list_items_base_unit_cost: {
                 Row: {
@@ -17934,6 +18004,8 @@ export type Database = {
                     can_produce: boolean;
                     can_sell: boolean;
                     category_id: string | null;
+                    cot_nomenclator_code: string | null;
+                    cot_unit_code: number | null;
                     created_at: string | null;
                     description: string | null;
                     has_variants: boolean;
@@ -20477,7 +20549,7 @@ export type Database = {
                 Args: Record<PropertyKey, never>;
                 Returns: number;
             };
-        };
+        } & CotFunctions;
         Enums: {
             invitation_type: "one_time" | "multi_use";
             invoice_type: "FACTURA_A" | "FACTURA_B" | "FACTURA_C" | "NOTA_DE_VENTA" | "FACTURA_E" | "FACTURA_A_RETENCION" | "NOTA_DE_CREDITO_A" | "NOTA_DE_CREDITO_B" | "NOTA_DE_CREDITO_C" | "NOTA_DE_DEBITO_A" | "NOTA_DE_DEBITO_B" | "NOTA_DE_DEBITO_C";
