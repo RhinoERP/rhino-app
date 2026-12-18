@@ -1155,9 +1155,7 @@ export async function saveSellerProgressGoal(input: {
   }
 }
 
-/** El diseño es común a la organización y no altera metas ni cálculos. */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: validates selected indicators and owned brands and suppliers
-export async function saveSellerProgressLayout(input: {
+type LayoutInput = {
   orgSlug: string;
   hiddenKpis: ProgressWidget[];
   brands: string[];
@@ -1166,13 +1164,9 @@ export async function saveSellerProgressLayout(input: {
   brandMeasures?: Record<string, ProductGoalMeasure>;
   supplierMeasures?: Record<string, ProductGoalMeasure>;
   primary?: SellerProgressSnapshot["primary"];
-}): Promise<void> {
-  const access = await getSalesAccessContext(input.orgSlug);
-  if (!(access.isOrganizationAdmin && access.userId)) {
-    throw new SellerProgressAccessError(
-      "Solo el administrador puede editar el progreso."
-    );
-  }
+};
+
+function parseProgressLayout(input: LayoutInput) {
   const hidden = z
     .array(z.enum(PROGRESS_WIDGETS))
     .max(PROGRESS_WIDGETS.length)
@@ -1203,6 +1197,73 @@ export async function saveSellerProgressLayout(input: {
   ) {
     throw new Error("El diseño contiene indicadores o marcas repetidas.");
   }
+  return {
+    hidden,
+    brands,
+    suppliers,
+    suppliersHidden,
+    primary,
+    brandMeasures,
+    supplierMeasures,
+  };
+}
+
+async function validateLayoutEntities(
+  organizationId: string,
+  brands: string[],
+  suppliers: string[]
+) {
+  const validBrands = new Set(
+    (
+      await pages((from, to) =>
+        createAdminClient()
+          .from("products")
+          .select("id, brand")
+          .eq("organization_id", organizationId)
+          .order("id")
+          .range(from, to)
+      )
+    ).map((row) => String(row.brand ?? "").trim())
+  );
+  if (brands.some((brand) => !validBrands.has(brand))) {
+    throw new Error("La marca elegida no pertenece a esta organización.");
+  }
+  const validSuppliers = new Set(
+    (
+      await pages((from, to) =>
+        createAdminClient()
+          .from("suppliers")
+          .select("id")
+          .eq("organization_id", organizationId)
+          .order("id")
+          .range(from, to)
+      )
+    ).map((row) => String(row.id))
+  );
+  if (suppliers.some((supplier) => !validSuppliers.has(supplier))) {
+    throw new Error("El proveedor elegido no pertenece a esta organización.");
+  }
+}
+
+/** El diseño es común a la organización y no altera metas ni cálculos. */
+export async function saveSellerProgressLayout(
+  input: LayoutInput
+): Promise<void> {
+  const access = await getSalesAccessContext(input.orgSlug);
+  if (!(access.isOrganizationAdmin && access.userId)) {
+    throw new SellerProgressAccessError(
+      "Solo el administrador puede editar el progreso."
+    );
+  }
+  const {
+    hidden,
+    brands,
+    suppliers,
+    suppliersHidden,
+    primary,
+    brandMeasures,
+    supplierMeasures,
+  } = parseProgressLayout(input);
   const session = await createClient();
   const organization = await getOrganizationBySlug(input.orgSlug, session);
   if (!organization?.id) {
@@ -1219,36 +1280,7 @@ export async function saveSellerProgressLayout(input: {
   if (memberError || !member) {
     throw new SellerProgressAccessError("Sin membresía activa.");
   }
-  const validBrands = new Set(
-    (
-      await pages((from, to) =>
-        createAdminClient()
-          .from("products")
-          .select("id, brand")
-          .eq("organization_id", organization.id)
-          .order("id")
-          .range(from, to)
-      )
-    ).map((row) => String(row.brand ?? "").trim())
-  );
-  if (brands.some((brand) => !validBrands.has(brand))) {
-    throw new Error("La marca elegida no pertenece a esta organización.");
-  }
-  const validSuppliers = new Set(
-    (
-      await pages((from, to) =>
-        createAdminClient()
-          .from("suppliers")
-          .select("id")
-          .eq("organization_id", organization.id)
-          .order("id")
-          .range(from, to)
-      )
-    ).map((row) => String(row.id))
-  );
-  if (suppliers.some((supplier) => !validSuppliers.has(supplier))) {
-    throw new Error("El proveedor elegido no pertenece a esta organización.");
-  }
+  await validateLayoutEntities(organization.id, brands, suppliers);
   if (
     Object.keys(brandMeasures).some((brand) => !brands.includes(brand)) ||
     Object.keys(supplierMeasures).some(

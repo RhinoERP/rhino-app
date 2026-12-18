@@ -169,8 +169,48 @@ function addMetrics(
   }
 }
 
+async function supplierIdsByName(db: SupabaseClient, organizationId: string) {
+  const supplierIds = new Map<string, string>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db
+      .from("suppliers")
+      .select("id, name")
+      .eq("organization_id", organizationId)
+      .order("id")
+      .range(from, from + 999);
+    if (error) {
+      throw new Error(error.message);
+    }
+    for (const supplier of data ?? []) {
+      const name = String(supplier.name);
+      if (supplierIds.has(name)) {
+        throw new Error(
+          "Hay proveedores con el mismo nombre: agrupá las metas por mes o total."
+        );
+      }
+      supplierIds.set(name, String(supplier.id));
+    }
+    if ((data?.length ?? 0) < 1000) {
+      break;
+    }
+  }
+  return supplierIds;
+}
+
+function addMissingMonths(result: Aggregated, months: string[]) {
+  for (const month of months) {
+    if (!result.rows.some((row) => row.key === month)) {
+      result.rows.push({
+        key: month,
+        label: dateBucket(`${month}-01`, "mes").label,
+        values: {},
+      });
+    }
+  }
+  result.rows.sort((a, b) => a.key.localeCompare(b.key));
+}
+
 /** Metas completas de cada mes incluido; nunca se repiten por cada comprobante. */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: aligns monthly goals to supported grouping dimensions
 export async function addSellerGoalMeasures({
   result,
   spec,
@@ -187,43 +227,12 @@ export async function addSellerGoalMeasures({
   const months = monthsInRange(range);
   const db = createAdminClient() as unknown as SupabaseClient;
   const goals = await loadGoals(db, organizationId, userId, months);
-  const supplierIds = new Map<string, string>();
-  if (spec.groupBy === "proveedor") {
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await db
-        .from("suppliers")
-        .select("id, name")
-        .eq("organization_id", organizationId)
-        .order("id")
-        .range(from, from + 999);
-      if (error) {
-        throw new Error(error.message);
-      }
-      for (const supplier of data ?? []) {
-        const name = String(supplier.name);
-        if (supplierIds.has(name)) {
-          throw new Error(
-            "Hay proveedores con el mismo nombre: agrupá las metas por mes o total."
-          );
-        }
-        supplierIds.set(name, String(supplier.id));
-      }
-      if ((data?.length ?? 0) < 1000) {
-        break;
-      }
-    }
-  }
+  const supplierIds =
+    spec.groupBy === "proveedor"
+      ? await supplierIdsByName(db, organizationId)
+      : new Map<string, string>();
   if (spec.groupBy === "fecha") {
-    for (const month of months) {
-      if (!result.rows.some((row) => row.key === month)) {
-        result.rows.push({
-          key: month,
-          label: dateBucket(`${month}-01`, "mes").label,
-          values: {},
-        });
-      }
-    }
-    result.rows.sort((a, b) => a.key.localeCompare(b.key));
+    addMissingMonths(result, months);
   }
   for (const row of result.rows) {
     const kind =

@@ -183,45 +183,44 @@ function ProductGoalsCard({
     <div className="rounded-lg border p-4">
       <h3 className="text-muted-foreground text-sm">{title}</h3>
       <div className="mt-2 space-y-2">
-        {/* biome-ignore lint/complexity/noExcessiveCognitiveComplexity: renders the three independent product measures */}
-        {[selectedMeasure].map((measure) => (
-          <div key={measure}>
+        <div>
+          <p className="text-muted-foreground text-xs">
+            {PRODUCT_LABELS[selectedMeasure]}
+          </p>
+          <strong className="text-lg">
+            {selectedMeasure === "billing"
+              ? money.format(actual[selectedMeasure])
+              : number.format(actual[selectedMeasure])}
+          </strong>
+          {editable ? (
+            <label
+              className="block text-sm"
+              htmlFor={`product-${title}-${selectedMeasure}`}
+            >
+              Meta {selectedMeasure === "billing" ? "(ARS)" : ""}
+              <GoalInput
+                decimals={selectedMeasure === "units" ? 0 : 2}
+                id={`product-${title}-${selectedMeasure}`}
+                onChange={(value) => onChange(selectedMeasure, value)}
+                value={targets[selectedMeasure]}
+              />
+            </label>
+          ) : (
             <p className="text-muted-foreground text-xs">
-              {PRODUCT_LABELS[measure]}
+              {targets[selectedMeasure] > 0
+                ? `Meta: ${selectedMeasure === "billing" ? money.format(targets[selectedMeasure]) : number.format(targets[selectedMeasure])}`
+                : "Sin meta"}
             </p>
-            <strong className="text-lg">
-              {measure === "billing"
-                ? money.format(actual[measure])
-                : number.format(actual[measure])}
-            </strong>
-            {editable ? (
-              <label
-                className="block text-sm"
-                htmlFor={`product-${title}-${measure}`}
-              >
-                Meta {measure === "billing" ? "(ARS)" : ""}
-                <GoalInput
-                  decimals={measure === "units" ? 0 : 2}
-                  id={`product-${title}-${measure}`}
-                  onChange={(value) => onChange(measure, value)}
-                  value={targets[measure]}
-                />
-              </label>
-            ) : (
-              <p className="text-muted-foreground text-xs">
-                {targets[measure] > 0
-                  ? `Meta: ${measure === "billing" ? money.format(targets[measure]) : number.format(targets[measure])}`
-                  : "Sin meta"}
-              </p>
-            )}
-            {targets[measure] > 0 && (
-              <p className="text-muted-foreground text-xs">
-                {number.format((actual[measure] / targets[measure]) * 100)}% de
-                la meta
-              </p>
-            )}
-          </div>
-        ))}
+          )}
+          {targets[selectedMeasure] > 0 && (
+            <p className="text-muted-foreground text-xs">
+              {number.format(
+                (actual[selectedMeasure] / targets[selectedMeasure]) * 100
+              )}
+              % de la meta
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );

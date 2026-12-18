@@ -184,7 +184,117 @@ function PreviewCard({
   );
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: shares search, pagination and per-entity measure controls for both cards
+function SelectedEntities({
+  kind,
+  selected,
+  options,
+  measures,
+  onRemove,
+  onMeasure,
+}: {
+  kind: "marca" | "proveedor";
+  selected: string[];
+  options: Option[];
+  measures: Record<string, ProductGoalMeasure>;
+  onRemove: (id: string) => void;
+  onMeasure: (id: string, measure: ProductGoalMeasure) => void;
+}) {
+  const isBrand = kind === "marca";
+  const capitalized = isBrand ? "Marcas" : "Proveedores";
+  if (selected.length === 0) {
+    return (
+      <p className="rounded-md border border-dashed p-3 text-muted-foreground text-sm">
+        Todavía no hay {isBrand ? "marcas" : "proveedores"}{" "}
+        {isBrand ? "seleccionadas" : "seleccionados"}.
+      </p>
+    );
+  }
+  return (
+    <fieldset
+      aria-label={`${capitalized} ${isBrand ? "seleccionadas" : "seleccionados"}`}
+      className="grid gap-3 md:grid-cols-2"
+    >
+      {selected.map((id) => {
+        const name = options.find((item) => item.id === id)?.name ?? id;
+        return (
+          <div
+            className="min-w-0 space-y-3 rounded-lg border bg-background p-3"
+            key={id}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <span className="min-w-0 break-words font-medium text-sm">
+                {name}
+              </span>
+              <Button
+                aria-label={`Quitar ${kind} ${name}`}
+                className="shrink-0"
+                onClick={() => onRemove(id)}
+                size="sm"
+                type="button"
+                variant="secondary"
+              >
+                <XIcon />
+              </Button>
+            </div>
+            <div className="space-y-1.5">
+              <label
+                className="block text-muted-foreground text-xs"
+                htmlFor={`${kind}-measure-${id}`}
+              >
+                Medir ventas por
+              </label>
+              <select
+                aria-label={`Medida de ${kind} ${name}`}
+                className="w-full rounded-md border bg-background p-2 text-sm"
+                id={`${kind}-measure-${id}`}
+                onChange={(event) =>
+                  onMeasure(id, event.target.value as ProductGoalMeasure)
+                }
+                value={measures[id] ?? "units"}
+              >
+                {PRODUCT_GOAL_MEASURES.map((measure) => (
+                  <option key={measure} value={measure}>
+                    {MEASURE_LABELS[measure]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+function pickerEmptyMessage(
+  isBrand: boolean,
+  hasOptions: boolean,
+  searching: boolean
+) {
+  if (!hasOptions) {
+    return isBrand
+      ? "No hay marcas cargadas en productos."
+      : "No hay proveedores cargados.";
+  }
+  if (searching) {
+    return `No hay ${isBrand ? "marcas" : "proveedores"} que coincidan con la búsqueda.`;
+  }
+  return isBrand
+    ? "Todas las marcas disponibles están seleccionadas."
+    : "Todos los proveedores disponibles están seleccionados.";
+}
+
+function pickerVisibility(
+  selectedCount: number,
+  hidden: boolean,
+  plural: string
+) {
+  if (selectedCount === 0) {
+    return `Elegí ${plural} para activar`;
+  }
+  return hidden ? "Oculto para vendedores" : "Visible para vendedores";
+}
+
 function EntityPicker({
   kind,
   selected,
@@ -215,22 +325,12 @@ function EntityPicker({
   const missing = selected.filter(
     (id) => !options.some((item) => item.id === id)
   );
-  let emptyMessage = isBrand
-    ? "Todas las marcas disponibles están seleccionadas."
-    : "Todos los proveedores disponibles están seleccionados.";
-  if (!options.length) {
-    emptyMessage = isBrand
-      ? "No hay marcas cargadas en productos."
-      : "No hay proveedores cargados.";
-  } else if (search) {
-    emptyMessage = `No hay ${plural} que coincidan con la búsqueda.`;
-  }
-  let visibility = "Visible para vendedores";
-  if (selected.length === 0) {
-    visibility = `Elegí ${plural} para activar`;
-  } else if (hidden) {
-    visibility = "Oculto para vendedores";
-  }
+  const emptyMessage = pickerEmptyMessage(
+    isBrand,
+    options.length > 0,
+    Boolean(search)
+  );
+  const visibility = pickerVisibility(selected.length, hidden, plural);
   return (
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
@@ -258,63 +358,14 @@ function EntityPicker({
           Elegí {isBrand ? "las marcas" : "los proveedores"} y la medida de
           ventas de cada tarjeta.
         </p>
-        {selected.length > 0 ? (
-          <fieldset
-            aria-label={`${capitalized} ${isBrand ? "seleccionadas" : "seleccionados"}`}
-            className="grid gap-3 md:grid-cols-2"
-          >
-            {selected.map((id) => (
-              <div
-                className="min-w-0 space-y-3 rounded-lg border bg-background p-3"
-                key={id}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <span className="min-w-0 break-words font-medium text-sm">
-                    {options.find((item) => item.id === id)?.name ?? id}
-                  </span>
-                  <Button
-                    aria-label={`Quitar ${kind} ${options.find((item) => item.id === id)?.name ?? id}`}
-                    className="shrink-0"
-                    onClick={() => onRemove(id)}
-                    size="sm"
-                    type="button"
-                    variant="secondary"
-                  >
-                    <XIcon />
-                  </Button>
-                </div>
-                <div className="space-y-1.5">
-                  <label
-                    className="block text-muted-foreground text-xs"
-                    htmlFor={`${kind}-measure-${id}`}
-                  >
-                    Medir ventas por
-                  </label>
-                  <select
-                    aria-label={`Medida de ${kind} ${options.find((item) => item.id === id)?.name ?? id}`}
-                    className="w-full rounded-md border bg-background p-2 text-sm"
-                    id={`${kind}-measure-${id}`}
-                    onChange={(event) =>
-                      onMeasure(id, event.target.value as ProductGoalMeasure)
-                    }
-                    value={measures[id] ?? "units"}
-                  >
-                    {PRODUCT_GOAL_MEASURES.map((measure) => (
-                      <option key={measure} value={measure}>
-                        {MEASURE_LABELS[measure]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            ))}
-          </fieldset>
-        ) : (
-          <p className="rounded-md border border-dashed p-3 text-muted-foreground text-sm">
-            Todavía no hay {plural}{" "}
-            {isBrand ? "seleccionadas" : "seleccionados"}.
-          </p>
-        )}
+        <SelectedEntities
+          kind={kind}
+          measures={measures}
+          onMeasure={onMeasure}
+          onRemove={onRemove}
+          options={options}
+          selected={selected}
+        />
         {missing.length > 0 && (
           <p className="text-amber-700 text-sm dark:text-amber-400">
             Hay {plural} que ya no están disponibles.{" "}

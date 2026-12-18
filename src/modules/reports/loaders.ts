@@ -482,7 +482,46 @@ const loadVentas: Loader = async (ctx, lookups, range, measures) => {
   return { rows, truncated: orders.truncated, notes: [] };
 };
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: reads and enriches scoped sale lines for all product measures
+function saleProductRow(
+  item: Record<string, unknown>,
+  lookups: {
+    customers: Map<string, CustomerInfo>;
+    products: Map<string, ProductInfo>;
+    members: Map<string, string>;
+    warehouses: Map<string, string>;
+  }
+): FactRow {
+  const { customers, products, members, warehouses } = lookups;
+  const order = item.sales_orders as Record<string, unknown>;
+  const customer = customers.get(String(order.customer_id));
+  const product = products.get(String(item.product_id));
+  const byMeasure = product?.unit === "KG" || product?.unit === "LT";
+  const quantity = Number(item.quantity) || 0;
+  const measures = salesLineMeasures({
+    unit: product?.unit,
+    quantity,
+    unitQuantity:
+      item.unit_quantity == null ? null : Number(item.unit_quantity),
+    unitsPerBox: product?.unitsPerBox ?? null,
+  });
+  const currency = order.currency as string;
+  return {
+    fecha: String(order.sale_date).slice(0, DAY),
+    venta_id: item.sales_order_id as string,
+    ...productFields(product, item.product_id as string),
+    ...customerFields(customer, members, order.customer_id as string),
+    deposito: warehouses.get(String(order.warehouse_id)) ?? null,
+    importe: toArs(item.subtotal, currency, order.exchange_rate),
+    unidades: quantity,
+    __goal_units_actual:
+      product?.unit === "UN" || product?.unit === "CAJA" ? quantity : 0,
+    kilos: byMeasure ? Number(item.unit_quantity ?? item.quantity) || 0 : 0,
+    kilos_kg: measures.kilos,
+    cajas: measures.cajas,
+    descuento: toArs(item.discount_amount, currency, order.exchange_rate),
+  };
+}
+
 const loadVentasProductos: Loader = async (ctx, lookups, range) => {
   const [items, customers, products, members, warehouses] = await Promise.all([
     fetchAll<Record<string, unknown>>((from, to) => {
@@ -505,40 +544,11 @@ const loadVentasProductos: Loader = async (ctx, lookups, range) => {
     lookups.memberMap(),
     lookups.warehouseMap(),
   ]);
-  const rows: FactRow[] = [];
-  for (const item of items.rows) {
-    if (item.is_adjustment) {
-      continue;
-    }
-    const order = item.sales_orders as Record<string, unknown>;
-    const customer = customers.get(String(order.customer_id));
-    const product = products.get(String(item.product_id));
-    const byMeasure = product?.unit === "KG" || product?.unit === "LT";
-    const quantity = Number(item.quantity) || 0;
-    const measures = salesLineMeasures({
-      unit: product?.unit,
-      quantity,
-      unitQuantity:
-        item.unit_quantity == null ? null : Number(item.unit_quantity),
-      unitsPerBox: product?.unitsPerBox ?? null,
-    });
-    const currency = order.currency as string;
-    rows.push({
-      fecha: String(order.sale_date).slice(0, DAY),
-      venta_id: item.sales_order_id as string,
-      ...productFields(product, item.product_id as string),
-      ...customerFields(customer, members, order.customer_id as string),
-      deposito: warehouses.get(String(order.warehouse_id)) ?? null,
-      importe: toArs(item.subtotal, currency, order.exchange_rate),
-      unidades: quantity,
-      __goal_units_actual:
-        product?.unit === "UN" || product?.unit === "CAJA" ? quantity : 0,
-      kilos: byMeasure ? Number(item.unit_quantity ?? item.quantity) || 0 : 0,
-      kilos_kg: measures.kilos,
-      cajas: measures.cajas,
-      descuento: toArs(item.discount_amount, currency, order.exchange_rate),
-    });
-  }
+  const rows = items.rows
+    .filter((item) => !item.is_adjustment)
+    .map((item) =>
+      saleProductRow(item, { customers, products, members, warehouses })
+    );
   return { rows, truncated: items.truncated, notes: [] };
 };
 
