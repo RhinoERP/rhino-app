@@ -209,7 +209,7 @@ async function loadMovements(
       let q = db
         .from("stock_movements")
         .select(
-          "id, created_at, lot_id, warehouse_id, type, source, reason, previous_stock, new_stock, purchase_receipt_id, transfer_id, product_lots!inner(product_id)"
+          "id, created_at, lot_id, warehouse_id, type, source, reason, previous_stock, new_stock, purchase_receipt_id, transfer_id, product_lots!stock_movements_lot_id_fkey!inner(product_id)"
         )
         .eq("organization_id", organizationId);
       if (group) {

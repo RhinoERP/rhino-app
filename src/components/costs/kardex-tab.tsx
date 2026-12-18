@@ -51,8 +51,13 @@ function ProductPicker({
     const id = seq.current;
     const timer = setTimeout(async () => {
       const res = await searchCostProductsAction(orgSlug, query);
-      if (id === seq.current && res.success) {
+      if (id !== seq.current) {
+        return;
+      }
+      if (res.success) {
         setOptions(res.products);
+      } else {
+        toast.error(res.error);
       }
     }, 250);
     return () => clearTimeout(timer);

@@ -41,6 +41,7 @@ function fail(error: unknown, fallback: string): Fail {
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const SPACES = /\s+/;
 const day = z.string().regex(DAY);
 const method = z.enum(["PPP", "PEPS"]).optional();
 
@@ -70,8 +71,13 @@ export async function searchCostProductsAction(
       .eq("is_active", true)
       .order("name")
       .limit(30);
-    if (q) {
-      req = req.or(`name.ilike.%${q}%,sku.ilike.%${q}%`);
+    const words = q.split(SPACES).filter(Boolean).slice(0, 5);
+    if (words.length === 1) {
+      req = req.or(`name.ilike.%${words[0]}%,sku.ilike.%${words[0]}%`);
+    }
+    // Varias palabras: todas tienen que estar en el nombre.
+    for (const word of words.length > 1 ? words : []) {
+      req = req.ilike("name", `%${word}%`);
     }
     const { data, error } = await req;
     if (error) {
