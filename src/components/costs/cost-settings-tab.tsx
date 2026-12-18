@@ -131,10 +131,10 @@ function ExtrasManager({
   return (
     <div className="space-y-3">
       {config.canManage ? (
-        <div className="grid gap-2 md:grid-cols-[2fr_1fr_1fr_auto]">
+        <div className="space-y-2">
           <select
             aria-label="Compra"
-            className="h-9 rounded-md border bg-background px-2 text-sm"
+            className="h-9 w-full rounded-md border bg-background px-2 text-sm"
             onChange={(e) => setPurchaseId(e.target.value)}
             value={purchaseId}
           >
@@ -145,20 +145,24 @@ function ExtrasManager({
               </option>
             ))}
           </select>
-          <Input
-            onChange={(e) => setConcept(e.target.value)}
-            placeholder="Concepto (flete, descarga…)"
-            value={concept}
-          />
-          <Input
-            inputMode="decimal"
-            onChange={(e) => setAmount(e.target.value)}
-            placeholder="Importe en pesos"
-            value={amount}
-          />
-          <Button disabled={busy} onClick={add}>
-            {busy ? <Spinner /> : null} Agregar
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Input
+              className="min-w-40 flex-1"
+              onChange={(e) => setConcept(e.target.value)}
+              placeholder="Concepto (flete, descarga…)"
+              value={concept}
+            />
+            <Input
+              className="w-40"
+              inputMode="decimal"
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="Importe en pesos"
+              value={amount}
+            />
+            <Button disabled={busy} onClick={add}>
+              {busy ? <Spinner /> : null} Agregar
+            </Button>
+          </div>
         </div>
       ) : null}
       {config.extras.length ? (

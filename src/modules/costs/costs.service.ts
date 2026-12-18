@@ -314,6 +314,8 @@ function openingByProduct(
 type ReceiptCosts = {
   /** `${receiptId}:${productId}` → costo unitario en pesos. */
   costs: Map<string, number>;
+  /** Recepción → "Compra #12 · Proveedor · Fact. A 0001-…". */
+  labels: Map<string, string>;
   ordersWithoutRate: number;
 };
 
@@ -414,7 +416,9 @@ async function fetchOrderData(
     const [po, poi, inv] = await Promise.all([
       db
         .from("purchase_orders")
-        .select("id, currency, global_discount_percentage")
+        .select(
+          "id, currency, global_discount_percentage, purchase_number, remittance_number, suppliers(name)"
+        )
         .eq("organization_id", organizationId)
         .in("id", group),
       fetchAll((from, to) =>
@@ -523,8 +527,9 @@ async function loadReceiptCosts(
   settings: CostSettings
 ): Promise<ReceiptCosts> {
   const costs = new Map<string, number>();
+  const labels = new Map<string, string>();
   if (!receiptIds.length) {
-    return { costs, ordersWithoutRate: 0 };
+    return { costs, labels, ordersWithoutRate: 0 };
   }
   const items = await fetchReceiptItems(db, organizationId, receiptIds);
   const orderIds = [...new Set(items.map((i) => String(i.purchase_order_id)))];
@@ -556,7 +561,24 @@ async function loadReceiptCosts(
   const ordersWithoutRate = [...ratios.values()].filter(
     (r) => r.rate === null
   ).length;
-  return { costs, ordersWithoutRate };
+  for (const line of items) {
+    const order = data.orders.get(String(line.purchase_order_id));
+    if (order && !labels.has(String(line.receipt_id))) {
+      labels.set(String(line.receipt_id), purchaseLabel(order));
+    }
+  }
+  return { costs, labels, ordersWithoutRate };
+}
+
+function purchaseLabel(order: Row): string {
+  const supplier = text((order.suppliers as Row | null)?.name);
+  const number = order.purchase_number
+    ? `Compra #${order.purchase_number}`
+    : "Compra";
+  const doc = text(order.remittance_number);
+  return [number, supplier, doc ? `Fact./remito ${doc}` : null]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 // ─── Historial de listas (para valuar el saldo inicial) ────────────────────
@@ -709,6 +731,7 @@ export async function buildCostBook(
   for (const m of movements) {
     if (m.receiptId && m.delta > 0) {
       m.unitCost = receipts.costs.get(`${m.receiptId}:${m.productId}`) ?? null;
+      m.document = receipts.labels.get(m.receiptId) ?? m.document;
     }
   }
 
