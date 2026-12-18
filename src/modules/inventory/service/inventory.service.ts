@@ -1370,9 +1370,9 @@ const buildPriceListQuery = ({
     )
     .eq("product_id", productId)
     .eq("price_lists.organization_id", orgId)
-    .order("valid_from", { ascending: false, foreignTable: "price_lists" })
-    .order("created_at", { ascending: false, foreignTable: "price_lists" })
-    .limit(1);
+    // Ordenar por la tabla embebida no ordena las filas: se traen todas y se
+    // elige la lista más nueva en fetchPriceListItem.
+    .limit(200);
 
   if (onlyActive) {
     query = query.eq("price_lists.is_active", true);
@@ -1387,8 +1387,8 @@ const buildPriceListQuery = ({
 
 const fetchPriceListItem = async (params: PriceListQueryParams) => {
   const { onlyActive } = params;
-  const { data, error } =
-    await buildPriceListQuery(params).maybeSingle<PriceListItemWithList>();
+  const { data: rows, error } =
+    await buildPriceListQuery(params).returns<PriceListItemWithList[]>();
 
   if (error) {
     throw new Error(
@@ -1398,7 +1398,18 @@ const fetchPriceListItem = async (params: PriceListQueryParams) => {
     );
   }
 
-  return data;
+  const listKey = (row: PriceListItemWithList) =>
+    `${row.price_lists?.valid_from ?? ""}|${row.price_lists?.created_at ?? ""}`;
+  // La lista vigente más nueva (como products_with_price).
+  const today = new Date().toISOString().slice(0, 10);
+  const sorted = [...(rows ?? [])].sort((a, b) =>
+    listKey(b).localeCompare(listKey(a))
+  );
+  return (
+    sorted.find((row) => (row.price_lists?.valid_from ?? "") <= today) ??
+    sorted.at(-1) ??
+    null
+  );
 };
 
 const calculateSalePrice = (
