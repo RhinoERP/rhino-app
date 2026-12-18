@@ -199,6 +199,18 @@ vendedor, canal), Alertas y Configuración. Excel y PDF.
   import dinámico, nunca hace fallar la recepción) el costo del ítem de la
   lista vigente (solo ARS) pasa a ser el del Kardex; queda en
   `product_cost_updates`. Botón "Actualizar todos los costos ahora".
+- **Merma y ajustes** (pestaña): filas `ajuste` del Kardex (movimientos
+  MANUAL/ADJUSTMENT) valuadas al costo de ese momento; motivo agrupado desde el
+  texto libre (`shrinkageMotive`: vencido, rotura, faltante, inventario,
+  degustación, consumo interno, calidad/proveedor, otros).
+- **Costo de reposición** (`replacementCost`): lo más nuevo entre la lista del
+  proveedor y la última compra; si la lista la escribió el Kardex (último
+  `product_cost_updates` = costo de lista), vale la última compra. Se ve en
+  Valorización, Costo de lo vendido (margen a reposición) y Kardex.
+- **Cierres de mes** (pestaña): `cost_closings` + `cost_closing_items` (migración
+  20261218010000). Cierra meses terminados (último día), guarda stock valuado,
+  a reposición, CMV, venta neta y merma; avisa si después se cargaron
+  movimientos de ese mes; "Reabrir mes" lo borra para volver a cerrarlo.
 - Probado en vivo 18/12 (compra 000004 de TYBO CREMAC a $8.500/kg: 7.087,95 →
   7.285,33). En `prueba-conectando` el costo de lista = precio de venta, por
   eso el margen da ~0 y hay muchas alertas de "bajo costo": es el dato.
