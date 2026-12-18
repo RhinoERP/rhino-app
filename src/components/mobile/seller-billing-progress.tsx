@@ -1,9 +1,9 @@
 import { SellerBillingProgressCard } from "@/components/mobile/seller-billing-progress-card";
-import { getCurrentSellerBillingProgress } from "@/modules/seller-progress/progress.service";
+import { getCurrentSellerPrimaryProgress } from "@/modules/seller-progress/progress.service";
 
 export async function SellerBillingProgress({ orgSlug }: { orgSlug: string }) {
   try {
-    const progress = await getCurrentSellerBillingProgress(orgSlug);
+    const progress = await getCurrentSellerPrimaryProgress(orgSlug);
     return <SellerBillingProgressCard progress={progress} />;
   } catch (error) {
     console.error(

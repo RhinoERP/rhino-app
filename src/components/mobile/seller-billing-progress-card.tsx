@@ -42,13 +42,38 @@ type BillingProgress = {
   actual: number;
   target: number;
   goalsAvailable: boolean;
+  label?: string;
+  measure?:
+    | "billing"
+    | "units"
+    | "kilos"
+    | "boxes"
+    | "products"
+    | "buyingCustomers"
+    | "sellingSites"
+    | "newCustomers"
+    | "visitedCustomers";
 };
+const formatProgress = (value: number, measure?: BillingProgress["measure"]) =>
+  measure === "billing"
+    ? formatCurrency(value)
+    : value.toLocaleString("es-AR", { maximumFractionDigits: 2 });
 
 type BillingCardProps = {
   progress?: BillingProgress;
   loading?: boolean;
   error?: boolean;
 };
+
+function progressCaption(measure?: BillingProgress["measure"]) {
+  if (!measure || measure === "billing") {
+    return "Facturado este mes";
+  }
+  if (["units", "kilos", "boxes", "products"].includes(measure)) {
+    return "Vendido este mes";
+  }
+  return "Avance este mes";
+}
 
 function BillingDetails({ progress }: { progress: BillingProgress }) {
   const state = billingProgressState(progress.actual, progress.target);
@@ -58,9 +83,11 @@ function BillingDetails({ progress }: { progress: BillingProgress }) {
     <div className="space-y-3">
       <div className="flex items-end justify-between gap-3">
         <div>
-          <p className="text-muted-foreground text-xs">Facturado este mes</p>
+          <p className="text-muted-foreground text-xs">
+            {progressCaption(progress.measure)}
+          </p>
           <p className="font-bold text-2xl tabular-nums tracking-tight">
-            {formatCurrency(progress.actual)}
+            {formatProgress(progress.actual, progress.measure ?? "billing")}
           </p>
         </div>
         {state && (
@@ -74,7 +101,7 @@ function BillingDetails({ progress }: { progress: BillingProgress }) {
       {state ? (
         <>
           <div
-            aria-label={`${state.percentage}% de la meta de facturación`}
+            aria-label={`${state.percentage}% de la meta de ${progress.label ?? "facturación"}`}
             aria-valuemax={100}
             aria-valuemin={0}
             aria-valuenow={state.fill}
@@ -87,11 +114,14 @@ function BillingDetails({ progress }: { progress: BillingProgress }) {
             />
           </div>
           <p className="flex flex-wrap justify-between gap-1 text-muted-foreground text-xs">
-            <span>Meta: {formatCurrency(progress.target)}</span>
+            <span>
+              Meta:{" "}
+              {formatProgress(progress.target, progress.measure ?? "billing")}
+            </span>
             <span className={theme?.text}>
               {progress.actual >= progress.target
                 ? "¡Meta alcanzada!"
-                : `Faltan ${formatCurrency(progress.target - progress.actual)}`}
+                : `Faltan ${formatProgress(progress.target - progress.actual, progress.measure ?? "billing")}`}
             </span>
           </p>
         </>
@@ -103,8 +133,8 @@ function BillingDetails({ progress }: { progress: BillingProgress }) {
           />
           <p className="text-muted-foreground text-xs">
             {progress.goalsAvailable
-              ? "Todavía no tenés una meta de facturación asignada."
-              : "Los objetivos de facturación aún no están habilitados."}
+              ? "Todavía no tenés una meta asignada."
+              : "Los objetivos aún no están habilitados."}
           </p>
         </div>
       )}
@@ -162,7 +192,7 @@ export function SellerBillingProgressCard({
                 Cómo venís
               </h2>
               <p className="mt-1 text-muted-foreground text-xs">
-                Facturación neta sin IVA
+                {progress?.label ?? "Facturación neta sin IVA"}
                 {progress ? ` · ${monthLabel(progress.month)}` : ""}
               </p>
             </div>

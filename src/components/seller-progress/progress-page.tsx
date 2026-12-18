@@ -9,6 +9,7 @@ import {
 } from "@/components/seller-progress/progress-layout-editor";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Combobox } from "@/components/ui/combobox";
 import {
   Select,
   SelectContent,
@@ -22,6 +23,8 @@ import {
   KPI_LABELS,
   type KpiField,
   type KpiValues,
+  type ProductGoalMeasure,
+  type ProductGoalValues,
 } from "@/modules/seller-progress/progress";
 import {
   saveProgressGoalAction,
@@ -151,12 +154,87 @@ function KpiCard({
   );
 }
 
+const PRODUCT_LABELS: Record<ProductGoalMeasure, string> = {
+  units: "Unidades",
+  kilos: "KG/LT",
+  billing: "Facturación",
+};
+export const PRIMARY_KPI_OPTIONS = KPI_FIELDS.map((measure) => ({
+  value: measure,
+  label: KPI_LABELS[measure],
+}));
+
+function ProductGoalsCard({
+  title,
+  actual,
+  targets,
+  selectedMeasure,
+  editable,
+  onChange,
+}: {
+  title: string;
+  actual: ProductGoalValues;
+  targets: ProductGoalValues;
+  selectedMeasure: ProductGoalMeasure;
+  editable: boolean;
+  onChange: (measure: ProductGoalMeasure, value: number) => void;
+}) {
+  return (
+    <div className="rounded-lg border p-4">
+      <h3 className="text-muted-foreground text-sm">{title}</h3>
+      <div className="mt-2 space-y-2">
+        <div>
+          <p className="text-muted-foreground text-xs">
+            {PRODUCT_LABELS[selectedMeasure]}
+          </p>
+          <strong className="text-lg">
+            {selectedMeasure === "billing"
+              ? money.format(actual[selectedMeasure])
+              : number.format(actual[selectedMeasure])}
+          </strong>
+          {editable ? (
+            <label
+              className="block text-sm"
+              htmlFor={`product-${title}-${selectedMeasure}`}
+            >
+              Meta {selectedMeasure === "billing" ? "(ARS)" : ""}
+              <GoalInput
+                decimals={selectedMeasure === "units" ? 0 : 2}
+                id={`product-${title}-${selectedMeasure}`}
+                onChange={(value) => onChange(selectedMeasure, value)}
+                value={targets[selectedMeasure]}
+              />
+            </label>
+          ) : (
+            <p className="text-muted-foreground text-xs">
+              {targets[selectedMeasure] > 0
+                ? `Meta: ${selectedMeasure === "billing" ? money.format(targets[selectedMeasure]) : number.format(targets[selectedMeasure])}`
+                : "Sin meta"}
+            </p>
+          )}
+          {targets[selectedMeasure] > 0 && (
+            <p className="text-muted-foreground text-xs">
+              {number.format(
+                (actual[selectedMeasure] / targets[selectedMeasure]) * 100
+              )}
+              % de la meta
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function SellerCard({
   row,
   snapshot,
   orgSlug,
   visible,
   brands,
+  suppliers,
+  brandMeasuresSelected = {},
+  supplierMeasuresSelected = {},
   configuredBrands,
   onSaved,
   onSavingChange,
@@ -166,11 +244,16 @@ export function SellerCard({
   orgSlug: string;
   visible: KpiField[];
   brands: string[];
+  suppliers: { id: string; name: string }[];
+  brandMeasuresSelected?: Record<string, ProductGoalMeasure>;
+  supplierMeasuresSelected?: Record<string, ProductGoalMeasure>;
   configuredBrands: string[];
   onSaved?: () => void;
   onSavingChange?: (saving: boolean) => void;
 }) {
   const [targets, setTargets] = useState<KpiValues>(row.targets);
+  const [brandGoals, setBrandGoals] = useState(row.brandGoals);
+  const [supplierGoals, setSupplierGoals] = useState(row.supplierGoals);
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
   const editable = snapshot.isAdmin && snapshot.goalsAvailable;
@@ -225,14 +308,46 @@ export function SellerCard({
             />
           ))}
           {brands.map((brand) => (
-            <div className="rounded-lg border p-4" key={brand}>
-              <h3 className="text-muted-foreground text-sm">
-                Venta x marca · {brand}
-              </h3>
-              <strong className="text-xl">
-                {number.format(row.brandUnits[brand] ?? 0)} u.
-              </strong>
-            </div>
+            <ProductGoalsCard
+              actual={
+                row.brandMeasures[brand] ?? { units: 0, kilos: 0, billing: 0 }
+              }
+              editable={editable}
+              key={brand}
+              onChange={(measure, value) =>
+                setBrandGoals((current) => ({
+                  ...current,
+                  [brand]: { ...current[brand], [measure]: value },
+                }))
+              }
+              selectedMeasure={brandMeasuresSelected[brand] ?? "units"}
+              targets={brandGoals[brand] ?? { units: 0, kilos: 0, billing: 0 }}
+              title={`Venta x marca · ${brand}`}
+            />
+          ))}
+          {suppliers.map((supplier) => (
+            <ProductGoalsCard
+              actual={
+                row.supplierMeasures[supplier.id] ?? {
+                  units: 0,
+                  kilos: 0,
+                  billing: 0,
+                }
+              }
+              editable={editable}
+              key={supplier.id}
+              onChange={(measure, value) =>
+                setSupplierGoals((current) => ({
+                  ...current,
+                  [supplier.id]: { ...current[supplier.id], [measure]: value },
+                }))
+              }
+              selectedMeasure={supplierMeasuresSelected[supplier.id] ?? "units"}
+              targets={
+                supplierGoals[supplier.id] ?? { units: 0, kilos: 0, billing: 0 }
+              }
+              title={`Venta x proveedor · ${supplier.name}`}
+            />
           ))}
         </div>
         {editable && (
@@ -255,6 +370,8 @@ export function SellerCard({
                           row.brandTargets[brand] ?? 0,
                         ])
                       ),
+                      brandGoals,
+                      supplierGoals,
                     });
                     if (result.ok) {
                       onSaved?.();
@@ -287,19 +404,39 @@ export function SellerCard({
 export function TeamBrandSummary({
   brand,
   rows,
+  measure = "units",
 }: {
   brand: string;
   rows: SellerProgressRow[];
+  measure?: ProductGoalMeasure;
 }) {
   return (
     <p>
       Venta x marca · {brand}:{" "}
-      <strong>
-        {number.format(
-          rows.reduce((sum, row) => sum + (row.brandUnits[brand] ?? 0), 0)
-        )}{" "}
-        u.
-      </strong>
+      {[measure].map((selected) => {
+        const actual = rows.reduce(
+          (sum, row) => sum + (row.brandMeasures[brand]?.[selected] ?? 0),
+          0
+        );
+        const target = rows.reduce(
+          (sum, row) => sum + (row.brandGoals[brand]?.[selected] ?? 0),
+          0
+        );
+        return (
+          <span className="mr-3" key={selected}>
+            {PRODUCT_LABELS[selected]}:{" "}
+            <strong>
+              {selected === "billing"
+                ? money.format(actual)
+                : number.format(actual)}
+            </strong>
+            {" / meta "}
+            {selected === "billing"
+              ? money.format(target)
+              : number.format(target)}
+          </span>
+        );
+      })}
     </p>
   );
 }
@@ -310,6 +447,7 @@ function AdminGoalsPicker({
   periodLabel,
   visible,
   visibleBrands,
+  suppliers,
   configuredBrands,
   onSaved,
 }: {
@@ -318,6 +456,7 @@ function AdminGoalsPicker({
   periodLabel: string;
   visible: KpiField[];
   visibleBrands: string[];
+  suppliers: { id: string; name: string }[];
   configuredBrands: string[];
   onSaved: () => void;
 }) {
@@ -379,6 +518,7 @@ function AdminGoalsPicker({
       )}
       {selectedSeller && (
         <SellerCard
+          brandMeasuresSelected={snapshot.brandMeasuresSelected}
           brands={visibleBrands}
           configuredBrands={configuredBrands}
           key={`${snapshot.month}:${selectedSeller.sellerId}`}
@@ -395,6 +535,8 @@ function AdminGoalsPicker({
           orgSlug={orgSlug}
           row={selectedSeller}
           snapshot={snapshot}
+          supplierMeasuresSelected={snapshot.supplierMeasuresSelected}
+          suppliers={suppliers}
           visible={visible}
         />
       )}
@@ -413,8 +555,28 @@ export function ProgressPage({
   const router = useRouter();
   const [hidden, setHidden] = useState(snapshot.hiddenKpis);
   const [brands, setBrands] = useState(snapshot.brands);
+  const [suppliers, setSuppliers] = useState(
+    snapshot.suppliers.map((s) => s.id)
+  );
+  const [suppliersHidden, setSuppliersHidden] = useState(
+    snapshot.suppliersHidden
+  );
+  const [brandMeasures, setBrandMeasures] = useState(
+    snapshot.brandMeasuresSelected
+  );
+  const [supplierMeasures, setSupplierMeasures] = useState(
+    snapshot.supplierMeasuresSelected
+  );
+  const [primary, setPrimary] = useState(snapshot.primary);
   const [draftHidden, setDraftHidden] = useState(snapshot.hiddenKpis);
   const [draftBrands, setDraftBrands] = useState(snapshot.brands);
+  const [draftSuppliers, setDraftSuppliers] = useState(suppliers);
+  const [draftSuppliersHidden, setDraftSuppliersHidden] =
+    useState(suppliersHidden);
+  const [draftBrandMeasures, setDraftBrandMeasures] = useState(brandMeasures);
+  const [draftSupplierMeasures, setDraftSupplierMeasures] =
+    useState(supplierMeasures);
+  const [draftPrimary, setDraftPrimary] = useState(primary);
   const [editing, setEditing] = useState(false);
   const [rangeFrom, setRangeFrom] = useState(
     snapshot.range?.from ?? snapshot.month
@@ -451,13 +613,35 @@ export function ProgressPage({
   useEffect(() => {
     setHidden(snapshot.hiddenKpis);
     setBrands(snapshot.brands);
-  }, [snapshot.hiddenKpis, snapshot.brands]);
-  const layoutChanged = hasProgressLayoutChanges(
-    hidden,
-    brands,
-    draftHidden,
-    draftBrands
-  );
+    setSuppliers(snapshot.suppliers.map((s) => s.id));
+    setSuppliersHidden(snapshot.suppliersHidden);
+    setBrandMeasures(snapshot.brandMeasuresSelected);
+    setSupplierMeasures(snapshot.supplierMeasuresSelected);
+    setPrimary(snapshot.primary);
+  }, [
+    snapshot.hiddenKpis,
+    snapshot.brands,
+    snapshot.suppliers,
+    snapshot.suppliersHidden,
+    snapshot.brandMeasuresSelected,
+    snapshot.supplierMeasuresSelected,
+    snapshot.primary,
+  ]);
+  const layoutChanged =
+    hasProgressLayoutChanges(hidden, brands, draftHidden, draftBrands) ||
+    [...suppliers].sort().join("|") !== [...draftSuppliers].sort().join("|") ||
+    suppliersHidden !== draftSuppliersHidden ||
+    draftBrands.some(
+      (brand) =>
+        (brandMeasures[brand] ?? "units") !==
+        (draftBrandMeasures[brand] ?? "units")
+    ) ||
+    draftSuppliers.some(
+      (id) =>
+        (supplierMeasures[id] ?? "units") !==
+        (draftSupplierMeasures[id] ?? "units")
+    ) ||
+    JSON.stringify(primary) !== JSON.stringify(draftPrimary);
   const cancelLayout = () => {
     setEditing(false);
     setLayoutMessage("");
@@ -470,6 +654,7 @@ export function ProgressPage({
     );
   const visible = KPI_FIELDS.filter((key) => !hidden.includes(key));
   const visibleBrands = hidden.includes("brandSales") ? [] : brands;
+  const visibleSuppliers = suppliersHidden ? [] : snapshot.suppliers;
   const label = new Intl.DateTimeFormat("es-AR", {
     month: "long",
     year: "numeric",
@@ -502,10 +687,27 @@ export function ProgressPage({
         orgSlug,
         hiddenKpis: draftHidden,
         brands: draftBrands,
+        suppliers: draftSuppliers,
+        suppliersHidden: draftSuppliersHidden,
+        brandMeasures: Object.fromEntries(
+          draftBrands.map((brand) => [
+            brand,
+            draftBrandMeasures[brand] ?? "units",
+          ])
+        ),
+        supplierMeasures: Object.fromEntries(
+          draftSuppliers.map((id) => [id, draftSupplierMeasures[id] ?? "units"])
+        ),
+        primary: draftPrimary,
       });
       if (result.ok) {
         setHidden(draftHidden);
         setBrands(draftBrands);
+        setSuppliers(draftSuppliers);
+        setSuppliersHidden(draftSuppliersHidden);
+        setBrandMeasures(draftBrandMeasures);
+        setSupplierMeasures(draftSupplierMeasures);
+        setPrimary(draftPrimary);
         setEditing(false);
         setLayoutMessage("Diseño del progreso guardado.");
         router.refresh();
@@ -613,6 +815,11 @@ export function ProgressPage({
                 onClick={() => {
                   setDraftHidden(hidden);
                   setDraftBrands(brands);
+                  setDraftSuppliers(suppliers);
+                  setDraftSuppliersHidden(suppliersHidden);
+                  setDraftBrandMeasures(brandMeasures);
+                  setDraftSupplierMeasures(supplierMeasures);
+                  setDraftPrimary(primary);
                   setLayoutMessage("");
                   setEditing(true);
                 }}
@@ -631,27 +838,93 @@ export function ProgressPage({
         )}
       </header>
       {snapshot.isAdmin && editing && (
-        <ProgressLayoutEditor
-          brandOptions={snapshot.brandOptions}
-          brands={draftBrands}
-          changed={layoutChanged}
-          hidden={draftHidden}
-          onAddBrand={(brand) =>
-            setDraftBrands((current) =>
-              current.includes(brand) ? current : [...current, brand]
-            )
-          }
-          onCancel={cancelLayout}
-          onRemoveBrand={(brand) =>
-            setDraftBrands((current) =>
-              current.filter((item) => item !== brand)
-            )
-          }
-          onSave={saveLayout}
-          onToggle={toggleKpi}
-          preview={snapshot.rows[0]}
-          saving={savingLayout}
-        />
+        <>
+          <div className="space-y-3 rounded-lg border p-4">
+            <label
+              className="mb-2 block text-sm"
+              htmlFor="seller-progress-primary"
+            >
+              Meta principal del inicio PWA
+            </label>
+            <Combobox
+              className="w-full"
+              emptyText="No hay indicadores que coincidan."
+              id="seller-progress-primary"
+              onChange={(measure) =>
+                setDraftPrimary({
+                  kind: "kpi",
+                  measure:
+                    measure as SellerProgressSnapshot["primary"]["measure"],
+                  ref: "",
+                })
+              }
+              options={PRIMARY_KPI_OPTIONS}
+              searchPlaceholder="Buscar indicador..."
+              value={draftPrimary.measure}
+            />
+          </div>
+          <ProgressLayoutEditor
+            brandMeasures={draftBrandMeasures}
+            brandOptions={snapshot.brandOptions}
+            brands={draftBrands}
+            changed={layoutChanged}
+            hidden={draftHidden}
+            onAddBrand={(brand) =>
+              setDraftBrands((current) =>
+                current.includes(brand) ? current : [...current, brand]
+              )
+            }
+            onAddSupplier={(id) =>
+              setDraftSuppliers((current) =>
+                current.includes(id) ? current : [...current, id]
+              )
+            }
+            onBrandMeasure={(brand, measure) =>
+              setDraftBrandMeasures((current) => ({
+                ...current,
+                [brand]: measure,
+              }))
+            }
+            onCancel={cancelLayout}
+            onRemoveBrand={(brand) => {
+              setDraftBrands((current) =>
+                current.filter((item) => item !== brand)
+              );
+              setDraftPrimary((current) =>
+                current.kind === "brand" && current.ref === brand
+                  ? { kind: "kpi", ref: "", measure: "billing" }
+                  : current
+              );
+            }}
+            onRemoveSupplier={(id) => {
+              setDraftSuppliers((current) =>
+                current.filter((item) => item !== id)
+              );
+              setDraftPrimary((current) =>
+                current.kind === "supplier" && current.ref === id
+                  ? { kind: "kpi", ref: "", measure: "billing" }
+                  : current
+              );
+            }}
+            onSave={saveLayout}
+            onSupplierMeasure={(id, measure) =>
+              setDraftSupplierMeasures((current) => ({
+                ...current,
+                [id]: measure,
+              }))
+            }
+            onToggle={toggleKpi}
+            onToggleSuppliers={() =>
+              setDraftSuppliersHidden((current) => !current)
+            }
+            preview={snapshot.rows[0]}
+            saving={savingLayout}
+            supplierMeasures={draftSupplierMeasures}
+            supplierOptions={snapshot.supplierOptions}
+            suppliers={draftSuppliers}
+            suppliersHidden={draftSuppliersHidden}
+          />
+        </>
       )}
       {!(editing || snapshot.goalsAvailable) && (
         <output className="block rounded-lg border border-amber-500/50 bg-amber-500/10 p-4 text-sm">
@@ -677,8 +950,40 @@ export function ProgressPage({
               <TeamBrandSummary
                 brand={brand}
                 key={brand}
+                measure={snapshot.brandMeasuresSelected[brand] ?? "units"}
                 rows={snapshot.rows}
               />
+            ))}
+            {visibleSuppliers.map((supplier) => (
+              <p key={supplier.id}>
+                Venta x proveedor · {supplier.name}:{" "}
+                {[
+                  snapshot.supplierMeasuresSelected[supplier.id] ?? "units",
+                ].map((measure) => {
+                  const actual = snapshot.rows.reduce(
+                    (sum, row) =>
+                      sum + (row.supplierMeasures[supplier.id]?.[measure] ?? 0),
+                    0
+                  );
+                  const target = snapshot.rows.reduce(
+                    (sum, row) =>
+                      sum + (row.supplierGoals[supplier.id]?.[measure] ?? 0),
+                    0
+                  );
+                  return (
+                    <span className="mr-3" key={measure}>
+                      {PRODUCT_LABELS[measure]}:{" "}
+                      {measure === "billing"
+                        ? money.format(actual)
+                        : number.format(actual)}{" "}
+                      / meta{" "}
+                      {measure === "billing"
+                        ? money.format(target)
+                        : number.format(target)}
+                    </span>
+                  );
+                })}
+              </p>
             ))}
             <p className="text-muted-foreground">
               {snapshot.range
@@ -699,6 +1004,7 @@ export function ProgressPage({
           orgSlug={orgSlug}
           periodLabel={label}
           snapshot={snapshot}
+          suppliers={visibleSuppliers}
           visible={visible}
           visibleBrands={visibleBrands}
         />
@@ -706,12 +1012,15 @@ export function ProgressPage({
       {!(snapshot.isAdmin || editing) &&
         snapshot.rows.map((row) => (
           <SellerCard
+            brandMeasuresSelected={snapshot.brandMeasuresSelected}
             brands={visibleBrands}
             configuredBrands={brands}
             key={`${snapshot.month}:${row.sellerId}`}
             orgSlug={orgSlug}
             row={row}
             snapshot={snapshot}
+            supplierMeasuresSelected={snapshot.supplierMeasuresSelected}
+            suppliers={visibleSuppliers}
             visible={visible}
           />
         ))}

@@ -30,6 +30,11 @@ import {
   resolveRange,
 } from "./periods";
 import { canUseReports, shouldScopeReportRows } from "./scope";
+import {
+  addSellerGoalMeasures,
+  hasSellerGoals,
+  validateSellerGoalSpec,
+} from "./seller-goal-measures";
 
 export type ReportColumn = {
   key: string;
@@ -174,9 +179,20 @@ export function availableDatasets(access: ReportAccess): Dataset[] {
     access.sellerReportsEnabled,
     access.isSeller === true
   )
-    ? datasetsFor(permissions, access.isManager && !access.isSeller).filter(
-        (dataset) => !access.isSeller || dataset.sellerScoped
-      )
+    ? datasetsFor(permissions, access.isManager && !access.isSeller)
+        .filter((dataset) => !access.isSeller || dataset.sellerScoped)
+        .map((dataset) => ({
+          ...dataset,
+          measures: access.isSeller
+            ? dataset.measures
+            : dataset.measures.filter(
+                (measure) =>
+                  !(
+                    measure.key.startsWith("meta_") ||
+                    measure.key.startsWith("cumplimiento_")
+                  )
+              ),
+        }))
     : [];
 }
 
@@ -256,7 +272,9 @@ function measureColumns(dataset: Dataset, spec: ReportSpec): ReportColumn[] {
       key: m.key,
       label: m.label,
       format: m.format,
-      additive: m.agg.kind === "sum" || m.agg.kind === "count",
+      additive:
+        m.format !== "percent" &&
+        (m.agg.kind === "sum" || m.agg.kind === "count"),
     }));
 }
 
@@ -264,6 +282,29 @@ function measureColumns(dataset: Dataset, spec: ReportSpec): ReportColumn[] {
  * Valida el pedido contra lo que este usuario puede ver: la fuente y las
  * métricas (un vendedor no ve datos generales de la empresa).
  */
+function validateGoalReportSpec(spec: ReportSpec, isSeller: boolean) {
+  if (hasSellerGoals(spec) && spec.groupBy === "fecha") {
+    spec.grain = "mes";
+  }
+  if (hasSellerGoals(spec)) {
+    spec.limit = null;
+    if (
+      spec.sort &&
+      (spec.sort.by.startsWith("meta_") ||
+        spec.sort.by.startsWith("cumplimiento_"))
+    ) {
+      spec.sort = { by: "label", dir: "asc" };
+    }
+  }
+  try {
+    validateSellerGoalSpec(spec, isSeller);
+  } catch (error) {
+    throw new ReportError(
+      error instanceof Error ? error.message : "Medida inválida."
+    );
+  }
+}
+
 export function checkedSpec(access: ReportAccess, input: Partial<ReportSpec>) {
   const spec = sanitizeSpec(input);
   if (!spec) {
@@ -277,17 +318,101 @@ export function checkedSpec(access: ReportAccess, input: Partial<ReportSpec>) {
   }
   const allowed = new Set(dataset.measures.map((m) => m.key));
   const measures = spec.measures.filter((m) => allowed.has(m));
+  const validated = {
+    ...spec,
+    measures: measures.length ? measures : dataset.defaultMeasures,
+    sort:
+      spec.sort && spec.sort.by !== "label" && !allowed.has(spec.sort.by)
+        ? null
+        : spec.sort,
+  };
+  validateGoalReportSpec(validated, access.isSeller === true);
   return {
-    spec: {
-      ...spec,
-      measures: measures.length ? measures : dataset.defaultMeasures,
-      sort:
-        spec.sort && spec.sort.by !== "label" && !allowed.has(spec.sort.by)
-          ? null
-          : spec.sort,
-    },
+    spec: validated,
     dataset,
   };
+}
+
+function aggregateWithGoalActuals(
+  rows: FactRow[],
+  dataset: Dataset,
+  spec: ReportSpec
+) {
+  let actualForGoals: string[] = [];
+  if (hasSellerGoals(spec)) {
+    actualForGoals =
+      spec.dataset === "ventas"
+        ? ["facturacion"]
+        : ["__goal_units_actual", "kilos", "importe"];
+  }
+  const aggSpec = {
+    ...spec,
+    measures: [...new Set([...spec.measures, ...actualForGoals])],
+  };
+  const aggregateDataset =
+    hasSellerGoals(spec) && spec.dataset === "ventas_productos"
+      ? {
+          ...dataset,
+          measures: [
+            ...dataset.measures,
+            {
+              key: "__goal_units_actual",
+              label: "Unidades de la meta",
+              format: "number" as const,
+              agg: { kind: "sum" as const, field: "__goal_units_actual" },
+            },
+          ],
+        }
+      : dataset;
+  return aggregate(rows, aggregateDataset, aggSpec);
+}
+
+function omitGoalComparison(
+  comparison: ReturnType<typeof compareWith>,
+  spec: ReportSpec
+) {
+  if (!hasSellerGoals(spec)) {
+    return;
+  }
+  for (const key of spec.measures.filter(
+    (measure) =>
+      measure.startsWith("meta_") || measure.startsWith("cumplimiento_")
+  )) {
+    if (comparison.previousTotals) {
+      delete comparison.previousTotals[key];
+    }
+    for (const row of Object.values(comparison.previousByKey ?? {})) {
+      delete row[key];
+    }
+  }
+}
+
+function loadReportPeriods(
+  read: ReturnType<typeof createDatasetReader>,
+  dataset: Dataset,
+  spec: ReportSpec,
+  periods: { today: string; range: DateRange | null; prev: DateRange | null }
+) {
+  const { today, range, prev } = periods;
+  return Promise.all([
+    read(dataset.id, range ?? { from: today, to: today }, spec.measures),
+    prev ? read(dataset.id, prev, spec.measures) : Promise.resolve(null),
+  ]).catch((error: unknown) => {
+    console.error(`Reportes: no se pudo leer ${dataset.id}`, error);
+    throw new ReportError(
+      `No pude leer ${dataset.label.toLowerCase()}: ${error instanceof Error ? error.message : "error de la base"}`
+    );
+  });
+}
+
+function resultNotes(current: LoadResult, scoped: boolean, spec: ReportSpec) {
+  const notes = reportNotes(current, scoped);
+  if (hasSellerGoals(spec)) {
+    notes.push(
+      "Se suma la meta mensual completa de cada mes incluido, incluso si el período contiene días parciales. El cumplimiento usa el total del informe (fecha de venta y criterio de importe del reporte), que puede diferir de Mi progreso."
+    );
+  }
+  return notes;
 }
 
 /** Corre un reporte con los permisos y la cartera del usuario. */
@@ -321,14 +446,10 @@ export async function runReport(
 
   const range = dataset.dated ? resolveRange(spec, today) : null;
   const prev = range && spec.compare ? previousRange(range, spec.period) : null;
-  const [current, previous] = await Promise.all([
-    read(dataset.id, range ?? { from: today, to: today }, spec.measures),
-    prev ? read(dataset.id, prev, spec.measures) : Promise.resolve(null),
-  ]).catch((error: unknown) => {
-    console.error(`Reportes: no se pudo leer ${dataset.id}`, error);
-    throw new ReportError(
-      `No pude leer ${dataset.label.toLowerCase()}: ${error instanceof Error ? error.message : "error de la base"}`
-    );
+  const [current, previous] = await loadReportPeriods(read, dataset, spec, {
+    today,
+    range,
+    prev,
   });
 
   const { data: settingsRow, error: settingsError } = await createAdminClient()
@@ -346,7 +467,18 @@ export async function runReport(
   const visibleRows = excludeReportRows(current.rows, exclusions);
 
   const filtered = applyFilters(visibleRows, spec.filters, dataset, spec.grain);
-  const result = aggregate(filtered, dataset, spec);
+  let result = aggregateWithGoalActuals(filtered, dataset, spec);
+  if (hasSellerGoals(spec) && range) {
+    result = await addSellerGoalMeasures({
+      result,
+      spec,
+      range,
+      organizationId: access.organizationId,
+      userId: access.userId,
+    });
+  }
+  const comparison = compareWith(previous, dataset, spec, exclusions);
+  omitGoalComparison(comparison, spec);
 
   return {
     spec,
@@ -362,11 +494,11 @@ export async function runReport(
     measures: measureColumns(dataset, spec),
     rows: result.rows,
     totals: result.totals,
-    ...compareWith(previous, dataset, spec, exclusions),
+    ...comparison,
     series: result.series,
     groupCount: result.groupCount,
     factCount: filtered.length,
     filterOptions: filterOptions(visibleRows, dataset),
-    notes: reportNotes(current, scoped),
+    notes: resultNotes(current, scoped, spec),
   };
 }

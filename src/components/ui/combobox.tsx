@@ -32,6 +32,7 @@ type ComboboxProps = {
 	options: ComboboxOption[];
 	value?: string;
 	onChange: (value: string) => void;
+	id?: string;
 	placeholder?: string;
 	searchPlaceholder?: string;
 	emptyText?: string;
@@ -42,6 +43,7 @@ export function Combobox({
 	options,
 	value,
 	onChange,
+	id,
 	placeholder = "Select option...",
 	searchPlaceholder = "Search...",
 	emptyText = "No results found.",
@@ -55,6 +57,8 @@ export function Combobox({
 		<Popover onOpenChange={setOpen} open={open}>
 			<PopoverTrigger asChild>
 				<Button
+					id={id}
+					type="button"
 					aria-expanded={open}
 					className={cn("w-[200px] justify-between", className)}
 					role="combobox"

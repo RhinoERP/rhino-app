@@ -1,7 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { KpiValues, ProgressWidget } from "./progress";
+import type {
+  KpiValues,
+  ProductGoalMeasure,
+  ProductGoalValues,
+  ProgressWidget,
+} from "./progress";
+import type { SellerProgressSnapshot } from "./progress.service";
 import {
   saveSellerProgressGoal,
   saveSellerProgressLayout,
@@ -13,6 +19,8 @@ export async function saveProgressGoalAction(input: {
   month: string;
   targets: KpiValues;
   brandTargets?: Record<string, number>;
+  brandGoals?: Record<string, ProductGoalValues>;
+  supplierGoals?: Record<string, ProductGoalValues>;
 }): Promise<{ ok: boolean; error?: string }> {
   try {
     await saveSellerProgressGoal(input);
@@ -31,6 +39,11 @@ export async function saveProgressLayoutAction(input: {
   orgSlug: string;
   hiddenKpis: ProgressWidget[];
   brands: string[];
+  suppliers?: string[];
+  suppliersHidden?: boolean;
+  brandMeasures?: Record<string, ProductGoalMeasure>;
+  supplierMeasures?: Record<string, ProductGoalMeasure>;
+  primary?: SellerProgressSnapshot["primary"];
 }): Promise<{ ok: boolean; error?: string }> {
   try {
     await saveSellerProgressLayout(input);

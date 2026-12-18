@@ -29,4 +29,21 @@ describe("tarjeta de facturación móvil", () => {
     expect(html).toContain("Todavía no tenés una meta");
     expect(html).not.toContain('role="progressbar"');
   });
+
+  it("muestra el KPI general elegido sin formatearlo como dinero", () => {
+    const html = renderToStaticMarkup(
+      <SellerBillingProgressCard
+        progress={{
+          ...progress,
+          measure: "sellingSites",
+          label: "Puntos de venta con venta",
+          actual: 4,
+          target: 8,
+        }}
+      />
+    );
+    expect(html).toContain("Puntos de venta con venta");
+    expect(html).toContain('aria-label="50% de la meta');
+    expect(html).not.toContain("ARS");
+  });
 });

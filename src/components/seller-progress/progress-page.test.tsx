@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { formatAmountInput, parseAmountInput } from "@/lib/amounts";
 import { emptyKpis } from "@/modules/seller-progress/progress";
 import type { SellerProgressSnapshot } from "@/modules/seller-progress/progress.service";
-import { ProgressPage, SellerCard, TeamBrandSummary } from "./progress-page";
+import {
+  PRIMARY_KPI_OPTIONS,
+  ProgressPage,
+  SellerCard,
+  TeamBrandSummary,
+} from "./progress-page";
 
 vi.mock("@/modules/seller-progress/progress.actions", () => ({
   saveProgressGoalAction: vi.fn(),
@@ -19,6 +24,12 @@ const snapshot: SellerProgressSnapshot = {
   hiddenKpis: [],
   brands: ["Sol"],
   brandOptions: ["Sol"],
+  suppliers: [],
+  supplierOptions: [],
+  suppliersHidden: false,
+  brandMeasuresSelected: { Sol: "units" },
+  supplierMeasuresSelected: {},
+  primary: { kind: "kpi", ref: "", measure: "billing" },
   rows: [
     {
       sellerId: "seller-1",
@@ -33,11 +44,26 @@ const snapshot: SellerProgressSnapshot = {
       brands: { Sol: 100 },
       brandUnits: { Sol: 2 },
       brandTargets: { Sol: 150 },
+      brandMeasures: { Sol: { units: 2, kilos: 0, billing: 100 } },
+      brandGoals: { Sol: { units: 3, kilos: 0, billing: 150 } },
+      supplierMeasures: {},
+      supplierGoals: {},
     },
   ],
 };
 
 describe("KPI de progreso", () => {
+  it("ofrece únicamente indicadores generales para la meta principal de la PWA", () => {
+    expect(PRIMARY_KPI_OPTIONS).toHaveLength(9);
+    expect(PRIMARY_KPI_OPTIONS.map((option) => option.value)).toContain(
+      "billing"
+    );
+    expect(
+      PRIMARY_KPI_OPTIONS.some((option) =>
+        ["brand", "supplier"].includes(option.value)
+      )
+    ).toBe(false);
+  });
   it("reutiliza el formato local para objetivos vacíos, miles y decimales", () => {
     expect(formatAmountInput("")).toBe("");
     expect(formatAmountInput("0")).toBe("0");
@@ -64,7 +90,8 @@ describe("KPI de progreso", () => {
     expect(html).toContain("Venta x marca · Sol");
     expect(html).not.toContain("Visualización de venta por marcas");
     expect(html).toContain("Venta x marca · Sol:");
-    expect(html).toContain("2 u.");
+    expect(html).toContain("Unidades");
+    expect(html).toContain("Facturación");
     expect(html).toContain('type="date"');
     expect(html).toContain("Elegí a quién cargar objetivos");
     expect(html).toContain("Seleccionar persona");
@@ -115,7 +142,7 @@ describe("KPI de progreso", () => {
   it.each([
     true,
     false,
-  ])("la tarjeta de marca muestra sólo unidades (admin: %s)", (isAdmin) => {
+  ])("la tarjeta de marca muestra la medida seleccionada (admin: %s)", (isAdmin) => {
     const html = renderToStaticMarkup(
       <SellerCard
         brands={["Sol"]}
@@ -123,26 +150,55 @@ describe("KPI de progreso", () => {
         orgSlug="acme"
         row={snapshot.rows[0]}
         snapshot={{ ...snapshot, isAdmin }}
+        suppliers={[]}
         visible={[]}
       />
     );
     expect(html).toContain("Venta x marca · Sol");
-    expect(html).toContain("2 u.");
-    for (const hidden of ["100", "150", "ARS", "$", "Meta"]) {
-      expect(html).not.toContain(hidden);
-    }
+    expect(html).toContain("Unidades");
+    expect(html).not.toContain("KG/LT");
+    expect(html).not.toContain("Facturación");
+    expect(html).toContain("Meta");
     expect(snapshot.rows[0].brandTargets).toEqual({ Sol: 150 });
   });
 
-  it("el total del equipo sólo muestra unidades, sin depender de los importes ni metas almacenados", () => {
+  it("el total del equipo muestra la medida elegida y conserva las otras metas", () => {
     const summary = renderToStaticMarkup(
       <TeamBrandSummary brand="Sol" rows={snapshot.rows} />
     );
-    expect(summary).toContain("2 u.");
-    for (const hidden of ["ARS", "150", "meta", "$"]) {
-      expect(summary).not.toContain(hidden);
-    }
+    expect(summary).toContain("Unidades");
+    expect(summary).not.toContain("KG/LT");
+    expect(summary).not.toContain("Facturación");
+    expect(summary).toContain("meta");
     expect(snapshot.rows[0].brands).toEqual({ Sol: 100 });
     expect(snapshot.rows[0].brandTargets).toEqual({ Sol: 150 });
+  });
+
+  it("cada marca y proveedor muestra únicamente su medida configurada", () => {
+    const html = renderToStaticMarkup(
+      <SellerCard
+        brandMeasuresSelected={{ Sol: "billing" }}
+        brands={["Sol"]}
+        configuredBrands={["Sol"]}
+        orgSlug="acme"
+        row={{
+          ...snapshot.rows[0],
+          supplierMeasures: {
+            "supplier-1": { units: 5, kilos: 2.5, billing: 300 },
+          },
+          supplierGoals: { "supplier-1": { units: 8, kilos: 5, billing: 600 } },
+        }}
+        snapshot={{ ...snapshot, isAdmin: false }}
+        supplierMeasuresSelected={{ "supplier-1": "kilos" }}
+        suppliers={[{ id: "supplier-1", name: "Distribuidora Norte" }]}
+        visible={[]}
+      />
+    );
+    expect(html).toContain("Venta x marca · Sol");
+    expect(html).toContain("Venta x proveedor · Distribuidora Norte");
+    expect(html).toContain("Facturación");
+    expect(html).toContain("KG/LT");
+    expect(html).toContain("$");
+    expect(html).toContain("2,5");
   });
 });
