@@ -51,6 +51,10 @@ next-env.d.ts
 !/docs/
 !/docs/whatsapp-agent.md
 !/docs/whatsapp-deploy.md
+# Los manuales originales contienen credenciales y no se versionan.
+/Instructivo_Sell_Out_Stock_MoetH.pdf
+/Manual de Integracion Molinos.pdf
+/Manual de integracion PERNOD RICARD.pdf
 
 #pmpm-workspace
 pnpm-workspace.yaml

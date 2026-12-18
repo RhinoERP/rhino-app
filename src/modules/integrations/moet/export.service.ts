@@ -1,11 +1,15 @@
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import {
+  assertBrandReferences,
+  configuredBrand,
+} from "@/modules/integrations/brand-settings";
 import { assertExportWindow } from "@/modules/integrations/export-window";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import type { Database } from "@/types/supabase";
 import { bottles, chessPrice, csvForMoet, type MoetKind } from "./csv";
 
-const configSchema = z.object({
+export const configSchema = z.object({
   orgSlug: z.string().min(1),
   distributorCode: z.string().min(1).max(10),
   supplierId: z.string().uuid(),
@@ -44,21 +48,9 @@ type ExportCustomer = Database["public"]["Tables"]["customers"]["Row"] & {
   rubro?: string | null;
 };
 
-function configFor(orgSlug: string): Config {
-  const raw = process.env.MOET_EXPORT_CONFIG;
-  if (!raw) {
-    throw new Error("Falta configurar MOET_EXPORT_CONFIG");
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new Error("MOET_EXPORT_CONFIG no es JSON válido");
-  }
-  const config = configSchema.parse(parsed);
-  if (config.orgSlug !== orgSlug) {
-    throw new Error("Moët no está configurado para esta organización");
-  }
+async function configFor(orgSlug: string): Promise<Config> {
+  const config = configSchema.parse(await configuredBrand(orgSlug, "MOET"));
+  await assertBrandReferences(orgSlug, "MOET", config);
   const codes = Object.values(config.sellers).map((seller) => seller.code);
   if (new Set(codes).size !== codes.length) {
     throw new Error("Códigos de vendedor duplicados");
@@ -170,7 +162,7 @@ export async function buildMoetExport(
   kind: MoetKind,
   date: string
 ): Promise<ExportFile> {
-  const config = configFor(orgSlug);
+  const config = await configFor(orgSlug);
   const { compact, period } = dateParts(date);
   // Un SO mensual o un cierre de stock no deben incluir parte del mes anterior al inicio.
   assertExportWindow("MOET", kind === "VE" ? date : `${date.slice(0, 7)}-01`);

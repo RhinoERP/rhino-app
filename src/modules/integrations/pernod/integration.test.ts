@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAdminClient } from "@/lib/supabase/admin-client";
+import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
+import { configuredBrand } from "../brand-settings";
 import { assertExportWindow } from "../export-window";
 import { uploadSigEtl } from "../molinos/api";
-import { sigEtlConfig } from "../molinos/config";
 import {
   buildSigEtlExport,
   type ExportContext,
@@ -13,13 +14,17 @@ import { fixedFile, weekRange } from "../molinos/format";
 vi.mock("@/lib/supabase/admin-client", () => ({
   createAdminClient: vi.fn(),
 }));
+vi.mock("@/modules/organizations/service/organizations.service", () => ({
+  getOrganizationBySlug: vi.fn(),
+}));
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   process.env.PERNOD_TEST_TOKEN = undefined;
   process.env.PERNOD_EXPORT_START_DATE = undefined;
-  process.env.PERNOD_EXPORT_CONFIG = undefined;
+  process.env.PERNOD_DISTRIBUTOR_CODE = undefined;
+  process.env.PERNOD_ORG_SLUG = undefined;
   process.env.PERNOD_PRODUCTION_ENABLED = undefined;
   process.env.PERNOD_PRODUCTION_TOKEN = undefined;
   process.env.MOLINOS_TEST_TOKEN = undefined;
@@ -39,8 +44,36 @@ describe("Pernod Ricard", () => {
     ).not.toThrow();
   });
 
-  it("no usa por accidente la configuración de Molinos", () => {
-    expect(() => sigEtlConfig("org", "PERNOD")).toThrow("PERNOD_EXPORT_CONFIG");
+  it("consulta el borrador de Pernod sin usar el de Molinos", async () => {
+    process.env.PERNOD_DISTRIBUTOR_CODE = "DIST";
+    process.env.PERNOD_ORG_SLUG = "org";
+    vi.mocked(getOrganizationBySlug).mockResolvedValue({
+      id: "org-id",
+    } as never);
+    const query = {
+      select: vi.fn(),
+      eq: vi.fn(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+    };
+    query.select.mockReturnValue(query);
+    query.eq.mockReturnValue(query);
+    const from = vi.fn().mockReturnValue(query);
+    vi.mocked(createAdminClient).mockReturnValue({ from } as never);
+    await expect(configuredBrand("org", "PERNOD")).rejects.toThrow(
+      "Configurá PERNOD"
+    );
+    expect(query.eq).toHaveBeenCalledWith("provider", "PERNOD");
+    expect(query.eq).toHaveBeenCalledWith("organization_id", "org-id");
+    expect(from).toHaveBeenCalledWith("brand_export_settings");
+  });
+
+  it("no exporta la organización equivocada con el mismo código global", async () => {
+    process.env.PERNOD_ORG_SLUG = "otra-org";
+    process.env.PERNOD_DISTRIBUTOR_CODE = "DIST";
+    await expect(configuredBrand("org", "PERNOD")).rejects.toThrow(
+      "PERNOD_ORG_SLUG"
+    );
+    expect(createAdminClient).not.toHaveBeenCalled();
   });
 
   it("bloquea un acumulado parcial antes de consultar la base", async () => {

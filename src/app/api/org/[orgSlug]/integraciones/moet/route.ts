@@ -4,6 +4,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { requireAuthResponse } from "@/lib/supabase/auth";
 import { chessCsvBytes, type MoetKind } from "@/modules/integrations/moet/csv";
 import { buildMoetExport } from "@/modules/integrations/moet/export.service";
+import { moetFtpPort } from "@/modules/integrations/moet/ftp-port";
 import { guardOrganizationPermissionAccess } from "@/modules/organizations/service/module-access.service";
 
 export const runtime = "nodejs";
@@ -65,6 +66,15 @@ export async function POST(request: NextRequest, context: Context) {
       { status: 403 }
     );
   }
+  if (process.env.MOET_FTP_SEND_ENABLED !== "true") {
+    return NextResponse.json(
+      {
+        error:
+          "Envío Moët deshabilitado: confirmar protocolo FTP/FTPS y alcance del depósito antes de activar MOET_FTP_SEND_ENABLED",
+      },
+      { status: 400 }
+    );
+  }
   try {
     const { kind, date } = input(request);
     const file = await buildMoetExport(orgSlug, kind, date);
@@ -78,13 +88,14 @@ export async function POST(request: NextRequest, context: Context) {
     if (!directory) {
       throw new Error("Falta configurar la carpeta FTP de Moët");
     }
+    const port = moetFtpPort(process.env.MOET_FTP_PORT);
     const secure = process.env.MOET_FTP_TLS !== "false";
     if (!secure && process.env.MOET_FTP_ALLOW_INSECURE !== "true") {
       throw new Error("FTP sin TLS requiere autorización explícita");
     }
     const client = new Client(30_000);
     try {
-      await client.access({ host, user, password, secure });
+      await client.access({ host, port, user, password, secure });
       await client.cd(directory);
       await client.uploadFrom(
         Readable.from([chessCsvBytes(file.content)]),

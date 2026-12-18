@@ -7,25 +7,20 @@ Cada renglón usa UTF-8, ancho en **bytes** y CRLF; los negativos llevan el
 signo en el primer carácter del campo numérico. Los nombres de archivo usan
 semana ISO 8601 y hora argentina.
 
-Aplicar las migraciones `20261210000000_moet_customer_fields.sql` y
-`20261210020000_pernod_no_purchase_events.sql`. Configurar solo en el servidor:
+Aplicar las migraciones `20261210000000_moet_customer_fields.sql`,
+`20261210020000_pernod_no_purchase_events.sql` y
+`20261217000000_brand_export_settings.sql`. Configurar solo en el servidor:
 
 ```text
 PERNOD_EXPORT_START_DATE=AAAA-MM-DD
-PERNOD_EXPORT_CONFIG='{"orgSlug":"mi-organizacion","distributorCode":"CODIGO_REAL",
-  "branch":"0001","supplierId":"uuid-proveedor-pernod",
-  "warehouseIds":["uuid-deposito"],
-  "products":{"uuid-producto":{"code":"SKU","ean":"7791234567890",
-    "unitsPerItem":6,"internalTaxPerUnit":0}},
-  "sellers":{"uuid-usuario":{"code":"V01","name":"Apellido Nombre"}},
-  "clusters":{"ALMACEN":"01"},
-  "returnReasons":{"SIN_MOTIVO":"008","Devolución parcial":"004"},
-  "consumer":{"code":"CF","name":"Consumidor Final","cluster":"01",
-    "cuit":"","address":"","city":"","province":"","postalCode":""}}'
+PERNOD_ORG_SLUG=mi-organizacion
+PERNOD_DISTRIBUTOR_CODE=CODIGO_ASIGNADO_POR_PERNOD
 PERNOD_TEST_TOKEN=token_entorno_develop
 ```
 
-Los UUID y códigos son ilustrativos, **no valores reales**. `unitsPerItem` es
+El resto de la configuración se completa por organización desde la pantalla,
+sin JSON manual. Los SKU, EAN y unidades de Rhinos son referencias que deben
+confirmarse con Pernod antes de exportar. `unitsPerItem` es
 el multiplicador a unidad mínima y `internalTaxPerUnit` el impuesto interno
 por unidad mínima, en pesos; validar sus valores con Pernod antes de enviar.
 También hay que configurar canales, motivos de devolución, EAN13, vendedores,

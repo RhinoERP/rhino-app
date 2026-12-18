@@ -1,3 +1,4 @@
+import { BrandSettingsPanel } from "@/components/integrations/brand-settings-panel";
 import { ExportWindowNotice } from "@/components/integrations/export-window-notice";
 import { MolinosExportPanel } from "@/components/integrations/molinos-export-panel";
 
@@ -15,6 +16,7 @@ export default async function MolinosPage({
         Cada reenvío reemplaza la información completa de esa semana y sucursal.
       </p>
       <ExportWindowNotice />
+      <BrandSettingsPanel orgSlug={orgSlug} provider="MOLINOS" />
       <MolinosExportPanel orgSlug={orgSlug} />
     </section>
   );

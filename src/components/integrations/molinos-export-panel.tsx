@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -48,6 +48,15 @@ export function MolinosExportPanel({
   const [savingVisit, setSavingVisit] = useState(false);
   const [productionConfirmed, setProductionConfirmed] = useState(false);
   const [downloadedFor, setDownloadedFor] = useState("");
+  useEffect(() => {
+    const invalidate = () => {
+      setDownloadedFor("");
+      setProductionConfirmed(false);
+      setFileFeedback(null);
+    };
+    window.addEventListener("brand-settings-saved", invalidate);
+    return () => window.removeEventListener("brand-settings-saved", invalidate);
+  }, []);
   const base = `/api/org/${encodeURIComponent(orgSlug)}/integraciones/${provider}`;
   const url = `${base}?kind=${kind}&date=${date}`;
   const selection = `${kind}:${date}`;

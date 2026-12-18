@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -34,6 +34,15 @@ export function MoetExportPanel({ orgSlug }: { orgSlug: string }) {
   const [busy, setBusy] = useState<"download" | "upload" | null>(null);
   const [downloadedFor, setDownloadedFor] = useState("");
   const [reviewed, setReviewed] = useState(false);
+  useEffect(() => {
+    const invalidate = () => {
+      setDownloadedFor("");
+      setReviewed(false);
+      setFeedback(null);
+    };
+    window.addEventListener("brand-settings-saved", invalidate);
+    return () => window.removeEventListener("brand-settings-saved", invalidate);
+  }, []);
   const selection = `${kind}:${date}`;
   const previewReady = downloadedFor === selection;
   const url = `/api/org/${encodeURIComponent(orgSlug)}/integraciones/moet?kind=${kind}&date=${date}`;

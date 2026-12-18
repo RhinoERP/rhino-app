@@ -1,3 +1,4 @@
+import { BrandSettingsPanel } from "@/components/integrations/brand-settings-panel";
 import { ExportWindowNotice } from "@/components/integrations/export-window-notice";
 import { MoetExportPanel } from "@/components/integrations/moet-export-panel";
 
@@ -16,6 +17,7 @@ export default async function MoetPage({
         elegida; el stock corresponde al cierre del mes de esa fecha.
       </p>
       <ExportWindowNotice />
+      <BrandSettingsPanel orgSlug={orgSlug} provider="MOET" />
       <MoetExportPanel orgSlug={orgSlug} />
     </section>
   );

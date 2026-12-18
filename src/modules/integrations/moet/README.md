@@ -1,6 +1,7 @@
 # Exportación Moët
 
-Aplicar la migración `20261210000000_moet_customer_fields.sql` antes de habilitar el conector.
+Aplicar las migraciones `20261210000000_moet_customer_fields.sql` y
+`20261217000000_brand_export_settings.sql` antes de habilitar el conector.
 Configurar `MOET_EXPORT_START_DATE=AAAA-MM-DD` con la fecha de inicio autorizada
 por el cliente. Sin esa fecha válida, **ni GET ni POST generan archivos**. SO y
 ST solo se admiten si el primer día del mes informado es igual o posterior a
@@ -8,32 +9,27 @@ esa fecha; VE exige fecha de archivo posterior. No reconstruir meses anteriores
 ni usar un acumulado de un mes que comenzó antes del inicio.
 La restricción aplica a descargas y envíos de esta integración, no a las
 vistas internas de Rhinos.
-La configuración es exclusiva de la organización indicada y se guarda **en el servidor**:
+Configurar `MOET_ORG_SLUG` (slug de `/org/<slug>`) y `MOET_DISTRIBUTOR_CODE`
+en el servidor; el código solo se usa para esa organización. En la pantalla de configuración
+seleccionar el proveedor de Rhinos y completar MATERIAL y botellas por unidad
+vendida para cada producto, los códigos de vendedores y los datos de consumidor
+final acordados con Moët. Rhinos precarga los productos y usuarios; no equiparar
+automáticamente el SKU con MATERIAL. El borrador se guarda en una tabla privada,
+por organización y marca; una configuración incompleta impide descargar y enviar.
 
-```json
-MOET_EXPORT_CONFIG='{
-  "orgSlug": "mi-organizacion",
-  "distributorCode": "CODIGO_MHA",
-  "supplierId": "uuid-del-proveedor",
-  "products": {
-    "uuid-del-producto": {"material": "COD_MHA", "bottlesPerUnit": 6}
-  },
-  "sellers": {
-    "uuid-del-usuario-vendedor": {"code": "V001", "name": "Apellido Nombre"}
-  },
-  "consumer": {
-    "code": "CF", "name": "Consumidor Final", "address": "Direccion acordada",
-    "postalCode": "C1000AAA", "city": "CABA", "province": "Buenos Aires",
-    "cuit": "CUIT_acordado"
-  }
-}'
-```
-
-Configurar `MOET_FTP_HOST` (sin ruta), `MOET_FTP_USER`, `MOET_FTP_PASSWORD` y
-`MOET_FTP_DIRECTORY` (la carpeta del distribuidor; usar `.` si el usuario ya
-ingresa en esa carpeta). Por defecto se usa **FTPS explícito**. Solo si el servidor
-no lo soporta, `MOET_FTP_TLS=false` y `MOET_FTP_ALLOW_INSECURE=true` habilitan
-FTP sin cifrar de manera consciente. Pedir credenciales nuevas; no usar las del PDF.
+Configurar `MOET_FTP_HOST` (sin ruta), `MOET_FTP_PORT` (21 por defecto),
+`MOET_FTP_USER`, `MOET_FTP_PASSWORD` y `MOET_FTP_DIRECTORY` (la carpeta
+remota del distribuidor; usar `.` solo si el usuario ya ingresa en ella).
+Por defecto se usa **FTPS explícito**. Solo si el servidor no lo soporta,
+`MOET_FTP_TLS=false` y `MOET_FTP_ALLOW_INSECURE=true` habilitan FTP sin cifrar
+de manera consciente. El puerto 2222 de Chess **no demuestra el protocolo**:
+confirmar si es FTP, FTPS o SFTP antes de probarlo. Este conector no soporta
+SFTP; en ese caso se necesita implementar un cliente SSH/SFTP. Pedir
+credenciales nuevas; no usar las del PDF.
+El envío queda bloqueado mientras `MOET_FTP_SEND_ENABLED` no sea `true`:
+confirmar primero el protocolo y el alcance del depósito. Chess selecciona
+«Casa Central», pero hoy el exportador de Rhinos incluye ventas y stock de
+**toda** la organización; si hay más depósitos, filtrar antes de activar envíos.
 
 En `/org/<slug>/configuracion/moet` un administrador puede descargar cada CSV y
 enviar cada archivo por separado. También están disponibles `GET` (descarga) y

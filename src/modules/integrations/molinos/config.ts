@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  assertBrandReferences,
+  configuredBrand,
+} from "@/modules/integrations/brand-settings";
 
 const product = z.object({
   code: z.string().min(1).max(15),
@@ -8,7 +12,7 @@ const product = z.object({
   internalTaxPerUnit: z.number().min(0),
 });
 
-const schema = z.object({
+export const schema = z.object({
   orgSlug: z.string().min(1),
   distributorCode: z.string().min(1).max(15),
   branch: z.string().regex(/^\d{4}$/),
@@ -39,41 +43,25 @@ const schema = z.object({
 export type MolinosConfig = z.infer<typeof schema>;
 export type SigEtlProvider = "MOLINOS" | "PERNOD";
 
-export function sigEtlConfig(
+export async function storedSigEtlConfig(
   orgSlug: string,
   provider: SigEtlProvider
-): MolinosConfig {
-  const raw = process.env[`${provider}_EXPORT_CONFIG`];
-  if (!raw) {
-    throw new Error(`Falta ${provider}_EXPORT_CONFIG`);
-  }
-  let data: unknown;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    throw new Error(`${provider}_EXPORT_CONFIG no es JSON válido`);
-  }
-  const config = schema.parse(data);
-  if (config.orgSlug !== orgSlug) {
-    throw new Error(`${provider} no está configurado para esta organización`);
-  }
+): Promise<MolinosConfig> {
+  const config = schema.parse(await configuredBrand(orgSlug, provider));
+  await assertBrandReferences(orgSlug, provider, config);
   const codes = Object.values(config.sellers).map((seller) => seller.code);
   if (new Set(codes).size !== codes.length) {
     throw new Error("Códigos de vendedor repetidos");
   }
-  const products = new Map<string, string>();
+  const byCode = new Map<string, string>();
   for (const mapping of Object.values(config.products)) {
-    const previousEan = products.get(mapping.code);
-    if (previousEan && previousEan !== mapping.ean) {
+    const previous = byCode.get(mapping.code);
+    if (previous && previous !== mapping.ean) {
       throw new Error(
         `Código de producto ${mapping.code} asociado a dos EAN diferentes`
       );
     }
-    products.set(mapping.code, mapping.ean);
+    byCode.set(mapping.code, mapping.ean);
   }
   return config;
-}
-
-export function molinosConfig(orgSlug: string): MolinosConfig {
-  return sigEtlConfig(orgSlug, "MOLINOS");
 }

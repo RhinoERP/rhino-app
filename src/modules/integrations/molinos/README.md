@@ -1,7 +1,8 @@
 # Integración Molinos / SIG ETL
 
-Aplicar `20261210000000_moet_customer_fields.sql` (campos compartidos de clientes)
-y `20261210010000_molinos_no_purchase_events.sql`. Configurar **en el servidor**,
+Aplicar `20261210000000_moet_customer_fields.sql` (campos compartidos de clientes),
+`20261210010000_molinos_no_purchase_events.sql` y
+`20261217000000_brand_export_settings.sql`. Configurar **en el servidor**,
 sin agregar claves al repositorio:
 
 `MOLINOS_EXPORT_START_DATE=AAAA-MM-DD` debe ser la fecha de puesta en marcha
@@ -13,27 +14,13 @@ reemplazarían semanas completas en SIG ETL.
 La restricción aplica a descargas y envíos de esta integración, no a las
 vistas internas de Rhinos.
 
-```json
-MOLINOS_EXPORT_CONFIG='{
-  "orgSlug":"mi-organizacion",
-  "distributorCode":"CODIGO_REAL",
-  "branch":"0001",
-  "supplierId":"uuid-proveedor-molinos",
-  "warehouseIds":["uuid-deposito-sucursal"],
-  "products":{
-    "uuid-producto":{"code":"SKU-DISTRIB","ean":"7791234567890","unitsPerItem":6,"internalTaxPerUnit":0}
-  },
-  "sellers":{"uuid-vendedor":{"code":"V01","name":"Apellido Nombre"}},
-  "clusters":{"ALMACEN":"01","DISTRIBUIDORA":"02","POS":"03"},
-  "returnReasons":{"SIN_MOTIVO":"008","Devolución parcial":"004"},
-  "consumer":{
-    "code":"CF","name":"Consumidor Final","cluster":"03",
-    "cuit":"","address":"","city":"","province":"","postalCode":""
-  }
-}'
-```
-
-Los UUID y valores son ejemplos, salvo el EAN13 ilustrativo. `unitsPerItem` es la
+Configurar `MOLINOS_ORG_SLUG` y `MOLINOS_DISTRIBUTOR_CODE` en el servidor
+(una organización por código en este despliegue). Seleccionar proveedor,
+sucursal, depósitos, productos, vendedores, canales, motivos de devolución y
+consumidor final desde la pantalla. Los SKU, EAN y unidades de Rhinos se
+muestran como referencias, no se envían sin confirmación. Los borradores se
+guardan por organización y marca en una tabla privada y no habilitan exportación
+hasta que todos los datos exigidos estén completos. `unitsPerItem` es la
 conversión a unidad mínima (por ejemplo, 6 para caja de 6). `internalTaxPerUnit`
 debe reflejar el impuesto interno en pesos por unidad mínima: no se calcula
 automáticamente desde la factura. Configurar `MOLINOS_TEST_TOKEN` para develop;

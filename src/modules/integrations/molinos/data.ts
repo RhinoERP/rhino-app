@@ -9,7 +9,7 @@ import type { Database } from "@/types/supabase";
 import {
   type MolinosConfig,
   type SigEtlProvider,
-  sigEtlConfig,
+  storedSigEtlConfig,
 } from "./config";
 import {
   fixedFile,
@@ -113,7 +113,7 @@ export async function loadContext(
   orgSlug: string,
   provider: SigEtlProvider = "MOLINOS"
 ): Promise<ExportContext> {
-  const config = sigEtlConfig(orgSlug, provider);
+  const config = await storedSigEtlConfig(orgSlug, provider);
   const org = await getOrganizationBySlug(orgSlug);
   if (!org) {
     throw new Error("Organización no encontrada");
