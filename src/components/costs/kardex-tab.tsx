@@ -29,7 +29,7 @@ import {
 import { dateTime, money, moneyCents, num, type Range } from "./costs-format";
 import { Tile } from "./costs-parts";
 
-function ProductPicker({
+export function ProductPicker({
   orgSlug,
   value,
   onPick,

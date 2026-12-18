@@ -35,6 +35,8 @@ export type CostsAccess = {
   orgName: string;
   userId: string;
   canManage: boolean;
+  /** Aprueba mermas pendientes (administrador). */
+  canApprove: boolean;
 };
 
 const VIEW = ["organization.admin", "inventory.manage", "columns.view_cost"];
@@ -61,6 +63,7 @@ export async function resolveCostsAccess(
     orgName: org.name,
     userId: String(layout.user?.sub ?? ""),
     canManage: perms.some((p) => MANAGE.includes(p)),
+    canApprove: perms.includes("organization.admin"),
   };
 }
 

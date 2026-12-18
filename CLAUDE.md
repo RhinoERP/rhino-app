@@ -200,9 +200,27 @@ vendedor, canal), Alertas y Configuración. Excel y PDF.
   lista vigente (solo ARS) pasa a ser el del Kardex; queda en
   `product_cost_updates`. Botón "Actualizar todos los costos ahora".
 - **Merma y ajustes** (pestaña): filas `ajuste` del Kardex (movimientos
-  MANUAL/ADJUSTMENT) valuadas al costo de ese momento; motivo agrupado desde el
-  texto libre (`shrinkageMotive`: vencido, rotura, faltante, inventario,
-  degustación, consumo interno, calidad/proveedor, otros).
+  MANUAL/ADJUSTMENT) valuadas al costo de ese momento. Migración
+  20261218020000: `shrinkage_motives` (por empresa, se cargan 8 de fábrica la
+  primera vez: vencido, rotura, faltante/robo restringido, inventario, merma
+  natural de peso, degustación, consumo interno, proveedor; cada uno normal o
+  evitable, restringido y monto propio), `shrinkage_records` (cada merma con
+  lote, motivo, valor al costo de lista, estado pendiente/aprobada/rechazada y
+  `stock_movement_id`) y `shrinkage_settings` (monto que pide aprobación,
+  0 = nunca; objetivo % de ventas, default 1; aviso WhatsApp).
+  - "Registrar merma" (`register-shrinkage-dialog.tsx`, también en la ficha
+    del producto): producto → lote (vencidos primero, sugiere "Vencido") →
+    cantidad (+ piezas si KG con piezas) → motivo de la lista → detalle.
+    Sale como OUTBOUND MANUAL con motivo "Merma · <motivo>: <detalle>".
+  - Aprobación (`approvalReason` en `shrinkage.ts`): el admin
+    (`organization.admin`) nunca queda pendiente; motivo restringido o valor
+    ≥ monto → pendiente, sin tocar stock, con aviso a dueños/admins por
+    campanita y WhatsApp (celular de IA Comercial, `deliverText`). Al aprobar
+    se aplica el movimiento.
+  - "Dar de baja vencidos": todos los lotes vencidos con stock, de una.
+  - Reporte: % sobre ventas contra objetivo, normal vs evitable, quién la
+    cargó, mes a mes, cantidad perdida. Lo viejo sin registro agrupa el motivo
+    del texto (`shrinkageMotive`). Motivos y montos en Configuración.
 - **Costo de reposición** (`replacementCost`): lo más nuevo entre la lista del
   proveedor y la última compra; si la lista la escribió el Kardex (último
   `product_cost_updates` = costo de lista), vale la última compra. Se ve en

@@ -5,8 +5,9 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { ShrinkageGroup } from "@/modules/costs/costs";
+import type { ShrinkageGroup, ShrinkageRow } from "@/modules/costs/costs";
 import type { CostsOverview } from "@/modules/costs/costs.actions";
+import { monthName } from "./closings-tab";
 import {
   downloadExcel,
   downloadPdf,
@@ -18,6 +19,13 @@ import { dateTime, money, num, type Range, share } from "./costs-format";
 import { Tile } from "./costs-parts";
 
 /* Merma y ajustes: lo que se perdió (o sobró) en plata, valuado al Kardex. */
+
+const kindName = (k: ShrinkageRow["kind"]) => {
+  if (k === "normal") {
+    return "Normal";
+  }
+  return k === "anormal" ? "Evitable" : "";
+};
 
 const exits = (n: number) => `${num(n)} ${n === 1 ? "salida" : "salidas"}`;
 
@@ -89,6 +97,12 @@ export function ShrinkageTab({
   const v = overview.shrinkage;
   const [showAll, setShowAll] = useState(false);
   const cogs = overview.margin.total.cost;
+  const sales = overview.margin.total.amount;
+  const target = overview.shrinkageTargetPct;
+  const ratio = sales > 0 ? v.totals.loss / sales : null;
+  const over = ratio !== null && target > 0 && ratio * 100 > target;
+  const avoidable = v.byKind.find((g) => g.key === "Evitable")?.loss ?? 0;
+  const months = v.byMonth.map((g) => ({ ...g, key: monthName(g.key) }));
   const rows = showAll ? v.rows : v.rows.slice(0, 50);
 
   const build = (): ExportDoc => ({
@@ -104,22 +118,37 @@ export function ShrinkageTab({
         "Sobre el costo de lo vendido",
         share(cogs > 0 ? v.totals.loss / cogs : null),
       ],
+      ["Sobre las ventas", `${share(ratio)} (objetivo ${num(target)}%)`],
+      ["Evitable", money(avoidable)],
     ],
     tables: [
       groupTable("Motivo", v.byMotive),
+      groupTable("Tipo", v.byKind),
+      groupTable("Usuario", v.byUser),
       groupTable("Producto", v.byProduct),
       groupTable("Depósito", v.byWarehouse),
       groupTable("Mes", v.byMonth),
       {
         name: "Detalle",
-        head: ["Fecha", "Producto", "Motivo", "Detalle", "Cantidad", "Importe"],
-        widths: [1.4, 2.6, 1.6, 2.6, 1, 1.2],
-        formats: { 4: NUM_FMT, 5: MONEY_FMT },
+        head: [
+          "Fecha",
+          "Producto",
+          "Motivo",
+          "Tipo",
+          "Detalle",
+          "Usuario",
+          "Cantidad",
+          "Importe",
+        ],
+        widths: [1.3, 2.4, 1.5, 0.9, 2.2, 1.3, 0.9, 1.1],
+        formats: { 6: NUM_FMT, 7: MONEY_FMT },
         rows: v.rows.map((r) => [
           dateTime(r.date),
           r.product,
           r.motive,
+          kindName(r.kind),
           r.detail ?? "",
+          r.user ?? "",
           r.qty,
           Math.round(r.value),
         ]),
@@ -130,9 +159,8 @@ export function ShrinkageTab({
   if (!v.rows.length) {
     return (
       <p className="rounded-xl border p-8 text-center text-muted-foreground text-sm">
-        No hubo ajustes manuales de stock en el período. Las mermas se cargan
-        desde la ficha del producto (Stock → movimiento de salida o ajuste, con
-        el motivo).
+        No hubo mermas ni ajustes de stock en el período. Cargalas con
+        “Registrar merma” (también está en la ficha de cada producto).
       </p>
     );
   }
@@ -172,7 +200,35 @@ export function ShrinkageTab({
           value={money(v.totals.net)}
         />
         <Tile
-          label="Merma sobre lo vendido"
+          label="Merma sobre las ventas"
+          note={
+            target > 0
+              ? `objetivo: menos de ${num(target)}%${over ? " · pasado" : ""}`
+              : "pérdida ÷ venta neta"
+          }
+          tone={over ? "text-rose-700 dark:text-rose-400" : "text-emerald-700"}
+          value={share(ratio)}
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Tile
+          label="Evitable"
+          note="rotura, faltante, inventario"
+          tone="text-rose-700 dark:text-rose-400"
+          value={money(avoidable)}
+        />
+        <Tile
+          label="Normal"
+          note="vencido, peso, degustación"
+          value={money(v.byKind.find((g) => g.key === "Normal")?.loss ?? 0)}
+        />
+        <Tile
+          label="Cantidad perdida"
+          note="unidades o kilos"
+          value={num(v.qtyLost)}
+        />
+        <Tile
+          label="Sobre el costo de lo vendido"
           note="pérdida ÷ costo de lo vendido"
           value={share(cogs > 0 ? v.totals.loss / cogs : null)}
         />
@@ -180,6 +236,9 @@ export function ShrinkageTab({
       <div className="grid gap-3 lg:grid-cols-3">
         <LossBars rows={v.byMotive} title="Por motivo" />
         <LossBars rows={v.byProduct} title="Productos con más merma" />
+        <LossBars limit={12} rows={months} title="Mes a mes" />
+        <LossBars rows={v.byKind} title="Normal o evitable" />
+        <LossBars rows={v.byUser} title="Quién la cargó" />
         <LossBars rows={v.byWarehouse} title="Por depósito" />
       </div>
       <div className="overflow-x-auto rounded-xl border">
@@ -203,10 +262,16 @@ export function ShrinkageTab({
                   {r.product}
                   <span className="block text-muted-foreground text-xs">
                     {r.warehouse}
+                    {r.user ? ` · ${r.user}` : ""}
                   </span>
                 </td>
                 <td className="px-3 py-2">
                   {r.motive}
+                  {r.kind ? (
+                    <span className="ml-1 text-muted-foreground text-xs">
+                      ({kindName(r.kind).toLowerCase()})
+                    </span>
+                  ) : null}
                   {r.detail ? (
                     <span
                       className="block max-w-72 truncate text-muted-foreground text-xs"

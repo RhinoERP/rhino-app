@@ -1,6 +1,6 @@
 "use client";
 
-import { ClockClockwise } from "@phosphor-icons/react";
+import { ClockClockwise, TrashSimple } from "@phosphor-icons/react";
 import { useRouter } from "next/navigation";
 import {
   useCallback,
@@ -10,6 +10,7 @@ import {
   useTransition,
 } from "react";
 import { usePermissions } from "@/components/auth/permissions-provider";
+import { RegisterShrinkageDialog } from "@/components/costs/register-shrinkage-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -157,6 +158,7 @@ export function StockMovementsCard({
   const { can } = usePermissions();
   const canManageInventory = can("inventory.manage");
   const [open, setOpen] = useState(false);
+  const [shrinkageOpen, setShrinkageOpen] = useState(false);
   const warehouse = useInventoryWarehouse(orgSlug, open);
   const warehouseLots = useMemo(
     () => lots.filter((lot) => lot.warehouse_id === warehouse.warehouseId),
@@ -541,6 +543,16 @@ export function StockMovementsCard({
               Ver todos
             </Button>
             {canManageInventory && !product.has_variants ? (
+              <Button
+                onClick={() => setShrinkageOpen(true)}
+                size="sm"
+                variant="outline"
+              >
+                <TrashSimple className="mr-2 h-4 w-4" />
+                Registrar merma
+              </Button>
+            ) : null}
+            {canManageInventory && !product.has_variants ? (
               <Dialog
                 onOpenChange={(value) => {
                   setOpen(value);
@@ -876,6 +888,15 @@ export function StockMovementsCard({
           </Table>
         </CardContent>
       </Card>
+      {canManageInventory && !product.has_variants ? (
+        <RegisterShrinkageDialog
+          fixedProduct={{ id: productId, name: product.name, sku: null }}
+          onDone={() => router.refresh()}
+          onOpenChange={setShrinkageOpen}
+          open={shrinkageOpen}
+          orgSlug={orgSlug}
+        />
+      ) : null}
 
       <Dialog onOpenChange={setViewAllOpen} open={viewAllOpen}>
         <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-5xl">

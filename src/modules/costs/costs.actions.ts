@@ -33,6 +33,10 @@ import {
   costLookup,
   type KardexRow,
 } from "./kardex";
+import {
+  enrichShrinkageRows,
+  loadShrinkageSettings,
+} from "./shrinkage.service";
 
 type Fail = { success: false; error: string };
 
@@ -223,6 +227,8 @@ export type CostsOverview = {
   };
   alerts: CostAlert[];
   notes: string[];
+  /** Objetivo de merma (% de las ventas). */
+  shrinkageTargetPct: number;
 };
 
 const TOP = 300;
@@ -438,6 +444,14 @@ export async function getCostsOverviewAction(
       new Map(book.states.map((s) => [s.productId, s.replacement]))
     );
     const notes = overviewNotes(book, sales.truncated);
+    const [shrinkRows, shrinkSettings] = await Promise.all([
+      enrichShrinkageRows(
+        db,
+        access.organizationId,
+        shrinkageRows(book, names, { from: parsed.from, to: parsed.to })
+      ),
+      loadShrinkageSettings(db, access.organizationId),
+    ]);
 
     return {
       success: true,
@@ -445,9 +459,8 @@ export async function getCostsOverviewAction(
         method: book.settings.method,
         asOf: parsed.asOf,
         valuation,
-        shrinkage: shrinkageView(
-          shrinkageRows(book, names, { from: parsed.from, to: parsed.to })
-        ),
+        shrinkage: shrinkageView(shrinkRows),
+        shrinkageTargetPct: shrinkSettings.targetPct,
         margin: {
           total: marginTotals(costed),
           byProduct: marginBy(costed, "product").slice(0, TOP),

@@ -454,6 +454,10 @@ export type ShrinkageRow = {
   warehouse: string;
   motive: string;
   detail: string | null;
+  /** normal / evitable, según el motivo (null = sin clasificar). */
+  kind?: "normal" | "anormal" | null;
+  /** Quién la cargó. */
+  user?: string | null;
   /** + sobrante / ingreso manual, − merma. */
   qty: number;
   /** Valor al costo del Kardex en ese momento (con el signo de qty). */
@@ -492,8 +496,14 @@ export type ShrinkageView = {
   byProduct: ShrinkageGroup[];
   byWarehouse: ShrinkageGroup[];
   byMonth: ShrinkageGroup[];
+  byKind: ShrinkageGroup[];
+  byUser: ShrinkageGroup[];
+  /** Cantidad perdida (unidades o kilos). */
+  qtyLost: number;
   rows: ShrinkageRow[];
 };
+
+const KIND_NAMES = { normal: "Normal", anormal: "Evitable" } as const;
 
 export function shrinkageView(rows: ShrinkageRow[]): ShrinkageView {
   const loss = rows.reduce((s, r) => s + (r.value < 0 ? -r.value : 0), 0);
@@ -506,6 +516,11 @@ export function shrinkageView(rows: ShrinkageRow[]): ShrinkageView {
     byMonth: groupShrinkage(rows, (r) => r.date.slice(0, 7)).sort((a, b) =>
       a.key.localeCompare(b.key)
     ),
+    byKind: groupShrinkage(rows, (r) =>
+      r.kind ? KIND_NAMES[r.kind] : "Sin clasificar"
+    ),
+    byUser: groupShrinkage(rows, (r) => r.user ?? "Sin dato"),
+    qtyLost: rows.reduce((s, r) => s + (r.qty < 0 ? -r.qty : 0), 0),
     rows: [...rows].sort((a, b) => b.date.localeCompare(a.date)),
   };
 }

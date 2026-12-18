@@ -17,6 +17,8 @@ import { CostSettingsTab } from "./cost-settings-tab";
 import { PRESETS, type Range, today } from "./costs-format";
 import { KardexTab } from "./kardex-tab";
 import { AlertsTab, MarginTab, ValuationTab } from "./overview-tabs";
+import { ShrinkagePanel } from "./shrinkage-panel";
+import { ShrinkageSettingsCard } from "./shrinkage-settings-card";
 import { ShrinkageTab } from "./shrinkage-tab";
 
 /* Costos (Kardex): Kardex por producto, valorización, CMV y margen, alertas. */
@@ -186,6 +188,14 @@ export function CostsView({
   const [loading, setLoading] = useState(false);
   const [version, setVersion] = useState(0);
 
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("pestana");
+    const match = TABS.find((t) => t.key === wanted);
+    if (match) {
+      setTab(match.key);
+    }
+  }, []);
+
   const loadConfig = useCallback(async () => {
     const res = await getCostConfigAction(orgSlug);
     if (res.success) {
@@ -276,6 +286,13 @@ export function CostsView({
         />
       ) : null}
 
+      {tab === "merma" ? (
+        <ShrinkagePanel
+          onChanged={() => setVersion((v) => v + 1)}
+          orgSlug={orgSlug}
+        />
+      ) : null}
+
       {NEEDS_OVERVIEW.has(tab) ? (
         <OverviewBody
           asOf={asOf}
@@ -292,14 +309,17 @@ export function CostsView({
       ) : null}
 
       {tab === "config" ? (
-        <ConfigBody
-          config={config}
-          onSaved={() => {
-            loadConfig();
-            setVersion((v) => v + 1);
-          }}
-          orgSlug={orgSlug}
-        />
+        <>
+          <ConfigBody
+            config={config}
+            onSaved={() => {
+              loadConfig();
+              setVersion((v) => v + 1);
+            }}
+            orgSlug={orgSlug}
+          />
+          <ShrinkageSettingsCard orgSlug={orgSlug} />
+        </>
       ) : null}
     </div>
   );
