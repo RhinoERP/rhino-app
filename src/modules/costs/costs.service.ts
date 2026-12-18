@@ -885,39 +885,59 @@ export async function loadSaleLines(
 
 // ─── Actualización del costo del producto ──────────────────────────────────
 
-/** El ítem de lista que hoy define el costo del producto (como la vista). */
-async function activePriceItem(
+type PriceItem = { id: string; cost: number; currency: string };
+
+function toPriceItem(row: Row): PriceItem {
+  return {
+    id: String(row.id),
+    cost: num(row.cost_price),
+    currency:
+      text(row.currency) ?? text((row.price_lists as Row).currency) ?? "ARS",
+  };
+}
+
+const byValidFrom = (a: Row, b: Row) =>
+  String((b.price_lists as Row).valid_from).localeCompare(
+    String((a.price_lists as Row).valid_from)
+  );
+
+/**
+ * Los ítems de lista que hoy definen el costo del producto. La app usa dos
+ * reglas: la vista de precios toma la lista más nueva vigente, y la ficha del
+ * producto la lista activa más nueva de su proveedor. Se actualizan las dos.
+ */
+async function activePriceItems(
   db: SupabaseClient,
   organizationId: string,
   productId: string
-): Promise<{ id: string; cost: number; currency: string } | null> {
+): Promise<PriceItem[]> {
   const today = new Date().toISOString().slice(0, 10);
-  const { data } = await db
-    .from("price_list_items")
-    .select(
-      "id, cost_price, currency, price_lists!inner(organization_id, valid_from, currency)"
-    )
-    .eq("product_id", productId)
-    .eq("price_lists.organization_id", organizationId)
-    .lte("price_lists.valid_from", today)
-    .order("valid_from", { ascending: false, referencedTable: "price_lists" })
-    .limit(20);
-  const rows = (data ?? []) as Row[];
-  rows.sort((a, b) =>
-    String((b.price_lists as Row).valid_from).localeCompare(
-      String((a.price_lists as Row).valid_from)
-    )
+  const [{ data }, { data: product }] = await Promise.all([
+    db
+      .from("price_list_items")
+      .select(
+        "id, cost_price, currency, price_lists!inner(organization_id, valid_from, currency, is_active, supplier_id)"
+      )
+      .eq("product_id", productId)
+      .eq("price_lists.organization_id", organizationId)
+      .limit(200),
+    db.from("products").select("supplier_id").eq("id", productId).maybeSingle(),
+  ]);
+  const rows = ((data ?? []) as Row[]).sort(byValidFrom);
+  const list = (r: Row) => r.price_lists as Row;
+  const viewItem = rows.find((r) => String(list(r).valid_from) <= today);
+  const sheetItem = rows.find(
+    (r) =>
+      list(r).is_active === true &&
+      (!product?.supplier_id || list(r).supplier_id === product.supplier_id)
   );
-  const top = rows[0];
-  if (!top) {
-    return null;
+  const items = new Map<string, PriceItem>();
+  for (const row of [viewItem, sheetItem]) {
+    if (row) {
+      items.set(String(row.id), toPriceItem(row));
+    }
   }
-  return {
-    id: String(top.id),
-    cost: num(top.cost_price),
-    currency:
-      text(top.currency) ?? text((top.price_lists as Row).currency) ?? "ARS",
-  };
+  return [...items.values()];
 }
 
 export type CostUpdateResult = {
@@ -946,26 +966,55 @@ export async function applyKardexCosts(params: {
     if (!state.purchases.length || state.unitCost <= 0) {
       continue;
     }
-    const item = await activePriceItem(
+    const items = await activePriceItems(
       db,
       params.organizationId,
       state.productId
     );
-    if (!item) {
+    if (!items.length) {
       result.skipped.push({
         product: state.product,
         reason: "no tiene lista de precios",
       });
       continue;
     }
+    const next = Math.round(state.unitCost * 100) / 100;
+    const changed = await writeCost(db, items, next, {
+      ...params,
+      productId: state.productId,
+      method: book.settings.method,
+    });
+    if (changed.skipped) {
+      result.skipped.push({ product: state.product, reason: changed.skipped });
+    }
+    if (changed.updated) {
+      result.updated += 1;
+    }
+  }
+  return result;
+}
+
+/** Escribe el costo nuevo en los ítems en pesos y deja el historial. */
+async function writeCost(
+  db: SupabaseClient,
+  items: PriceItem[],
+  next: number,
+  ctx: {
+    organizationId: string;
+    productId: string;
+    method: CostMethod;
+    origin: "compra" | "manual";
+    receiptId?: string | null;
+    actorId?: string | null;
+  }
+): Promise<{ updated: boolean; skipped: string | null }> {
+  let updated = false;
+  let skipped: string | null = null;
+  for (const item of items) {
     if (item.currency !== "ARS") {
-      result.skipped.push({
-        product: state.product,
-        reason: `su lista está en ${item.currency}`,
-      });
+      skipped = `su lista está en ${item.currency}`;
       continue;
     }
-    const next = Math.round(state.unitCost * 100) / 100;
     if (item.cost > 0 && Math.abs(next - item.cost) / item.cost < 0.001) {
       continue;
     }
@@ -974,23 +1023,23 @@ export async function applyKardexCosts(params: {
       .update({ cost_price: next })
       .eq("id", item.id);
     if (error) {
-      result.skipped.push({ product: state.product, reason: error.message });
+      skipped = error.message;
       continue;
     }
     await db.from("product_cost_updates").insert({
-      organization_id: params.organizationId,
-      product_id: state.productId,
+      organization_id: ctx.organizationId,
+      product_id: ctx.productId,
       price_list_item_id: item.id,
       previous_cost: item.cost,
       new_cost: next,
-      method: book.settings.method,
-      origin: params.origin,
-      purchase_receipt_id: params.receiptId ?? null,
-      created_by: params.actorId ?? null,
+      method: ctx.method,
+      origin: ctx.origin,
+      purchase_receipt_id: ctx.receiptId ?? null,
+      created_by: ctx.actorId ?? null,
     });
-    result.updated += 1;
+    updated = true;
   }
-  return result;
+  return { updated, skipped };
 }
 
 /**

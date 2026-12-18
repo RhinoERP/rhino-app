@@ -19,6 +19,8 @@ import { Tile } from "./costs-parts";
 
 /* Merma y ajustes: lo que se perdió (o sobró) en plata, valuado al Kardex. */
 
+const exits = (n: number) => `${num(n)} ${n === 1 ? "salida" : "salidas"}`;
+
 function LossBars({
   title,
   rows,
@@ -155,7 +157,7 @@ export function ShrinkageTab({
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile
           label="Pérdida por merma"
-          note={`${num(v.rows.filter((r) => r.value < 0).length)} salidas`}
+          note={exits(v.rows.filter((r) => r.value < 0).length)}
           tone="text-rose-700 dark:text-rose-400"
           value={money(v.totals.loss)}
         />

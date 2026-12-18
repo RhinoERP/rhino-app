@@ -41,6 +41,12 @@ export function monthName(period: string): string {
   return `${MONTHS.at(m - 1) ?? ""} ${y}`;
 }
 
+/** "noviembre 2026" → "Noviembre 2026" (solo la primera letra). */
+const titleMonth = (period: string) => {
+  const name = monthName(period);
+  return name.charAt(0).toUpperCase() + name.slice(1);
+};
+
 function change(current: number, previous: number | undefined): string | null {
   if (!previous) {
     return null;
@@ -109,9 +115,7 @@ function ClosingDetailView({
     <div className="space-y-3 rounded-xl border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="font-semibold text-lg capitalize">
-            {monthName(c.period)}
-          </p>
+          <p className="font-semibold text-lg">{titleMonth(c.period)}</p>
           <p className="text-muted-foreground text-sm">
             Cerrado el {dateTime(c.closedAt)} · stock al {c.asOf}
           </p>
@@ -273,8 +277,8 @@ export function ClosingsTab({
       {pending && canManage ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
           <div>
-            <p className="font-semibold capitalize">
-              {monthName(pending)} todavía no está cerrado
+            <p className="font-semibold">
+              {titleMonth(pending)} todavía no está cerrado
             </p>
             <p className="text-muted-foreground text-sm">
               Cerrarlo guarda el stock valuado al último día del mes. Después no
@@ -351,8 +355,8 @@ export function ClosingsTab({
                   key={c.id}
                   onClick={() => setOpen(open === c.period ? null : c.period)}
                 >
-                  <td className="px-3 py-2 font-medium capitalize">
-                    {monthName(c.period)}
+                  <td className="px-3 py-2 font-medium">
+                    {titleMonth(c.period)}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">
                     {money(c.totalValue)}
