@@ -259,6 +259,26 @@ export async function getPurchaseReceiptHistory(
   });
 }
 
+/**
+ * Costos (Kardex): si la empresa lo tiene activo, actualiza el costo de lo
+ * recibido. Se carga aparte y nunca hace fallar la recepción.
+ */
+async function refreshCostsAfterReceipt(params: {
+  organizationId: string;
+  productIds: string[];
+  receiptId: string;
+  actorId: string;
+}): Promise<void> {
+  try {
+    const { updateCostsAfterReceipt } = await import(
+      "@/modules/costs/costs.service"
+    );
+    await updateCostsAfterReceipt(params);
+  } catch (error) {
+    console.warn("[costos] no se actualizó el costo de la compra:", error);
+  }
+}
+
 export async function applyAtomicPurchaseReceipt(params: {
   orgSlug: string;
   purchaseOrderId: string;
@@ -304,5 +324,14 @@ export async function applyAtomicPurchaseReceipt(params: {
       `No se pudo confirmar la entrega atómica: ${error.message}`
     );
   }
-  return z.boolean().parse(data);
+  const applied = z.boolean().parse(data);
+  if (applied) {
+    await refreshCostsAfterReceipt({
+      organizationId: org.id,
+      productIds: params.lines.map((line) => line.productId),
+      receiptId: params.receiptId,
+      actorId: params.actorId,
+    });
+  }
+  return applied;
 }

@@ -1,0 +1,866 @@
+import "server-only";
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createAdminClient } from "@/lib/supabase/admin-client";
+import { createClient } from "@/lib/supabase/server";
+import { createDatasetReader } from "@/modules/commercial-ai/reports/loaders";
+import { getOrganizationLayoutData } from "@/modules/organizations/service/organizations.service";
+import {
+  type CostSettings,
+  DEFAULT_COST_SETTINGS,
+  netPurchaseCost,
+  type ProductCostState,
+  purchaseUnitCost,
+  type SaleLine,
+} from "./costs";
+import {
+  buildKardex,
+  type CostMethod,
+  type KardexMovement,
+  movementKind,
+} from "./kardex";
+
+/*
+ * Costos (Kardex): lee movimientos de stock, recepciones de compra y listas
+ * con la clave de servicio, SIEMPRE filtrando por organización. El permiso se
+ * chequea en código (resolveCostsAccess).
+ */
+
+export class CostsError extends Error {}
+
+export type CostsAccess = {
+  orgSlug: string;
+  organizationId: string;
+  orgName: string;
+  userId: string;
+  canManage: boolean;
+};
+
+const VIEW = ["organization.admin", "inventory.manage", "columns.view_cost"];
+const MANAGE = ["organization.admin", "inventory.manage"];
+const PAGE = 1000;
+const MAX_ROWS = 80_000;
+const CHUNK = 150;
+
+export async function resolveCostsAccess(
+  orgSlug: string
+): Promise<CostsAccess> {
+  const layout = await getOrganizationLayoutData(orgSlug);
+  if (!layout) {
+    throw new CostsError("No tenés acceso a esta empresa.");
+  }
+  const perms = layout.permissions;
+  if (!perms.some((p) => VIEW.includes(p))) {
+    throw new CostsError("No tenés permiso para ver costos.");
+  }
+  const org = layout.currentOrganization;
+  return {
+    orgSlug,
+    organizationId: org.id,
+    orgName: org.name,
+    userId: String(layout.user?.sub ?? ""),
+    canManage: perms.some((p) => MANAGE.includes(p)),
+  };
+}
+
+export function serviceDb(): SupabaseClient {
+  return createAdminClient() as unknown as SupabaseClient;
+}
+
+type Row = Record<string, unknown>;
+
+async function fetchAll(
+  build: (
+    from: number,
+    to: number
+  ) => PromiseLike<{
+    data: Row[] | null;
+    error: { message: string } | null;
+  }>
+): Promise<{ rows: Row[]; truncated: boolean }> {
+  const rows: Row[] = [];
+  for (let from = 0; from < MAX_ROWS; from += PAGE) {
+    const { data, error } = await build(from, from + PAGE - 1);
+    if (error) {
+      throw new CostsError(error.message);
+    }
+    rows.push(...(data ?? []));
+    if (!data || data.length < PAGE) {
+      return { rows, truncated: false };
+    }
+  }
+  return { rows, truncated: true };
+}
+
+function chunks<T>(list: T[], size = CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) {
+    out.push(list.slice(i, i + size));
+  }
+  return out;
+}
+
+const num = (v: unknown) => Number(v) || 0;
+const text = (v: unknown) => (v === null || v === undefined ? null : String(v));
+
+// ─── Configuración ─────────────────────────────────────────────────────────
+
+export async function getCostSettings(
+  db: SupabaseClient,
+  organizationId: string
+): Promise<CostSettings> {
+  const { data } = await db
+    .from("cost_settings")
+    .select("*")
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+  if (!data) {
+    return DEFAULT_COST_SETTINGS;
+  }
+  return {
+    method: data.method === "PEPS" ? "PEPS" : "PPP",
+    includeExtraCosts: Boolean(data.include_extra_costs),
+    nonRecoverableTaxIds: (data.non_recoverable_tax_ids as string[]) ?? [],
+    autoUpdateCost: data.auto_update_cost !== false,
+    costJumpPct: num(data.cost_jump_pct) || DEFAULT_COST_SETTINGS.costJumpPct,
+  };
+}
+
+// ─── Productos ─────────────────────────────────────────────────────────────
+
+export type ProductInfo = {
+  id: string;
+  name: string;
+  sku: string | null;
+  unit: string;
+  category: string;
+  supplier: string;
+  listCost: number | null;
+  listCurrency: string | null;
+};
+
+async function loadProducts(
+  db: SupabaseClient,
+  organizationId: string,
+  ids?: string[]
+): Promise<Map<string, ProductInfo>> {
+  const result = new Map<string, ProductInfo>();
+  const groups = ids ? chunks(ids) : [null];
+  for (const group of groups) {
+    const products = await fetchAll((from, to) => {
+      let q = db
+        .from("products")
+        .select(
+          "id, sku, name, unit_of_measure, categories!products_category_id_fkey(name), suppliers!products_supplier_id_fkey(name)"
+        )
+        .eq("organization_id", organizationId);
+      if (group) {
+        q = q.in("id", group);
+      }
+      return q.order("id").range(from, to);
+    });
+    const prices = await fetchAll((from, to) => {
+      let q = db
+        .from("products_with_price")
+        .select("id, cost_price, currency")
+        .eq("organization_id", organizationId);
+      if (group) {
+        q = q.in("id", group);
+      }
+      return q.order("id").range(from, to);
+    });
+    const priceOf = new Map(prices.rows.map((p) => [String(p.id), p]));
+    for (const p of products.rows) {
+      const price = priceOf.get(String(p.id));
+      const cost = price?.cost_price;
+      result.set(String(p.id), {
+        id: String(p.id),
+        name: String(p.name ?? "Producto"),
+        sku: text(p.sku),
+        unit: String(p.unit_of_measure ?? "UN"),
+        category: String((p.categories as Row | null)?.name ?? "Sin categoría"),
+        supplier: String((p.suppliers as Row | null)?.name ?? "Sin proveedor"),
+        listCost: cost === null || cost === undefined ? null : num(cost),
+        listCurrency: text(price?.currency) ?? "ARS",
+      });
+    }
+  }
+  return result;
+}
+
+// ─── Movimientos y lotes ───────────────────────────────────────────────────
+
+type RawMovement = KardexMovement & {
+  lotId: string;
+  previousStock: number;
+  receiptId: string | null;
+};
+
+async function loadMovements(
+  db: SupabaseClient,
+  organizationId: string,
+  productIds?: string[]
+): Promise<{ movements: RawMovement[]; truncated: boolean }> {
+  const out: RawMovement[] = [];
+  let truncated = false;
+  const groups = productIds ? chunks(productIds, 50) : [null];
+  for (const group of groups) {
+    const res = await fetchAll((from, to) => {
+      let q = db
+        .from("stock_movements")
+        .select(
+          "id, created_at, lot_id, warehouse_id, type, source, reason, previous_stock, new_stock, purchase_receipt_id, transfer_id, product_lots!inner(product_id)"
+        )
+        .eq("organization_id", organizationId);
+      if (group) {
+        q = q.in("product_lots.product_id", group);
+      }
+      return q.order("created_at").order("id").range(from, to);
+    });
+    truncated ||= res.truncated;
+    for (const m of res.rows) {
+      const receiptId = text(m.purchase_receipt_id);
+      const transferId = text(m.transfer_id);
+      out.push({
+        id: String(m.id),
+        date: String(m.created_at),
+        productId: String((m.product_lots as Row).product_id),
+        warehouseId: String(m.warehouse_id),
+        lotId: String(m.lot_id),
+        delta: num(m.new_stock) - num(m.previous_stock),
+        previousStock: num(m.previous_stock),
+        kind: movementKind({
+          type: String(m.type),
+          source: text(m.source),
+          reason: text(m.reason),
+          transferId,
+          hasReceipt: Boolean(receiptId),
+        }),
+        document: text(m.reason),
+        unitCost: null,
+        transferId,
+        receiptId,
+      });
+    }
+  }
+  return { movements: out, truncated };
+}
+
+type LotRow = {
+  id: string;
+  productId: string;
+  warehouseId: string;
+  qty: number;
+};
+
+async function loadLots(
+  db: SupabaseClient,
+  organizationId: string,
+  productIds?: string[]
+): Promise<LotRow[]> {
+  const out: LotRow[] = [];
+  const groups = productIds ? chunks(productIds) : [null];
+  for (const group of groups) {
+    const res = await fetchAll((from, to) => {
+      let q = db
+        .from("product_lots")
+        .select("id, product_id, warehouse_id, quantity_available")
+        .eq("organization_id", organizationId);
+      if (group) {
+        q = q.in("product_id", group);
+      }
+      return q.order("id").range(from, to);
+    });
+    for (const l of res.rows) {
+      out.push({
+        id: String(l.id),
+        productId: String(l.product_id),
+        warehouseId: String(l.warehouse_id),
+        qty: num(l.quantity_available),
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Stock que ya estaba antes del primer movimiento registrado de cada lote
+ * (importaciones, altas viejas): el "saldo inicial" del Kardex.
+ */
+function openingByProduct(
+  lots: LotRow[],
+  movements: RawMovement[]
+): Map<string, number> {
+  const firstByLot = new Map<string, RawMovement>();
+  for (const m of movements) {
+    const seen = firstByLot.get(m.lotId);
+    if (!seen || m.date < seen.date) {
+      firstByLot.set(m.lotId, m);
+    }
+  }
+  const opening = new Map<string, number>();
+  for (const lot of lots) {
+    const first = firstByLot.get(lot.id);
+    const qty = first ? first.previousStock : lot.qty;
+    if (qty > 0) {
+      opening.set(lot.productId, (opening.get(lot.productId) ?? 0) + qty);
+    }
+  }
+  return opening;
+}
+
+// ─── Costo de las compras recibidas ────────────────────────────────────────
+
+type ReceiptCosts = {
+  /** `${receiptId}:${productId}` → costo unitario en pesos. */
+  costs: Map<string, number>;
+  ordersWithoutRate: number;
+};
+
+type OrderData = {
+  orders: Map<string, Row>;
+  orderItems: Map<string, Row[]>;
+  rates: Map<string, number>;
+  extras: Map<string, number>;
+  itemTax: Map<string, number>;
+  orderTax: Map<string, number>;
+};
+
+function addTo(map: Map<string, number>, key: string, value: number) {
+  map.set(key, (map.get(key) ?? 0) + value);
+}
+
+async function fetchReceiptItems(
+  db: SupabaseClient,
+  organizationId: string,
+  receiptIds: string[]
+): Promise<Row[]> {
+  const items: Row[] = [];
+  for (const group of chunks(receiptIds)) {
+    const res = await fetchAll((from, to) =>
+      db
+        .from("purchase_receipt_items")
+        .select(
+          "receipt_id, product_id, quantity, unit_cost, purchase_order_item_id, purchase_order_id"
+        )
+        .eq("organization_id", organizationId)
+        .in("receipt_id", group)
+        .order("id")
+        .range(from, to)
+    );
+    items.push(...res.rows);
+  }
+  return items;
+}
+
+async function fetchExtrasAndTaxes(
+  db: SupabaseClient,
+  scope: { organizationId: string; group: string[] },
+  settings: CostSettings,
+  data: OrderData
+) {
+  const { organizationId, group } = scope;
+  if (settings.includeExtraCosts) {
+    const { data: rows } = await db
+      .from("purchase_extra_costs")
+      .select("purchase_order_id, amount")
+      .eq("organization_id", organizationId)
+      .in("purchase_order_id", group);
+    for (const e of rows ?? []) {
+      addTo(data.extras, String(e.purchase_order_id), num(e.amount));
+    }
+  }
+  const taxIds = settings.nonRecoverableTaxIds;
+  if (!taxIds.length) {
+    return;
+  }
+  const [it, ot] = await Promise.all([
+    db
+      .from("purchase_order_item_taxes")
+      .select("purchase_order_item_id, tax_amount")
+      .eq("organization_id", organizationId)
+      .in("purchase_order_id", group)
+      .in("tax_id", taxIds),
+    db
+      .from("purchase_order_taxes")
+      .select("purchase_order_id, tax_amount")
+      .eq("organization_id", organizationId)
+      .in("purchase_order_id", group)
+      .in("tax_id", taxIds),
+  ]);
+  for (const t of it.data ?? []) {
+    addTo(data.itemTax, String(t.purchase_order_item_id), num(t.tax_amount));
+  }
+  for (const t of ot.data ?? []) {
+    addTo(data.orderTax, String(t.purchase_order_id), num(t.tax_amount));
+  }
+}
+
+async function fetchOrderData(
+  db: SupabaseClient,
+  organizationId: string,
+  orderIds: string[],
+  settings: CostSettings
+): Promise<OrderData> {
+  const data: OrderData = {
+    orders: new Map(),
+    orderItems: new Map(),
+    rates: new Map(),
+    extras: new Map(),
+    itemTax: new Map(),
+    orderTax: new Map(),
+  };
+  for (const group of chunks(orderIds)) {
+    const [po, poi, inv] = await Promise.all([
+      db
+        .from("purchase_orders")
+        .select("id, currency, global_discount_percentage")
+        .eq("organization_id", organizationId)
+        .in("id", group),
+      fetchAll((from, to) =>
+        db
+          .from("purchase_order_items")
+          .select(
+            "id, purchase_order_id, quantity, unit_cost, discount_percentage"
+          )
+          .eq("organization_id", organizationId)
+          .in("purchase_order_id", group)
+          .order("id")
+          .range(from, to)
+      ),
+      db
+        .from("supplier_invoices")
+        .select("purchase_order_id, exchange_rate")
+        .eq("organization_id", organizationId)
+        .in("purchase_order_id", group),
+    ]);
+    for (const o of po.data ?? []) {
+      data.orders.set(String(o.id), o);
+    }
+    for (const i of poi.rows) {
+      const key = String(i.purchase_order_id);
+      data.orderItems.set(key, [...(data.orderItems.get(key) ?? []), i]);
+    }
+    for (const r of inv.data ?? []) {
+      if (num(r.exchange_rate) > 0) {
+        data.rates.set(String(r.purchase_order_id), num(r.exchange_rate));
+      }
+    }
+    await fetchExtrasAndTaxes(db, { organizationId, group }, settings, data);
+  }
+  return data;
+}
+
+type OrderRatio = { ratio: number; rate: number | null };
+
+/** Cotización de cada compra y cuánto suman gastos e impuestos sobre su neto. */
+function orderRatios(data: OrderData): Map<string, OrderRatio> {
+  const ratios = new Map<string, OrderRatio>();
+  for (const [orderId, order] of data.orders) {
+    const currency = text(order.currency) ?? "ARS";
+    const rate = currency === "ARS" ? 1 : (data.rates.get(orderId) ?? null);
+    const globalDiscountPct = num(order.global_discount_percentage);
+    const netTotal = (data.orderItems.get(orderId) ?? []).reduce(
+      (s, i) =>
+        s +
+        num(i.quantity) *
+          netPurchaseCost({
+            unitCost: num(i.unit_cost),
+            itemDiscountPct: num(i.discount_percentage),
+            globalDiscountPct,
+          }),
+      0
+    );
+    const netArs = netTotal * (rate ?? 0);
+    const extraArs =
+      (data.extras.get(orderId) ?? 0) +
+      (data.orderTax.get(orderId) ?? 0) * (rate ?? 0);
+    ratios.set(orderId, { ratio: netArs > 0 ? extraArs / netArs : 0, rate });
+  }
+  return ratios;
+}
+
+function lineUnitCost(
+  line: Row,
+  data: OrderData,
+  itemById: Map<string, Row>,
+  ratios: Map<string, OrderRatio>
+): number | null {
+  const orderId = String(line.purchase_order_id);
+  const order = data.orders.get(orderId);
+  const info = ratios.get(orderId);
+  if (!(order && info) || info.rate === null) {
+    return null;
+  }
+  const poItem = itemById.get(String(line.purchase_order_item_id));
+  const itemQty = num(poItem?.quantity);
+  const itemTax = data.itemTax.get(String(line.purchase_order_item_id)) ?? 0;
+  return purchaseUnitCost({
+    net: netPurchaseCost({
+      unitCost: num(line.unit_cost),
+      itemDiscountPct: num(poItem?.discount_percentage),
+      globalDiscountPct: num(order.global_discount_percentage),
+    }),
+    currency: text(order.currency),
+    exchangeRate: info.rate,
+    extraRatio: info.ratio,
+    taxPerUnit: itemQty > 0 ? itemTax / itemQty : 0,
+  });
+}
+
+async function loadReceiptCosts(
+  db: SupabaseClient,
+  organizationId: string,
+  receiptIds: string[],
+  settings: CostSettings
+): Promise<ReceiptCosts> {
+  const costs = new Map<string, number>();
+  if (!receiptIds.length) {
+    return { costs, ordersWithoutRate: 0 };
+  }
+  const items = await fetchReceiptItems(db, organizationId, receiptIds);
+  const orderIds = [...new Set(items.map((i) => String(i.purchase_order_id)))];
+  const data = await fetchOrderData(db, organizationId, orderIds, settings);
+  const ratios = orderRatios(data);
+  const itemById = new Map<string, Row>();
+  for (const list of data.orderItems.values()) {
+    for (const i of list) {
+      itemById.set(String(i.id), i);
+    }
+  }
+  const sums = new Map<string, { qty: number; value: number }>();
+  for (const line of items) {
+    const unit = lineUnitCost(line, data, itemById, ratios);
+    if (unit === null) {
+      continue;
+    }
+    const key = `${line.receipt_id}:${line.product_id}`;
+    const acc = sums.get(key) ?? { qty: 0, value: 0 };
+    acc.qty += num(line.quantity);
+    acc.value += num(line.quantity) * unit;
+    sums.set(key, acc);
+  }
+  for (const [key, sum] of sums) {
+    if (sum.qty > 0) {
+      costs.set(key, sum.value / sum.qty);
+    }
+  }
+  const ordersWithoutRate = [...ratios.values()].filter(
+    (r) => r.rate === null
+  ).length;
+  return { costs, ordersWithoutRate };
+}
+
+// ─── Kardex por producto ───────────────────────────────────────────────────
+
+export type CostBook = {
+  settings: CostSettings;
+  products: Map<string, ProductInfo>;
+  states: ProductCostState[];
+  /** Stock por depósito y producto al día de hoy. */
+  lots: LotRow[];
+  movements: RawMovement[];
+  ordersWithoutRate: number;
+  truncated: boolean;
+};
+
+function groupByProduct(movements: RawMovement[]): Map<string, RawMovement[]> {
+  const byProduct = new Map<string, RawMovement[]>();
+  for (const m of movements) {
+    const list = byProduct.get(m.productId);
+    if (list) {
+      list.push(m);
+    } else {
+      byProduct.set(m.productId, [m]);
+    }
+  }
+  return byProduct;
+}
+
+function productState(
+  info: ProductInfo,
+  list: RawMovement[],
+  options: { method: CostMethod; openingQty: number }
+): ProductCostState {
+  // Una lista en dólares no sirve para valuar en pesos.
+  const listCost =
+    info.listCurrency && info.listCurrency !== "ARS" ? null : info.listCost;
+  const firstPurchase =
+    [...list]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .find((m) => m.unitCost !== null)?.unitCost ?? null;
+  const kardex = buildKardex(list, {
+    method: options.method,
+    openingQty: options.openingQty,
+    openingCost: firstPurchase ?? listCost,
+    fallbackCost: listCost ?? firstPurchase,
+  });
+  return {
+    productId: info.id,
+    product: info.name,
+    qty: kardex.final.qty,
+    unitCost: kardex.final.unitCost,
+    listCost: info.listCost,
+    listCurrency: info.listCurrency,
+    kardex,
+    purchases: kardex.rows
+      .filter((r) => r.kind === "compra" && !r.estimated)
+      .map((r) => ({ date: r.date, cost: r.unitCost })),
+  };
+}
+
+/** Arma el Kardex de todos los productos (o de algunos) con la config. */
+export async function buildCostBook(
+  db: SupabaseClient,
+  organizationId: string,
+  options: { productIds?: string[]; method?: CostMethod } = {}
+): Promise<CostBook> {
+  const settings = await getCostSettings(db, organizationId);
+  const method = options.method ?? settings.method;
+  const [{ movements, truncated }, lots] = await Promise.all([
+    loadMovements(db, organizationId, options.productIds),
+    loadLots(db, organizationId, options.productIds),
+  ]);
+  const receiptIds = [
+    ...new Set(
+      movements.map((m) => m.receiptId).filter((r): r is string => Boolean(r))
+    ),
+  ];
+  const receipts = await loadReceiptCosts(
+    db,
+    organizationId,
+    receiptIds,
+    settings
+  );
+  for (const m of movements) {
+    if (m.receiptId && m.delta > 0) {
+      m.unitCost = receipts.costs.get(`${m.receiptId}:${m.productId}`) ?? null;
+    }
+  }
+
+  const opening = openingByProduct(lots, movements);
+  const byProduct = groupByProduct(movements);
+  const ids = new Set<string>([...byProduct.keys(), ...opening.keys()]);
+  for (const lot of lots) {
+    if (lot.qty !== 0) {
+      ids.add(lot.productId);
+    }
+  }
+  const products = await loadProducts(db, organizationId, [...ids]);
+  const states: ProductCostState[] = [];
+  for (const productId of ids) {
+    const info = products.get(productId);
+    if (info) {
+      states.push(
+        productState(info, byProduct.get(productId) ?? [], {
+          method,
+          openingQty: opening.get(productId) ?? 0,
+        })
+      );
+    }
+  }
+  return {
+    settings: { ...settings, method },
+    products,
+    states,
+    lots,
+    movements,
+    ordersWithoutRate: receipts.ordersWithoutRate,
+    truncated,
+  };
+}
+
+// ─── Ventas para el costo de lo vendido ────────────────────────────────────
+
+export async function loadSaleLines(
+  access: CostsAccess,
+  range: { from: string; to: string }
+): Promise<{ lines: SaleLine[]; truncated: boolean }> {
+  const read = createDatasetReader({
+    db: serviceDb(),
+    userDb: (await createClient()) as unknown as SupabaseClient,
+    organizationId: access.organizationId,
+    orgSlug: access.orgSlug,
+    today: new Date().toISOString().slice(0, 10),
+    restrictToUserId: null,
+  });
+  const [sales, counter] = await Promise.all([
+    read("ventas_productos", range),
+    read("mostrador_productos", range).catch(() => ({
+      rows: [],
+      truncated: false,
+      notes: [],
+    })),
+  ]);
+  const lines: SaleLine[] = [];
+  for (const r of sales.rows) {
+    if (!r.producto_id) {
+      continue;
+    }
+    lines.push({
+      date: String(r.fecha),
+      productId: String(r.producto_id),
+      product: String(r.producto ?? "Producto"),
+      category: String(r.categoria ?? "Sin categoría"),
+      customer: String(r.cliente ?? "Sin cliente"),
+      seller: String(r.vendedor ?? "Sin asignar"),
+      channel: "Distribución",
+      qty: num(r.unidades),
+      amount: num(r.importe),
+    });
+  }
+  for (const r of counter.rows) {
+    if (!r.producto_id) {
+      continue;
+    }
+    lines.push({
+      date: String(r.fecha),
+      productId: String(r.producto_id),
+      product: String(r.producto ?? "Producto"),
+      category: String(r.categoria ?? "Sin categoría"),
+      customer: "Consumidor final",
+      seller: "Mostrador",
+      channel: "Mostrador",
+      qty: num(r.cantidad),
+      amount: num(r.total),
+    });
+  }
+  return { lines, truncated: sales.truncated || counter.truncated };
+}
+
+// ─── Actualización del costo del producto ──────────────────────────────────
+
+/** El ítem de lista que hoy define el costo del producto (como la vista). */
+async function activePriceItem(
+  db: SupabaseClient,
+  organizationId: string,
+  productId: string
+): Promise<{ id: string; cost: number; currency: string } | null> {
+  const today = new Date().toISOString().slice(0, 10);
+  const { data } = await db
+    .from("price_list_items")
+    .select(
+      "id, cost_price, currency, price_lists!inner(organization_id, valid_from, currency)"
+    )
+    .eq("product_id", productId)
+    .eq("price_lists.organization_id", organizationId)
+    .lte("price_lists.valid_from", today)
+    .order("valid_from", { ascending: false, referencedTable: "price_lists" })
+    .limit(20);
+  const rows = (data ?? []) as Row[];
+  rows.sort((a, b) =>
+    String((b.price_lists as Row).valid_from).localeCompare(
+      String((a.price_lists as Row).valid_from)
+    )
+  );
+  const top = rows[0];
+  if (!top) {
+    return null;
+  }
+  return {
+    id: String(top.id),
+    cost: num(top.cost_price),
+    currency:
+      text(top.currency) ?? text((top.price_lists as Row).currency) ?? "ARS",
+  };
+}
+
+export type CostUpdateResult = {
+  updated: number;
+  skipped: { product: string; reason: string }[];
+};
+
+/**
+ * Pasa el costo del Kardex al costo del producto (ítem de lista vigente, en
+ * pesos). Registra cada cambio en product_cost_updates.
+ */
+export async function applyKardexCosts(params: {
+  organizationId: string;
+  productIds?: string[];
+  origin: "compra" | "manual";
+  receiptId?: string | null;
+  actorId?: string | null;
+}): Promise<CostUpdateResult> {
+  const db = serviceDb();
+  const book = await buildCostBook(db, params.organizationId, {
+    productIds: params.productIds,
+  });
+  const result: CostUpdateResult = { updated: 0, skipped: [] };
+  for (const state of book.states) {
+    // Solo productos con al menos una compra valuada.
+    if (!state.purchases.length || state.unitCost <= 0) {
+      continue;
+    }
+    const item = await activePriceItem(
+      db,
+      params.organizationId,
+      state.productId
+    );
+    if (!item) {
+      result.skipped.push({
+        product: state.product,
+        reason: "no tiene lista de precios",
+      });
+      continue;
+    }
+    if (item.currency !== "ARS") {
+      result.skipped.push({
+        product: state.product,
+        reason: `su lista está en ${item.currency}`,
+      });
+      continue;
+    }
+    const next = Math.round(state.unitCost * 100) / 100;
+    if (item.cost > 0 && Math.abs(next - item.cost) / item.cost < 0.001) {
+      continue;
+    }
+    const { error } = await db
+      .from("price_list_items")
+      .update({ cost_price: next })
+      .eq("id", item.id);
+    if (error) {
+      result.skipped.push({ product: state.product, reason: error.message });
+      continue;
+    }
+    await db.from("product_cost_updates").insert({
+      organization_id: params.organizationId,
+      product_id: state.productId,
+      price_list_item_id: item.id,
+      previous_cost: item.cost,
+      new_cost: next,
+      method: book.settings.method,
+      origin: params.origin,
+      purchase_receipt_id: params.receiptId ?? null,
+      created_by: params.actorId ?? null,
+    });
+    result.updated += 1;
+  }
+  return result;
+}
+
+/**
+ * Después de recibir una compra: si la empresa lo tiene activo, actualiza el
+ * costo de los productos recibidos. Nunca hace fallar la recepción.
+ */
+export async function updateCostsAfterReceipt(params: {
+  organizationId: string;
+  productIds: string[];
+  receiptId: string;
+  actorId: string | null;
+}): Promise<void> {
+  try {
+    const settings = await getCostSettings(serviceDb(), params.organizationId);
+    if (!(settings.autoUpdateCost && params.productIds.length)) {
+      return;
+    }
+    await applyKardexCosts({
+      organizationId: params.organizationId,
+      productIds: [...new Set(params.productIds)],
+      origin: "compra",
+      receiptId: params.receiptId,
+      actorId: params.actorId,
+    });
+  } catch (error) {
+    console.warn("[costos] no se pudo actualizar el costo:", error);
+  }
+}
