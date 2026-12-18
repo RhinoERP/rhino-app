@@ -173,6 +173,36 @@ Pensado para vender a puntos de venta sin distribución (pos on, wholesale off).
   Acciones: `pos-reports.actions.ts` (+ conclusiones de RHINO si hay IA
   Comercial). UI `components/pos-reports/*`, Excel (8 hojas) y PDF.
 
+## Costos (Kardex)
+
+Página `costos` ("Costos (Kardex)" en Inventario). Ven quienes tienen
+`inventory.manage` o `columns.view_cost` (y admin); configuran admin e
+`inventory.manage`. Pestañas: Kardex por producto, Valorización (a una fecha,
+por depósito), Costo de lo vendido y margen (producto, categoría, cliente,
+vendedor, canal), Alertas y Configuración. Excel y PDF.
+- Motor puro y testeado: `modules/costs/kardex.ts` (PPP y PEPS, saldo
+  inicial, transferencias con su costo, stock negativo, `balanceAt`,
+  `costLookup`) y `costs.ts` (costo de compra, valorización, CMV, alertas).
+- Datos: `costs.service.ts`. Movimiento = `new_stock − previous_stock` de
+  `stock_movements` (embed `product_lots!stock_movements_lot_id_fkey`). Costo de
+  compra: `purchase_receipt_items.unit_cost` con descuentos de línea y global,
+  cotización de `supplier_invoices` si es en USD (sin cotización → alerta), +
+  flete/gastos (`purchase_extra_costs`, por valor) e impuestos no recuperables
+  si están activos. Lo que entra sin compra (devoluciones, reingresos, ajustes)
+  entra al costo del stock. Saldo inicial (stock sin movimiento, p. ej.
+  importado) = lista del proveedor vigente en la fecha del primer movimiento.
+- Ojo unidades: en productos KG/LT el stock está en kilos, pero en
+  `sales_order_items` `quantity` = piezas y `unit_quantity` = kilos → el CMV
+  usa kilos.
+- Config `cost_settings` (método PPP/PEPS, gastos, impuestos, auto-actualizar
+  default ON, % de salto). Al recibir una compra (`applyAtomicPurchaseReceipt`,
+  import dinámico, nunca hace fallar la recepción) el costo del ítem de la
+  lista vigente (solo ARS) pasa a ser el del Kardex; queda en
+  `product_cost_updates`. Botón "Actualizar todos los costos ahora".
+- Probado en vivo 18/12 (compra 000004 de TYBO CREMAC a $8.500/kg: 7.087,95 →
+  7.285,33). En `prueba-conectando` el costo de lista = precio de venta, por
+  eso el margen da ~0 y hay muchas alertas de "bajo costo": es el dato.
+
 ## Compras: pido y recibo
 
 `receive-purchase-now.action.ts` + `direct-receive-card.tsx` en Nueva compra:

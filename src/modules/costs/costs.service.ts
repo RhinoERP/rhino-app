@@ -421,7 +421,7 @@ async function fetchOrderData(
         db
           .from("purchase_order_items")
           .select(
-            "id, purchase_order_id, quantity, unit_cost, discount_percentage"
+            "id, purchase_order_id, quantity, subtotal, unit_cost, discount_percentage"
           )
           .eq("organization_id", organizationId)
           .in("purchase_order_id", group)
@@ -460,17 +460,22 @@ function orderRatios(data: OrderData): Map<string, OrderRatio> {
     const currency = text(order.currency) ?? "ARS";
     const rate = currency === "ARS" ? 1 : (data.rates.get(orderId) ?? null);
     const globalDiscountPct = num(order.global_discount_percentage);
-    const netTotal = (data.orderItems.get(orderId) ?? []).reduce(
-      (s, i) =>
-        s +
-        num(i.quantity) *
-          netPurchaseCost({
-            unitCost: num(i.unit_cost),
-            itemDiscountPct: num(i.discount_percentage),
-            globalDiscountPct,
-          }),
-      0
-    );
+    // Neto de la compra: subtotal de cada línea (sirve igual por kilo o
+    // por unidad) con el descuento global.
+    const netTotal =
+      (data.orderItems.get(orderId) ?? []).reduce(
+        (sum, i) =>
+          sum +
+          (num(i.subtotal) ||
+            num(i.quantity) *
+              netPurchaseCost({
+                unitCost: num(i.unit_cost),
+                itemDiscountPct: num(i.discount_percentage),
+                globalDiscountPct: 0,
+              })),
+        0
+      ) *
+      (1 - Math.min(Math.max(globalDiscountPct, 0), 100) / 100);
     const netArs = netTotal * (rate ?? 0);
     const extraArs =
       (data.extras.get(orderId) ?? 0) +
@@ -493,18 +498,21 @@ function lineUnitCost(
     return null;
   }
   const poItem = itemById.get(String(line.purchase_order_item_id));
-  const itemQty = num(poItem?.quantity);
   const itemTax = data.itemTax.get(String(line.purchase_order_item_id)) ?? 0;
+  // El impuesto de la línea, como proporción de su subtotal (por kilo o por
+  // unidad da lo mismo).
+  const lineSubtotal = num(poItem?.subtotal);
+  const net = netPurchaseCost({
+    unitCost: num(line.unit_cost),
+    itemDiscountPct: num(poItem?.discount_percentage),
+    globalDiscountPct: num(order.global_discount_percentage),
+  });
   return purchaseUnitCost({
-    net: netPurchaseCost({
-      unitCost: num(line.unit_cost),
-      itemDiscountPct: num(poItem?.discount_percentage),
-      globalDiscountPct: num(order.global_discount_percentage),
-    }),
+    net,
     currency: text(order.currency),
     exchangeRate: info.rate,
     extraRatio: info.ratio,
-    taxPerUnit: itemQty > 0 ? itemTax / itemQty : 0,
+    taxPerUnit: lineSubtotal > 0 ? (net * itemTax) / lineSubtotal : 0,
   });
 }
 
