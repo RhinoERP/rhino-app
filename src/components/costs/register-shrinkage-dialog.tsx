@@ -388,6 +388,7 @@ export function RegisterShrinkageDialog({
             <div className="space-y-1.5">
               <Label>Producto</Label>
               <ProductPicker
+                inline
                 onPick={(p) => {
                   setPicked(p);
                   setLotId("");

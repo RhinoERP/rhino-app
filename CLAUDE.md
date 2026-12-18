@@ -219,7 +219,10 @@ vendedor, canal), Alertas y Configuración. Excel y PDF.
     se aplica el movimiento.
   - "Dar de baja vencidos": todos los lotes vencidos con stock, de una.
   - Reporte: % sobre ventas contra objetivo, normal vs evitable, quién la
-    cargó, mes a mes, cantidad perdida. Lo viejo sin registro agrupa el motivo
+    cargó, mes a mes, cantidad perdida. Probado en vivo 18/12: rotura 4,2 kg
+    TYBO ($30.598, stock 400→395,8 kg y 100→99 piezas), aprobación de una
+    pendiente cargada a mano y baja de un lote vencido. Falta probar el aviso
+    (campanita/WhatsApp) con un usuario no administrador. Lo viejo sin registro agrupa el motivo
     del texto (`shrinkageMotive`). Motivos y montos en Configuración.
 - **Costo de reposición** (`replacementCost`): lo más nuevo entre la lista del
   proveedor y la última compra; si la lista la escribió el Kardex (último

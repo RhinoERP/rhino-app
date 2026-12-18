@@ -33,6 +33,9 @@ import type {
 import { dateTime, money, num } from "./costs-format";
 import { RegisterShrinkageDialog } from "./register-shrinkage-dialog";
 
+const dayText = (d: string | null) =>
+  d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : "—";
+
 /* Arriba de la pestaña Merma: cargar merma, vencidos y lo que falta aprobar. */
 
 const unitShort = (u: string) => {
@@ -200,7 +203,8 @@ function ExpiredDialog({
                 <span className="min-w-0 flex-1">
                   {l.product}
                   <span className="block text-muted-foreground text-xs">
-                    Lote {l.lotNumber} · {l.warehouse} · venció {l.expiration}
+                    Lote {l.lotNumber} · {l.warehouse} · venció{" "}
+                    {dayText(l.expiration)}
                   </span>
                 </span>
                 <span className="text-right tabular-nums">

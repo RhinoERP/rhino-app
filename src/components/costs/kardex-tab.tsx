@@ -33,10 +33,13 @@ export function ProductPicker({
   orgSlug,
   value,
   onPick,
+  inline = false,
 }: {
   orgSlug: string;
   value: ProductOption | null;
   onPick: (p: ProductOption) => void;
+  /** Dentro de una ventana: la lista empuja el contenido en vez de flotar. */
+  inline?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState<ProductOption[]>([]);
@@ -80,7 +83,12 @@ export function ProductPicker({
         value={query}
       />
       {open && options.length ? (
-        <ul className="absolute z-20 mt-1 max-h-72 w-full overflow-auto rounded-md border bg-popover p-1 shadow-md">
+        <ul
+          className={cn(
+            "mt-1 max-h-72 w-full overflow-auto rounded-md border bg-popover p-1 shadow-md",
+            inline ? "relative" : "absolute z-20"
+          )}
+        >
           {options.map((p) => (
             <li key={p.id}>
               <button

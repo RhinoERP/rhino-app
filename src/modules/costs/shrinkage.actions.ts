@@ -23,6 +23,9 @@ import {
 
 type Fail = { success: false; error: string };
 
+const arDay = (d: string | null) =>
+  d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : "?";
+
 function fail(error: unknown, fallback: string): Fail {
   if (error instanceof CostsError) {
     return { success: false, error: error.message };
@@ -245,7 +248,7 @@ export async function writeOffExpiredAction(
           quantity: lot.qty,
           unitQuantity: lot.units && lot.units > 0 ? lot.units : null,
           motiveId: v.motiveId,
-          note: `Lote ${lot.lotNumber} vencido el ${lot.expiration ?? "?"}`,
+          note: `Lote ${lot.lotNumber} vencido el ${arDay(lot.expiration)}`,
           origin: "vencidos",
         });
         value += res.value;
