@@ -211,6 +211,13 @@ vendedor, canal), Alertas y Configuración. Excel y PDF.
   20261218010000). Cierra meses terminados (último día), guarda stock valuado,
   a reposición, CMV, venta neta y merma; avisa si después se cargaron
   movimientos de ese mes; "Reabrir mes" lo borra para volver a cerrarlo.
+- Lista "vigente": la vista `products_with_price` toma la lista más nueva con
+  `valid_from <= hoy`; la ficha del producto (`fetchPriceListItem`) ahora
+  hace lo mismo (antes, con varias listas activas, mostraba una cualquiera).
+  La actualización automática escribe en esa lista y en la activa del
+  proveedor si es otra (`activePriceItems`).
+- Probado en vivo 18/12: merma de 12,5 kg "hormas vencidas" ($91.067, motivo
+  Vencido) y cierre de noviembre 2026 en `prueba-conectando`.
 - Probado en vivo 18/12 (compra 000004 de TYBO CREMAC a $8.500/kg: 7.087,95 →
   7.285,33). En `prueba-conectando` el costo de lista = precio de venta, por
   eso el margen da ~0 y hay muchas alertas de "bajo costo": es el dato.
