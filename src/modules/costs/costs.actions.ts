@@ -325,7 +325,7 @@ function overviewNotes(book: Book, truncated: boolean): string[] {
   ).length;
   if (opening) {
     notes.push(
-      `${opening} productos arrancan con un saldo inicial (stock que entró sin movimiento registrado), valuado a la primera compra o al costo de lista.`
+      `${opening} productos arrancan con un saldo inicial (stock que entró sin movimiento registrado), valuado con la lista del proveedor vigente en esa fecha (o la primera compra).`
     );
   }
   return notes;

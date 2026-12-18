@@ -551,6 +551,67 @@ async function loadReceiptCosts(
   return { costs, ordersWithoutRate };
 }
 
+// ─── Historial de listas (para valuar el saldo inicial) ────────────────────
+
+type ListPoint = { date: string; cost: number };
+
+async function loadListHistory(
+  db: SupabaseClient,
+  organizationId: string,
+  productIds: string[]
+): Promise<Map<string, ListPoint[]>> {
+  const history = new Map<string, ListPoint[]>();
+  for (const group of chunks(productIds)) {
+    const res = await fetchAll((from, to) =>
+      db
+        .from("price_list_items")
+        .select(
+          "product_id, cost_price, currency, price_lists!inner(organization_id, valid_from, currency)"
+        )
+        .eq("price_lists.organization_id", organizationId)
+        .in("product_id", group)
+        .order("id")
+        .range(from, to)
+    );
+    for (const row of res.rows) {
+      const list = row.price_lists as Row;
+      const currency = text(row.currency) ?? text(list.currency) ?? "ARS";
+      if (currency !== "ARS" || num(row.cost_price) <= 0) {
+        continue;
+      }
+      const key = String(row.product_id);
+      const points = history.get(key) ?? [];
+      points.push({
+        date: String(list.valid_from).slice(0, 10),
+        cost: num(row.cost_price),
+      });
+      history.set(key, points);
+    }
+  }
+  for (const points of history.values()) {
+    points.sort((a, b) => a.date.localeCompare(b.date));
+  }
+  return history;
+}
+
+/** Costo de lista vigente en una fecha (o la primera lista, si es anterior). */
+function listCostAt(
+  points: ListPoint[] | undefined,
+  day: string
+): number | null {
+  if (!points?.length) {
+    return null;
+  }
+  let cost = points[0].cost;
+  for (const p of points) {
+    if (p.date > day) {
+      break;
+    }
+    cost = p.cost;
+  }
+  return cost;
+}
+
 // ─── Kardex por producto ───────────────────────────────────────────────────
 
 export type CostBook = {
@@ -580,7 +641,7 @@ function groupByProduct(movements: RawMovement[]): Map<string, RawMovement[]> {
 function productState(
   info: ProductInfo,
   list: RawMovement[],
-  options: { method: CostMethod; openingQty: number }
+  options: { method: CostMethod; openingQty: number; history?: ListPoint[] }
 ): ProductCostState {
   // Una lista en dólares no sirve para valuar en pesos.
   const listCost =
@@ -589,10 +650,15 @@ function productState(
     [...list]
       .sort((a, b) => a.date.localeCompare(b.date))
       .find((m) => m.unitCost !== null)?.unitCost ?? null;
+  const firstDay = [...list]
+    .sort((a, b) => a.date.localeCompare(b.date))[0]
+    ?.date.slice(0, 10);
+  // El saldo inicial se valúa con la lista vigente en ese momento.
+  const listAtOpening = firstDay ? listCostAt(options.history, firstDay) : null;
   const kardex = buildKardex(list, {
     method: options.method,
     openingQty: options.openingQty,
-    openingCost: firstPurchase ?? listCost,
+    openingCost: listAtOpening ?? firstPurchase ?? listCost,
     fallbackCost: listCost ?? firstPurchase,
   });
   return {
@@ -646,7 +712,10 @@ export async function buildCostBook(
       ids.add(lot.productId);
     }
   }
-  const products = await loadProducts(db, organizationId, [...ids]);
+  const [products, history] = await Promise.all([
+    loadProducts(db, organizationId, [...ids]),
+    loadListHistory(db, organizationId, [...ids]),
+  ]);
   const states: ProductCostState[] = [];
   for (const productId of ids) {
     const info = products.get(productId);
@@ -655,6 +724,7 @@ export async function buildCostBook(
         productState(info, byProduct.get(productId) ?? [], {
           method,
           openingQty: opening.get(productId) ?? 0,
+          history: history.get(productId),
         })
       );
     }
@@ -705,7 +775,8 @@ export async function loadSaleLines(
       customer: String(r.cliente ?? "Sin cliente"),
       seller: String(r.vendedor ?? "Sin asignar"),
       channel: "Distribución",
-      qty: num(r.unidades),
+      // Por kilo/litro el stock se lleva en kilos: la venta también.
+      qty: num(r.kilos) > 0 ? num(r.kilos) : num(r.unidades),
       amount: num(r.importe),
     });
   }

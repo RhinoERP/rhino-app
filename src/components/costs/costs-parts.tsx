@@ -44,15 +44,15 @@ export function GroupBars({
         <ul className="space-y-2 text-sm">
           {rows.slice(0, limit).map((r) => (
             <li key={r.key}>
-              <div className="flex justify-between gap-2">
-                <span className="truncate">{r.key}</span>
-                <span className="shrink-0 tabular-nums">
-                  {money(r.value)}{" "}
-                  <span className="text-muted-foreground text-xs">
-                    {share(r.share)} · {num(r.qty)}
-                  </span>
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0 break-words">{r.key}</span>
+                <span className="shrink-0 font-medium tabular-nums">
+                  {money(r.value)}
                 </span>
               </div>
+              <p className="text-muted-foreground text-xs tabular-nums">
+                {share(r.share)} del total · {num(r.qty)} en stock
+              </p>
               <div className="mt-1 h-1.5 rounded-full bg-muted">
                 <div
                   className="h-full rounded-full bg-primary"
