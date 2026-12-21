@@ -310,10 +310,6 @@ export function ReceivablesTable({
       )}
 
       <BulkPaymentDialog
-        customers={customerOptions.map((opt) => ({
-          id: opt.value,
-          name: opt.label,
-        }))}
         onOpenChange={setBulkPaymentOpen}
         open={bulkPaymentOpen}
         orgSlug={orgSlug}
