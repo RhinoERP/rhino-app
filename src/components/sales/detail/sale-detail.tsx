@@ -695,7 +695,8 @@ function getSaleArcaBlockMessage(params: {
   }
 
   if (
-    params.invoiceType === "FACTURA_B" &&
+    (params.invoiceType === "FACTURA_B" ||
+      params.invoiceType === "FACTURA_CREDITO_MIPYME_B") &&
     normalizeCustomerTaxCondition(params.customerTaxCondition) ===
       "RESPONSABLE_INSCRIPTO"
   ) {

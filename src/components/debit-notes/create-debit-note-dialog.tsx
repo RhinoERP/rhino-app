@@ -53,6 +53,8 @@ const SUPPORTED_TYPES = new Set([
   "FACTURA_A_RETENCION",
   "FACTURA_B",
   "FACTURA_C",
+  "FACTURA_CREDITO_MIPYME_A",
+  "FACTURA_CREDITO_MIPYME_B",
 ]);
 const emptyItem = (): CreateDebitNoteItemInput => ({
   id: globalThis.crypto.randomUUID(),

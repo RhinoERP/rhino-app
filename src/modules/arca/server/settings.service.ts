@@ -188,6 +188,10 @@ function mapIssuerBranding(settings: OrganizationArcaSettingsRow | null) {
   };
 }
 
+function toFceTransferOption(value: string | null | undefined) {
+  return value === "SCA" || value === "ADC" ? value : null;
+}
+
 export function mapArcaSummary(params: {
   organizationCuit: string | null;
   settings: OrganizationArcaSettingsRow | null;
@@ -217,6 +221,11 @@ export function mapArcaSummary(params: {
     pointOfSale: params.settings?.point_of_sale ?? null,
     invoiceAAuthorizationType: toArcaInvoiceAAuthorizationType(
       params.settings?.invoice_a_authorization_type
+    ),
+    fceEnabled: params.settings?.fce_enabled ?? false,
+    fceCbu: params.settings?.fce_cbu ?? null,
+    fceTransferOption: toFceTransferOption(
+      params.settings?.fce_transfer_option
     ),
     status: toArcaStatus(params.settings?.status),
     lastTestedAt: params.settings?.last_tested_at ?? null,
@@ -366,6 +375,10 @@ export async function persistOrganizationArcaSettings(params: {
         mode: params.mode,
         point_of_sale: params.pointOfSale,
         invoice_a_authorization_type: params.invoiceAAuthorizationType,
+        fce_enabled: params.existingSettings?.fce_enabled ?? false,
+        fce_cbu: params.existingSettings?.fce_cbu ?? null,
+        fce_transfer_option:
+          params.existingSettings?.fce_transfer_option ?? null,
         issuer_business_name:
           issuerBusinessName !== undefined
             ? issuerBusinessName

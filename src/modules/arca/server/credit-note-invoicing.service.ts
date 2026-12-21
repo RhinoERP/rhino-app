@@ -23,6 +23,7 @@ import {
   isDefinitiveArcaRejection,
   sanitizeArcaErrorMessage,
 } from "../errors";
+import type { FceNoteMode } from "../fce-note-policy";
 import type { ArcaCreditNoteInvoiceResult } from "../types";
 import { validateOrganizationCuit } from "../validation";
 import {
@@ -34,6 +35,7 @@ import {
   isArcaCertificateExpired,
   resolveArcaOrganizationCredentials,
 } from "./client-factory";
+import { resolveFceNoteMode } from "./fce-note-state.service";
 import { toArcaStatus } from "./settings.service";
 import {
   assertFiscalVoucherIdentity,
@@ -83,6 +85,7 @@ type ValidatedCreditNoteContext = {
   creditNote: LoadedCreditNote;
   sale: LoadedSale;
   associatedVoucherDate: number;
+  fceMode?: FceNoteMode;
 };
 
 type CreditNoteValidationResult =
@@ -842,6 +845,13 @@ export async function validateCreditNoteForArca(params: {
 
   const validatedOrganizationCuit = validateOrganizationCuit(organizationCuit);
   const associatedVoucherDate = resolveAssociatedVoucherDate(sale);
+  const fceMode = await resolveFceNoteMode({
+    sale,
+    kind: "credit",
+    amount: creditNote.amount,
+    issuerCuit: validatedOrganizationCuit,
+    credentials: resolvedCredentials,
+  });
 
   return {
     kind: "ready",
@@ -856,6 +866,7 @@ export async function validateCreditNoteForArca(params: {
       creditNote,
       sale,
       associatedVoucherDate,
+      fceMode,
     },
   };
 }
@@ -868,6 +879,8 @@ export function buildArcaCreditNoteRequest(
     sale: context.sale,
     pointOfSale: context.resolvedCredentials.pointOfSale,
     associatedVoucherDate: context.associatedVoucherDate,
+    issuerCuit: context.organizationCuit,
+    fceMode: context.fceMode,
     ...(context.creditNote.salesChannel === "MERCADO_LIBRE" &&
     context.creditNote.issueDate
       ? { cbteFch: Number(context.creditNote.issueDate.replaceAll("-", "")) }
@@ -1177,6 +1190,7 @@ export async function emitCreditNote(params: {
     creditNoteId: context.creditNote.id,
     saleId: context.sale.id,
     invoiceType: context.creditNote.invoiceType,
+    fceMode: context.fceMode,
     creditNoteAmount: context.creditNote.amount,
     saleTotalAmount: context.sale.totalAmount,
     associatedVoucher,

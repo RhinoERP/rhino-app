@@ -1554,7 +1554,9 @@ export function CreateCreditNoteDialog({
                           esta factura hasta su saldo pendiente. Si sobra
                           importe, queda como saldo a favor. Al desactivarlo, la
                           factura no se modifica y toda la NC queda como saldo a
-                          favor.
+                          favor. Para una FCE, esta opción solo modifica la
+                          cuenta corriente interna: la anulación fiscal se
+                          determina al emitir, consultando el Registro FCE.
                         </TooltipContent>
                       </Tooltip>
                     </div>

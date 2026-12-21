@@ -45,6 +45,10 @@ const associated = z.object({
   Nro: z.number().int(),
   CbteFch: z.coerce.number().int(),
 });
+const optional = z.object({
+  Id: z.coerce.number().int(),
+  Valor: z.string(),
+});
 const fields = z.object({
   Concepto: z.number().int(),
   DocTipo: z.number().int(),
@@ -66,11 +70,17 @@ const fields = z.object({
   CanMisMonExt: z.enum(["S", "N"]).optional(),
 });
 const requestSchema = fields.extend({
+  FchVtoPago: z.coerce.number().int().optional(),
+  Opcionales: z.array(optional).optional(),
   Iva: z.array(vat).optional(),
   Tributos: z.array(tribute).optional(),
   CbtesAsoc: z.array(associated).optional(),
 });
 const infoSchema = fields.extend({
+  FchVtoPago: z.coerce.number().int().optional(),
+  Opcionales: z
+    .object({ Opcional: z.union([optional, z.array(optional)]) })
+    .optional(),
   Resultado: z.literal("A"),
   CodAutorizacion: z
     .union([z.string(), z.number()])
@@ -88,6 +98,27 @@ const infoSchema = fields.extend({
     .object({ CbteAsoc: z.union([associated, z.array(associated)]) })
     .optional(),
 });
+
+function matchesFceVoucherFields(
+  request: z.infer<typeof requestSchema>,
+  authorized: z.infer<typeof infoSchema>
+): boolean {
+  if (request.FchVtoPago === undefined) {
+    return true;
+  }
+  const options = (items: Array<{ Id: number; Valor: string }>) =>
+    JSON.stringify(
+      items
+        .filter(({ Id }) => Id === 2101 || Id === 27)
+        .map(({ Id, Valor }) => [Id, Valor])
+        .sort((a, b) => Number(a[0]) - Number(b[0]))
+    );
+  return (
+    request.FchVtoPago === authorized.FchVtoPago &&
+    options(request.Opcionales ?? []) ===
+      options([authorized.Opcionales?.Opcional ?? []].flat())
+  );
+}
 
 export async function reserveNextFiscalVoucher<
   T extends { PtoVta: number; CbteTipo: number },
@@ -220,7 +251,8 @@ export async function verifyReservedFiscalVoucher(
     (request.CanMisMonExt ?? "N") !== (authorized.CanMisMonExt ?? "N") ||
     canonical(expectedVat) !== canonical(actualVat) ||
     canonical(expectedTributes) !== canonical(actualTributes) ||
-    canonical(expectedSources) !== canonical(actualSources)
+    canonical(expectedSources) !== canonical(actualSources) ||
+    !matchesFceVoucherFields(request, authorized)
   ) {
     throw new ArcaValidationError(
       "El comprobante consultado no coincide con la solicitud guardada. Se conserva pendiente para revisión."

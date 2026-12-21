@@ -86,6 +86,9 @@ export type ArcaSettingsSummary = {
   mode: ArcaConnectionMode | null;
   pointOfSale: number | null;
   invoiceAAuthorizationType: ArcaInvoiceAAuthorizationType;
+  fceEnabled: boolean;
+  fceCbu: string | null;
+  fceTransferOption: "SCA" | "ADC" | null;
   status: ArcaConnectionStatus | null;
   lastTestedAt: string | null;
   lastError: string | null;

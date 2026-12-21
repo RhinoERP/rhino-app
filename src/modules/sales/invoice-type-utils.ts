@@ -22,6 +22,8 @@ export const ARCA_CBTE_TIPO: Partial<Record<InvoiceType, number>> = {
   FACTURA_A_RETENCION: 51,
   FACTURA_B: 6,
   FACTURA_C: 11,
+  FACTURA_CREDITO_MIPYME_A: 201,
+  FACTURA_CREDITO_MIPYME_B: 206,
   NOTA_DE_CREDITO_A: 3,
   NOTA_DE_CREDITO_B: 8,
   NOTA_DE_CREDITO_C: 13,
@@ -36,6 +38,8 @@ export const INVOICE_TYPE_LABELS: Record<InvoiceType, string> = {
   FACTURA_A_RETENCION: "Factura A con leyenda operación sujeta a retención",
   FACTURA_B: "Factura B",
   FACTURA_C: "Factura C",
+  FACTURA_CREDITO_MIPYME_A: "Factura de crédito electrónica MiPyME A",
+  FACTURA_CREDITO_MIPYME_B: "Factura de crédito electrónica MiPyME B",
   FACTURA_E: "Factura E",
   NOTA_DE_CREDITO_A: "Nota de crédito A",
   NOTA_DE_CREDITO_B: "Nota de crédito B",
@@ -54,6 +58,14 @@ export const INVOICE_TYPE_OPTIONS: InvoiceTypeOption[] = [
   },
   { value: "FACTURA_B", label: INVOICE_TYPE_LABELS.FACTURA_B },
   { value: "FACTURA_C", label: INVOICE_TYPE_LABELS.FACTURA_C },
+  {
+    value: "FACTURA_CREDITO_MIPYME_A",
+    label: INVOICE_TYPE_LABELS.FACTURA_CREDITO_MIPYME_A,
+  },
+  {
+    value: "FACTURA_CREDITO_MIPYME_B",
+    label: INVOICE_TYPE_LABELS.FACTURA_CREDITO_MIPYME_B,
+  },
   { value: "FACTURA_E", label: INVOICE_TYPE_LABELS.FACTURA_E },
 ];
 
@@ -62,11 +74,14 @@ export function getInvoiceTypeLabel(invoiceType: InvoiceType): string {
 }
 
 export function getInvoiceTypeLetter(invoiceType: InvoiceType): string {
-  if (invoiceType === "FACTURA_A" || invoiceType === "FACTURA_A_RETENCION") {
+  if (isFacturaAInvoiceType(invoiceType)) {
     return "A";
   }
 
-  if (invoiceType === "FACTURA_B") {
+  if (
+    invoiceType === "FACTURA_B" ||
+    invoiceType === "FACTURA_CREDITO_MIPYME_B"
+  ) {
     return "B";
   }
 
@@ -82,13 +97,25 @@ export function getInvoiceTypeLetter(invoiceType: InvoiceType): string {
 }
 
 export function isFacturaAInvoiceType(invoiceType: InvoiceType): boolean {
-  return invoiceType === "FACTURA_A" || invoiceType === "FACTURA_A_RETENCION";
+  return (
+    invoiceType === "FACTURA_A" ||
+    invoiceType === "FACTURA_A_RETENCION" ||
+    invoiceType === "FACTURA_CREDITO_MIPYME_A"
+  );
+}
+
+export function isFceInvoiceType(invoiceType: InvoiceType): boolean {
+  return (
+    invoiceType === "FACTURA_CREDITO_MIPYME_A" ||
+    invoiceType === "FACTURA_CREDITO_MIPYME_B"
+  );
 }
 
 export function isArcaSupportedInvoiceType(invoiceType: InvoiceType): boolean {
   return (
     isFacturaAInvoiceType(invoiceType) ||
     invoiceType === "FACTURA_B" ||
+    invoiceType === "FACTURA_CREDITO_MIPYME_B" ||
     invoiceType === "FACTURA_C"
   );
 }
@@ -116,10 +143,10 @@ export function getArcaCbteTipo(invoiceType: InvoiceType): number {
 export function getCreditNoteTypeForInvoice(
   invoiceType: string
 ): CreditNoteInvoiceType {
-  if (invoiceType.includes("FACTURA_A")) {
+  if (invoiceType.includes("FACTURA_A") || invoiceType.endsWith("MIPYME_A")) {
     return "NOTA_DE_CREDITO_A";
   }
-  if (invoiceType.includes("FACTURA_B")) {
+  if (invoiceType.includes("FACTURA_B") || invoiceType.endsWith("MIPYME_B")) {
     return "NOTA_DE_CREDITO_B";
   }
   return "NOTA_DE_CREDITO_C";
@@ -128,10 +155,10 @@ export function getCreditNoteTypeForInvoice(
 export function getDebitNoteTypeForInvoice(
   invoiceType: string
 ): DebitNoteInvoiceType {
-  if (invoiceType.includes("FACTURA_A")) {
+  if (invoiceType.includes("FACTURA_A") || invoiceType.endsWith("MIPYME_A")) {
     return "NOTA_DE_DEBITO_A";
   }
-  if (invoiceType.includes("FACTURA_B")) {
+  if (invoiceType.includes("FACTURA_B") || invoiceType.endsWith("MIPYME_B")) {
     return "NOTA_DE_DEBITO_B";
   }
   return "NOTA_DE_DEBITO_C";
