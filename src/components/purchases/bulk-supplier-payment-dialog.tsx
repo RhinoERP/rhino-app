@@ -502,6 +502,9 @@ export function BulkSupplierPaymentDialog({
                           <SelectItem disabled value="e-cheq">
                             E-Cheq (usar pago individual)
                           </SelectItem>
+                          <SelectItem disabled value="cheque_endosado">
+                            Cheque endosado (usar pago individual)
+                          </SelectItem>
                           <SelectItem value="tarjeta_de_credito">
                             Tarjeta de Crédito
                           </SelectItem>

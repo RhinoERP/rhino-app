@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
 import { deriveReceivableCreditSupplier } from "@/modules/collections/service/collections.service";
+import { mutateWithholdingPayment } from "@/modules/collections/service/withholding-payment.service";
 import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-method";
 import {
   assertPaymentExchangeRate,
@@ -13,6 +14,12 @@ import {
   resolvePayableExchangeRate,
   resolveReceivableExchangeRate,
 } from "@/modules/collections/utils/payment-rate";
+import {
+  readWithholdings,
+  type Withholding,
+  withholdingsSchema,
+  withholdingTotal,
+} from "@/modules/collections/utils/withholdings";
 import { recalculateCommissionsForPayment } from "@/modules/commissions/service/commissions-generation.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
@@ -48,6 +55,7 @@ export type UpdatePaymentInput = {
   paymentDate?: string;
   referenceNumber?: string;
   notes?: string;
+  withholdings?: Withholding[];
 };
 
 export type UpdatePaymentResult =
@@ -134,7 +142,7 @@ async function fetchReceivablePayment(
   return await supabase
     .from("receivable_payments")
     .select(
-      "id, amount, currency, exchange_rate, created_at, account_receivable_id, organization_id, payment_method"
+      "id, amount, currency, exchange_rate, created_at, account_receivable_id, organization_id, payment_method, withholdings, withholding_total, accounting_journal_entry_id"
     )
     .eq("id", paymentId)
     .eq("organization_id", orgId)
@@ -178,6 +186,7 @@ type UpdatePaymentContext = {
   notes: string | null;
   paymentMethodValue: Database["public"]["Enums"]["payment_method_type"];
   paymentMethod: PaymentMethod;
+  withholdings?: Withholding[];
 };
 
 const insertReceivableCredit = async ({
@@ -348,6 +357,51 @@ async function handleReceivablePayment(
     amount,
     effectiveExchangeRate
   );
+
+  const previousWithholdings = readWithholdings(payment.withholdings);
+  const withholdings = ctx.withholdings ?? previousWithholdings;
+  if (previousWithholdings.length || withholdings.length) {
+    try {
+      const result = await mutateWithholdingPayment(supabase, {
+        orgId,
+        accountId: payment.account_receivable_id,
+        paymentId,
+        action: "update",
+        expectedPending: Number(account.pending_balance),
+        payment: {
+          amount,
+          currency: currencyFields.currency,
+          amount_ars: currencyFields.amountArs,
+          exchange_rate: currencyFields.exchangeRate,
+          payment_method: paymentMethodValue,
+          payment_date: paymentDate,
+          reference_number: referenceNumber,
+          notes,
+          withholdings,
+        },
+      });
+      await recalculateCommissionsForPayment(
+        supabase,
+        orgId,
+        paymentId,
+        resolvePaymentCurrencyFields(
+          account.currency,
+          amount + withholdingTotal(withholdings),
+          effectiveExchangeRate
+        ).amountArs
+      );
+      return {
+        success: true,
+        newPendingBalance: result.pendingBalance,
+        newStatus: result.status,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
 
   const updatePayment = async (
     method: Database["public"]["Enums"]["payment_method_type"]
@@ -634,7 +688,22 @@ export async function updatePaymentAction(
   }
 
   const amount = truncateMoney(Number(input.amount));
-  if (!Number.isFinite(amount) || amount <= 0) {
+  const parsed = withholdingsSchema.safeParse(input.withholdings ?? []);
+  if (
+    !parsed.success ||
+    (input.type !== "receivable" && parsed.data.length > 0)
+  ) {
+    return {
+      success: false,
+      error: "Retenciones inválidas",
+      code: "invalid_amount",
+    };
+  }
+  if (
+    !Number.isFinite(amount) ||
+    amount < 0 ||
+    amount + withholdingTotal(parsed.data) <= 0
+  ) {
     return {
       success: false,
       error: "El monto debe ser mayor a cero",
@@ -659,6 +728,7 @@ export async function updatePaymentAction(
       notes,
       paymentMethodValue,
       paymentMethod: input.paymentMethod,
+      withholdings: input.withholdings === undefined ? undefined : parsed.data,
     };
 
     const result =

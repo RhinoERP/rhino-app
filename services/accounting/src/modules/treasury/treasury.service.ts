@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import Decimal from "decimal.js";
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { db } from "../../db/client";
 import type {
   Database,
@@ -1029,6 +1029,17 @@ export function createReceivedCheckService(input: CreateReceivedCheckInput) {
         });
       }
 
+      if (!input.receivablePaymentId && input.libradorId) {
+        const customer = await sql<{
+          id: string;
+        }>`select id from public.customers
+          where id = ${input.libradorId} and organization_id = ${input.orgId}`.execute(
+          trx
+        );
+        if (customer.rows.length === 0) {
+          throw AppError.notFound("Cliente de origen no encontrado");
+        }
+      }
       const check = await createReceivedCheck(
         { ...input, importe: normalizedAmount },
         operationId,

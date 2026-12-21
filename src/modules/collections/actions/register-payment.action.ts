@@ -10,6 +10,7 @@ import {
   previewAccountingEvent,
 } from "@/lib/accounting-server";
 import { truncateMoney } from "@/lib/decimal";
+import { createAdminClient } from "@/lib/supabase/admin-client";
 import { requireAuth } from "@/lib/supabase/auth";
 import { createClient } from "@/lib/supabase/server";
 import { isAccountingIntegrationEnabled } from "@/modules/accounting/service/accounting-integration.service";
@@ -23,6 +24,10 @@ import {
   rollbackCustomerCreditApplications,
 } from "@/modules/collections/service/credit-restoration.service";
 import {
+  mutateWithholdingPayment,
+  WithholdingMutationError,
+} from "@/modules/collections/service/withholding-payment.service";
+import {
   assertPaymentExchangeRate,
   type PaymentCurrencyFields,
   resolvePaymentCurrencyFields,
@@ -33,6 +38,11 @@ import {
   resolvePayableExchangeRate,
   resolveReceivableExchangeRate,
 } from "@/modules/collections/utils/payment-rate";
+import {
+  type Withholding,
+  withholdingsSchema,
+  withholdingTotal,
+} from "@/modules/collections/utils/withholdings";
 import { generateCommissions } from "@/modules/commissions/service/commissions-generation.service";
 import { guardOrganizationPermissionAccess } from "@/modules/organizations/service/module-access.service";
 import { getOrgSettings } from "@/modules/organizations/service/org-settings.service";
@@ -251,7 +261,12 @@ async function persistPaymentAccounting(params: {
     try {
       const preview = await previewAccountingEvent(params.accountingEvent);
       if (preview.estadoImputacion === "COMPLETO") {
-        await confirmAccountingEvent(params.accountingEvent);
+        const journalId = await confirmAccountingEvent(params.accountingEvent);
+        await params.supabase
+          .from(params.paymentTable)
+          .update({ accounting_journal_entry_id: journalId })
+          .eq("id", params.paymentId)
+          .eq("organization_id", params.orgId);
         return { paymentId: params.paymentId };
       }
     } catch {
@@ -644,6 +659,7 @@ const applySupplierCredits = async ({
   return { success: true, applied };
 };
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: payment creation coordinates transactional settlement, treasury, commissions, and accounting.
 async function createReceivablePaymentWithAccounting(params: {
   supabase: SupabaseServerClient;
   orgId: string;
@@ -663,6 +679,12 @@ async function createReceivablePaymentWithAccounting(params: {
   accountingIntegrationEnabled: boolean;
   automaticAccountingEnabled: boolean;
   commissionsEnabled: boolean;
+  withholdingSettlement?: {
+    items: Withholding[];
+    paymentId: string;
+    expectedPending: number;
+    creditIds: string[];
+  };
 }): Promise<
   | {
       success: true;
@@ -676,29 +698,80 @@ async function createReceivablePaymentWithAccounting(params: {
       paymentRolledBack: boolean;
     }
 > {
-  const { data: insertedPayment, error: insertError } = await params.supabase
-    .from("receivable_payments")
-    .insert({
-      organization_id: params.orgId,
-      account_receivable_id: params.receivable.id,
-      amount: truncateMoney(params.amount),
-      currency: params.currencyFields.currency,
-      exchange_rate: params.currencyFields.exchangeRate,
-      amount_ars: params.currencyFields.amountArs,
-      payment_method: params.paymentMethodValue,
-      payment_date: params.paymentDate,
-      reference_number: params.referenceNumber,
-      notes: params.notes,
-    })
-    .select(
-      "id, organization_id, account_receivable_id, amount, payment_method, payment_date, reference_number"
-    )
-    .single();
+  const paymentValues = {
+    organization_id: params.orgId,
+    account_receivable_id: params.receivable.id,
+    amount: truncateMoney(params.amount),
+    currency: params.currencyFields.currency,
+    exchange_rate: params.currencyFields.exchangeRate,
+    amount_ars: params.currencyFields.amountArs,
+    payment_method: params.paymentMethodValue,
+    payment_date: params.paymentDate,
+    reference_number: params.referenceNumber,
+    notes: params.notes,
+  };
+  let insertedPayment: PaymentInsertRow | null = null;
+  let insertError: { message: string } | null = null;
+  if (params.withholdingSettlement) {
+    try {
+      const result = await mutateWithholdingPayment(params.supabase, {
+        orgId: params.orgId,
+        accountId: params.receivable.id,
+        paymentId: params.withholdingSettlement.paymentId,
+        action: "create",
+        payment: {
+          ...paymentValues,
+          withholdings: params.withholdingSettlement.items,
+        },
+        expectedPending: params.withholdingSettlement.expectedPending,
+        creditIds: params.withholdingSettlement.creditIds,
+      });
+      insertedPayment = result.payment;
+    } catch (error) {
+      if (error instanceof WithholdingMutationError && error.definitive) {
+        insertError = { message: error.message };
+      } else {
+        // Resolve an ambiguous transport failure using the reserved payment ID
+        // before reversing credits or attempting another write.
+        const verification = await params.supabase
+          .from("receivable_payments")
+          .select(
+            "id, organization_id, account_receivable_id, amount, payment_method, payment_date, reference_number"
+          )
+          .eq("id", params.withholdingSettlement.paymentId)
+          .eq("organization_id", params.orgId)
+          .maybeSingle();
+        if (
+          verification.data?.account_receivable_id === params.receivable.id &&
+          Number(verification.data.amount) === params.amount
+        ) {
+          insertedPayment = verification.data as PaymentInsertRow;
+        } else {
+          return {
+            success: false,
+            paymentRolledBack: false,
+            error:
+              "No se pudo confirmar el estado de la cobranza. Revisá el historial antes de reintentar.",
+          };
+        }
+      }
+    }
+  } else {
+    const result = await params.supabase
+      .from("receivable_payments")
+      .insert(paymentValues)
+      .select(
+        "id, organization_id, account_receivable_id, amount, payment_method, payment_date, reference_number"
+      )
+      .single();
+    insertedPayment = result.data as PaymentInsertRow | null;
+    insertError = result.error;
+  }
 
-  if (insertError) {
+  if (insertError || !insertedPayment) {
     return {
       success: false,
-      error: `No se pudo registrar el pago: ${insertError.message}`,
+      error: `No se pudo registrar el pago: ${insertError?.message ?? "Sin respuesta"}`,
       paymentRolledBack: true,
     };
   }
@@ -714,6 +787,7 @@ async function createReceivablePaymentWithAccounting(params: {
       paymentMethod: params.paymentMethod,
       faceAmountArs: params.currencyFields.amountArs,
       receivedCheckData: params.receivedCheckData,
+      withholdingSettlement: Boolean(params.withholdingSettlement),
     });
     if (!receivedCheckResult.success) {
       return receivedCheckResult;
@@ -725,7 +799,11 @@ async function createReceivablePaymentWithAccounting(params: {
       {
         id: payment.id,
         account_receivable_id: payment.account_receivable_id,
-        amount: params.currencyFields.amountArs,
+        amount: resolvePaymentCurrencyFields(
+          params.currencyFields.currency,
+          params.amount + withholdingTotal(params.withholdingSettlement?.items),
+          params.currencyFields.exchangeRate
+        ).amountArs,
       },
     ]);
   }
@@ -747,13 +825,19 @@ async function createReceivablePaymentWithAccounting(params: {
       customer_id: params.receivable.customer_id,
       sales_order_id: params.receivable.sales_order_id ?? null,
     },
-    params.currencyFields.currency === "USD"
-      ? {
-          moneda: "USD",
-          tipoCambio: params.currencyFields.exchangeRate,
-          montoUSD: truncateMoney(params.amount),
-        }
-      : undefined
+    {
+      ...(params.currencyFields.currency === "USD"
+        ? {
+            moneda: "USD" as const,
+            tipoCambio: params.currencyFields.exchangeRate,
+            montoUSD: truncateMoney(
+              params.amount +
+                withholdingTotal(params.withholdingSettlement?.items)
+            ),
+          }
+        : {}),
+      withholdings: params.withholdingSettlement?.items,
+    }
   );
 
   const accountingPersistence = await persistPaymentAccounting({
@@ -774,6 +858,7 @@ async function createReceivablePaymentWithAccounting(params: {
   };
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: failed cheque registration must compensate the correct payment and credit effects.
 async function persistReceivedCheckForPayment(params: {
   supabase: SupabaseServerClient;
   orgId: string;
@@ -782,6 +867,7 @@ async function persistReceivedCheckForPayment(params: {
   paymentMethod: PaymentMethod;
   faceAmountArs: number;
   receivedCheckData: NonNullable<RegisterPaymentInput["receivedCheckData"]>;
+  withholdingSettlement?: boolean;
 }): Promise<
   | { success: true }
   | { success: false; error: string; paymentRolledBack: boolean }
@@ -802,6 +888,31 @@ async function persistReceivedCheckForPayment(params: {
     });
     return { success: true };
   } catch (error) {
+    if (params.withholdingSettlement) {
+      try {
+        await mutateWithholdingPayment(createAdminClient(), {
+          orgId: params.orgId,
+          accountId: params.payment.account_receivable_id as string,
+          paymentId: params.payment.id,
+          action: "rollback",
+        });
+      } catch {
+        return {
+          success: false,
+          error:
+            "El cheque no se registró y la cobranza requiere revisión manual. No vuelvas a intentarlo.",
+          paymentRolledBack: false,
+        };
+      }
+      return {
+        success: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "No se pudo registrar el cheque recibido",
+        paymentRolledBack: true,
+      };
+    }
     const { data: rolledBackPayment, error: rollbackError } =
       await params.supabase
         .from("receivable_payments")
@@ -1063,10 +1174,41 @@ async function applyReceivablePayment({
 
   const pendingBalance = truncateMoney(Number(receivable.pending_balance ?? 0));
   const totalAmount = truncateMoney(Number(receivable.total_amount ?? 0));
+  const withheld = withholdingTotal(input.withholdings);
+  if (
+    withheld > 0 &&
+    truncateMoney(amount + creditAmount + withheld) > pendingBalance
+  ) {
+    return {
+      success: false,
+      error: "La cobranza y las retenciones superan el saldo pendiente",
+      code: "amount_exceeds_pending",
+    };
+  }
+  const withholdingPaymentId =
+    withheld > 0 ? (input.operationId ?? crypto.randomUUID()) : undefined;
+  if (withholdingPaymentId) {
+    const { data: existing, error: lookupError } = await supabase
+      .from("receivable_payments")
+      .select("id")
+      .eq("id", withholdingPaymentId)
+      .eq("organization_id", orgId)
+      .maybeSingle();
+    if (lookupError) {
+      return { success: false, error: lookupError.message };
+    }
+    if (existing) {
+      return {
+        success: false,
+        error:
+          "Esta cobranza ya fue registrada. Revisá el historial antes de reintentar.",
+      };
+    }
+  }
   const totals = computePaymentTotals({
     pendingBalance,
     totalAmount,
-    amount,
+    amount: truncateMoney(amount + withheld),
     creditAmount,
   });
 
@@ -1114,7 +1256,7 @@ async function applyReceivablePayment({
     };
   }
 
-  if (amount > 0) {
+  if (amount > 0 || withheld > 0) {
     const effectiveExchangeRate = await resolveReceivableExchangeRate({
       supabase,
       orgId,
@@ -1122,7 +1264,7 @@ async function applyReceivablePayment({
     });
     const exchangeRateError = assertPaymentExchangeRate(
       receivable.currency,
-      amount,
+      amount + withheld,
       effectiveExchangeRate
     );
     if (exchangeRateError) {
@@ -1167,6 +1309,16 @@ async function applyReceivablePayment({
       accountingIntegrationEnabled,
       automaticAccountingEnabled,
       commissionsEnabled,
+      withholdingSettlement: withholdingPaymentId
+        ? {
+            items: input.withholdings ?? [],
+            paymentId: withholdingPaymentId,
+            expectedPending: Number(receivable.pending_balance ?? 0),
+            creditIds: creditResult.applications.map(
+              (application) => application.applicationId
+            ),
+          }
+        : undefined,
     });
 
     if (!paymentPersistence.success) {
@@ -1194,15 +1346,17 @@ async function applyReceivablePayment({
     paymentId = paymentPersistence.paymentId;
   }
 
-  const { error: updateError } = await supabase
-    .from("accounts_receivable")
-    .update({
-      pending_balance: truncateMoney(newPendingBalance),
-      status: toReceivableStatus(newStatus),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", receivable.id)
-    .eq("organization_id", orgId);
+  const { error: updateError } = withholdingPaymentId
+    ? { error: null }
+    : await supabase
+        .from("accounts_receivable")
+        .update({
+          pending_balance: truncateMoney(newPendingBalance),
+          status: toReceivableStatus(newStatus),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", receivable.id)
+        .eq("organization_id", orgId);
 
   if (updateError) {
     return {
@@ -1853,19 +2007,23 @@ function requiresTreasuryChecksPermission(
   return input.paymentMethod === "cheque" || input.paymentMethod === "e-cheq";
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: validates payment methods and dispatches the collection or payable workflow.
 export async function registerPaymentAction(
-  input: RegisterPaymentInput
+  rawInput: RegisterPaymentInput
 ): Promise<RegisterPaymentResult> {
-  await guardOrganizationPermissionAccess(input.orgSlug, "collections.manage");
+  await guardOrganizationPermissionAccess(
+    rawInput.orgSlug,
+    "collections.manage"
+  );
 
-  if (requiresTreasuryChecksPermission(input)) {
+  if (requiresTreasuryChecksPermission(rawInput)) {
     await guardOrganizationPermissionAccess(
-      input.orgSlug,
+      rawInput.orgSlug,
       "treasury.checks.manage"
     );
   }
 
-  const org = await getOrganizationBySlug(input.orgSlug);
+  const org = await getOrganizationBySlug(rawInput.orgSlug);
 
   if (!org?.id) {
     return {
@@ -1875,10 +2033,45 @@ export async function registerPaymentAction(
     };
   }
 
-  const amount = truncateMoney(Number(input.amount));
-  const creditAmount = truncateMoney(Number(input.creditAmount ?? 0));
+  const amount = truncateMoney(Number(rawInput.amount));
+  const creditAmount = truncateMoney(Number(rawInput.creditAmount ?? 0));
 
-  const amountError = validatePaymentAmounts(amount, creditAmount);
+  const parsedWithholdings = withholdingsSchema.safeParse(
+    rawInput.withholdings ?? []
+  );
+  if (
+    !parsedWithholdings.success ||
+    (rawInput.type !== "receivable" && parsedWithholdings.data.length > 0)
+  ) {
+    return {
+      success: false,
+      error: "Retenciones inválidas",
+      code: "invalid_amount",
+    };
+  }
+  const input = { ...rawInput, withholdings: parsedWithholdings.data };
+  const withheld = withholdingTotal(input.withholdings);
+  if (
+    withheld > 0 &&
+    amount <= 0 &&
+    (input.paymentMethod === "cheque" || input.paymentMethod === "e-cheq")
+  ) {
+    return {
+      success: false,
+      error: "El cheque recibido debe tener un importe mayor a cero",
+      code: "invalid_amount",
+    };
+  }
+  const amountError =
+    Number(input.creditAmount ?? 0) < 0 ||
+    !Number.isFinite(Number(input.creditAmount ?? 0)) ||
+    !Number.isFinite(Number(input.amount))
+      ? {
+          success: false as const,
+          error: "El crédito debe ser mayor o igual a cero",
+          code: "invalid_amount" as const,
+        }
+      : validatePaymentAmounts(amount, creditAmount + withheld);
   if (amountError) {
     return amountError;
   }

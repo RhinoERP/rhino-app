@@ -135,7 +135,13 @@ export async function reopenReceivableForRejectedCheck(params: {
 
   const payment = await trx
     .selectFrom("public.receivable_payments")
-    .select(["id", "account_receivable_id", "amount", "currency"])
+    .select([
+      "id",
+      "account_receivable_id",
+      "amount",
+      "currency",
+      "withholding_total",
+    ])
     .where("id", "=", receivablePaymentId)
     .where("organization_id", "=", orgId)
     .forUpdate()
@@ -162,7 +168,9 @@ export async function reopenReceivableForRejectedCheck(params: {
   const total = new Decimal(receivable.total_amount);
   const reopened = Decimal.min(
     total,
-    new Decimal(receivable.pending_balance).plus(payment.amount)
+    new Decimal(receivable.pending_balance)
+      .plus(payment.amount)
+      .plus(payment.withholding_total ?? 0)
   );
 
   await removeUnusedPaymentCredit({ trx, orgId, paymentId: payment.id });
@@ -179,6 +187,15 @@ export async function reopenReceivableForRejectedCheck(params: {
     .where("receivable_payment_id", "=", payment.id)
     .where("organization_id", "=", orgId)
     .execute();
+
+  if (new Decimal(payment.withholding_total ?? 0).gt(0)) {
+    await trx
+      .updateTable("public.customer_credit_applications")
+      .set({ receivable_payment_id: null })
+      .where("organization_id", "=", orgId)
+      .where("receivable_payment_id", "=", payment.id)
+      .execute();
+  }
 
   await trx
     .deleteFrom("public.receivable_payments")

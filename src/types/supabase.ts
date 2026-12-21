@@ -11300,6 +11300,8 @@ export type Database = {
                     receipt_pdf_url: string | null;
                     reference_number: string | null;
                     status: string;
+                    withholdings: Json;
+                    withholding_total: number;
                 };
                 ComputedFields: never;
                 Insert: {
@@ -11325,6 +11327,8 @@ export type Database = {
                     receipt_pdf_url?: string | null;
                     reference_number?: string | null;
                     status?: string;
+                    withholdings?: Json;
+                    withholding_total?: number;
                 };
                 Update: {
                     account_receivable_id?: string;
@@ -11349,6 +11353,8 @@ export type Database = {
                     receipt_pdf_url?: string | null;
                     reference_number?: string | null;
                     status?: string;
+                    withholdings?: Json;
+                    withholding_total?: number;
                 };
                 Relationships: [
                     {
@@ -17072,6 +17078,27 @@ export type Database = {
             };
         };
         Functions: {
+            register_bulk_withholding_payments: {
+                Args: {
+                    p_org_id: string;
+                    p_customer_id: string;
+                    p_group_id: string;
+                    p_payments: Json;
+                };
+                Returns: Json;
+            };
+            mutate_receivable_withholding_payment: {
+                Args: {
+                    p_org_id: string;
+                    p_account_id: string;
+                    p_payment_id: string;
+                    p_action: string;
+                    p_payment?: Json;
+                    p_credit_ids?: string[];
+                    p_expected_pending?: number | null;
+                };
+                Returns: Json;
+            };
             accept_organization_invitation: {
                 Args: {
                     lookup_invitation_token: string;

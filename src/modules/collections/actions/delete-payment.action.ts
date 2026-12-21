@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
+import { mutateWithholdingPayment } from "@/modules/collections/service/withholding-payment.service";
 import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-method";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
@@ -90,7 +91,9 @@ async function deleteReceivablePayment({
   // Get the payment to retrieve its amount
   const { data: payment, error: paymentError } = await supabase
     .from("receivable_payments")
-    .select("id, amount, account_receivable_id, payment_method")
+    .select(
+      "id, amount, account_receivable_id, payment_method, withholding_total, accounting_journal_entry_id"
+    )
     .eq("id", paymentId)
     .eq("organization_id", orgId)
     .eq("account_receivable_id", accountId)
@@ -119,6 +122,19 @@ async function deleteReceivablePayment({
     };
   }
 
+  if (Number(payment.withholding_total ?? 0) > 0) {
+    const result = await mutateWithholdingPayment(supabase, {
+      orgId,
+      accountId,
+      paymentId,
+      action: "delete",
+    });
+    return {
+      success: true,
+      newPendingBalance: result.pendingBalance,
+      newStatus: result.status,
+    };
+  }
   const paymentAmount = truncateMoney(Number(payment.amount ?? 0));
 
   // Get the receivable account

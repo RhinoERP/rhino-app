@@ -351,6 +351,19 @@ export function SupplierTransactionsDialog({
                       </p>
                     </div>
                   </div>
+                  {payment.items
+                    .flatMap((item) => item.endorsedChecks ?? [])
+                    .map((check) => (
+                      <p
+                        className="mt-1 text-muted-foreground text-xs"
+                        key={check.id}
+                      >
+                        Cheque {check.numero_cheque} ·{" "}
+                        {check.origin_customer_name ??
+                          "Cliente sin identificar"}{" "}
+                        · {formatCurrency(Number(check.importe), "ARS")}
+                      </p>
+                    ))}
                   {(payment.reference_number || payment.notes) && (
                     <div className="mt-2 text-muted-foreground text-xs">
                       {payment.reference_number ? (

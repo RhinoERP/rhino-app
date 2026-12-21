@@ -1,9 +1,15 @@
+import {
+  type AccountingPaymentMethodInput,
+  buildCobro,
+} from "@/lib/accounting-client";
 import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
+import type { AnyEvento } from "@/modules/accounting/types";
 import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-method";
 import { generateCommissions } from "@/modules/commissions/service/commissions-generation.service";
 import type { GroupAccount } from "@/modules/customers/utils/customer-group-finances";
 import { getOrganizationMembersWithUsersAdmin } from "@/modules/organizations/service/members.service";
+import { getOrgSettings } from "@/modules/organizations/service/org-settings.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { isPosCashPaymentMethod } from "@/modules/pos/utils/payment-method";
 import type { Database } from "@/types/supabase";
@@ -27,6 +33,12 @@ import type {
 } from "../types";
 import { parsePayableInvoiceOrders } from "../utils/payable-reference";
 import { suppliersFromSaleItems } from "../utils/receivable-suppliers";
+import {
+  allocateBulkWithholdings,
+  readWithholdings,
+  withholdingsSchema,
+  withholdingTotal,
+} from "../utils/withholdings";
 import { getPayableInvoiceDocuments } from "./payable-documents.service";
 
 type ReceivableRow = Database["public"]["Tables"]["accounts_receivable"]["Row"];
@@ -1806,7 +1818,16 @@ export async function processBulkPayment(
     notes,
   } = input;
 
-  const normalizedTotalAmount = truncateMoney(totalAmount);
+  const parsed = withholdingsSchema.safeParse(input.withholdings ?? []);
+  if (!(parsed.success && Number.isFinite(totalAmount)) || totalAmount < 0) {
+    return {
+      success: false,
+      error: "Retenciones o monto inválidos",
+      code: "invalid_amount",
+    };
+  }
+  const withheld = withholdingTotal(parsed.data);
+  const normalizedTotalAmount = truncateMoney(totalAmount + withheld);
 
   if (normalizedTotalAmount <= 0) {
     return {
@@ -1918,6 +1939,138 @@ export async function processBulkPayment(
     paymentDate ?? new Date().toISOString().split("T")[0];
   const sanitizedReference = referenceNumber?.trim() || null;
   const sanitizedNotes = notes?.trim() || null;
+
+  if (withheld > 0) {
+    if (creditBalance > 0) {
+      return {
+        success: false,
+        error:
+          "El importe recibido y las retenciones superan las deudas pendientes",
+        code: "invalid_amount",
+      };
+    }
+    const allocations = allocateBulkWithholdings(
+      distributions,
+      totalAmount,
+      parsed.data
+    );
+    const settings = await getOrgSettings(orgSlug);
+    const { data, error: registrationError } = await supabase.rpc(
+      "register_bulk_withholding_payments",
+      {
+        p_org_id: org.id,
+        p_customer_id: customerId,
+        p_group_id: input.operationId ?? crypto.randomUUID(),
+        p_payments: allocations.map((allocation) => ({
+          accountId: allocation.accountId,
+          paymentId: crypto.randomUUID(),
+          expectedPending: allocation.pendingBalance,
+          payment: {
+            amount: allocation.cash,
+            amount_ars: allocation.cash,
+            currency: "ARS",
+            exchange_rate: null,
+            payment_method: paymentMethodValue,
+            payment_date: paymentDateValue,
+            reference_number: sanitizedReference,
+            notes: sanitizedNotes,
+            withholdings: allocation.withholdings,
+          },
+        })),
+      }
+    );
+    if (registrationError || !Array.isArray(data)) {
+      return {
+        success: false,
+        error:
+          registrationError?.message ?? "No se pudo guardar la cobranza masiva",
+      };
+    }
+    const registeredPayments = data as unknown as Array<{
+      id: string;
+      organization_id: string;
+      account_receivable_id: string;
+      amount: number;
+      payment_method: string;
+      payment_date: string;
+      reference_number: string | null;
+      withholdings: unknown;
+    }>;
+    if (org.commissions_enabled) {
+      try {
+        await generateCommissions(
+          supabase,
+          org.id,
+          registeredPayments.map((payment) => ({
+            ...payment,
+            amount:
+              payment.amount +
+              withholdingTotal(readWithholdings(payment.withholdings)),
+          }))
+        );
+      } catch (accountingError) {
+        console.error(
+          "No se pudieron calcular las comisiones de la cobranza masiva",
+          accountingError
+        );
+      }
+    }
+    const accountingEvents: AnyEvento[] = [];
+    if (settings.accounting_integration_enabled) {
+      const { confirmAccountingEvent, previewAccountingEvent } = await import(
+        "@/lib/accounting-server"
+      );
+      for (const payment of registeredPayments) {
+        const account = arsAccounts.find(
+          (candidate) => candidate.id === payment.account_receivable_id
+        );
+        const event = buildCobro(
+          {
+            ...payment,
+            payment_method: paymentMethodValue.replaceAll(
+              " ",
+              "_"
+            ) as AccountingPaymentMethodInput,
+          },
+          {
+            customer_id: customerId,
+            sales_order_id: account?.sales_order_id ?? null,
+          },
+          { withholdings: readWithholdings(payment.withholdings) }
+        );
+        try {
+          if (
+            settings.automatic_accounting_enabled &&
+            (await previewAccountingEvent(event)).estadoImputacion ===
+              "COMPLETO"
+          ) {
+            const journalId = await confirmAccountingEvent(event);
+            await supabase
+              .from("receivable_payments")
+              .update({ accounting_journal_entry_id: journalId })
+              .eq("id", payment.id)
+              .eq("organization_id", org.id);
+            continue;
+          }
+        } catch (accountingError) {
+          console.error(
+            "No se pudo contabilizar automáticamente la cobranza",
+            accountingError
+          );
+        }
+        accountingEvents.push(event);
+      }
+    }
+    return {
+      success: true,
+      appliedAmount,
+      creditBalance: 0,
+      affectedAccounts: distributions.length,
+      distributions,
+      excludedUsdCount,
+      accountingEvents,
+    };
+  }
 
   // Insert payments
   const { data: insertedPayments, error: paymentsError } =

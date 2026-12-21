@@ -34,6 +34,7 @@ import {
   isValidAmountInput,
   normalizeAmountInput,
 } from "@/lib/amounts";
+import { useCustomers } from "@/modules/customers/hooks/use-customers";
 import { createChequeRecibidoAction } from "@/modules/treasury/actions/checks.action";
 import { useTreasuryOperationId } from "@/modules/treasury/hooks/use-treasury-operation-id";
 
@@ -45,6 +46,7 @@ const formSchema = z.object({
   fechaEmision: z.string().min(1, "Requerido"),
   fechaVencimiento: z.string().min(1, "Requerido"),
   librador: z.string().max(200).optional(),
+  originCustomerId: z.string().optional(),
   notas: z.string().max(500).optional(),
 });
 
@@ -65,6 +67,7 @@ export function ReceivedCheckFormDialog({
 }: Props) {
   const [isPending, startTransition] = useTransition();
   const { getOperationId, resetOperationId } = useTreasuryOperationId();
+  const { data: customers = [] } = useCustomers(orgSlug, "all");
   const today = new Date().toISOString().split("T")[0] ?? "";
 
   const form = useForm<FormValues>({
@@ -77,6 +80,7 @@ export function ReceivedCheckFormDialog({
       fechaEmision: today,
       fechaVencimiento: today,
       librador: "",
+      originCustomerId: "",
       notas: "",
     },
   });
@@ -102,6 +106,7 @@ export function ReceivedCheckFormDialog({
         fechaEmision: values.fechaEmision,
         fechaVencimiento: values.fechaVencimiento,
         librador: values.librador || undefined,
+        libradorId: values.originCustomerId || undefined,
         notas: values.notas || undefined,
       });
 
@@ -243,6 +248,37 @@ export function ReceivedCheckFormDialog({
                   <FormControl>
                     <Input placeholder="Nombre del librador" {...field} />
                   </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="originCustomerId"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Cliente de origen (opcional)</FormLabel>
+                  <Select
+                    onValueChange={(value) =>
+                      field.onChange(value === "none" ? "" : value)
+                    }
+                    value={field.value || "none"}
+                  >
+                    <FormControl>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="none">Sin identificar</SelectItem>
+                      {customers.map((customer) => (
+                        <SelectItem key={customer.id} value={customer.id}>
+                          {customer.business_name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   <FormMessage />
                 </FormItem>
               )}

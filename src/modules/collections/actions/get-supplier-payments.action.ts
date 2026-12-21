@@ -1,7 +1,9 @@
 "use server";
 
+import type { ReceivedCheck } from "@/lib/accounting-client";
 import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
+import { getEndorsedChecksByPayment } from "@/modules/collections/service/endorsed-payments.service";
 import { getPayableInvoiceDocuments } from "@/modules/collections/service/payable-documents.service";
 import { ensureCollectionsRead } from "@/modules/collections/utils/permissions";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
@@ -22,6 +24,7 @@ export type SupplierPaymentEntry = {
   purchase_order_id: string | null;
   supplier_invoice_id?: string | null;
   invoice_reference?: string | null;
+  endorsedChecks?: ReceivedCheck[];
 };
 
 type SupplierPaymentsInput = {
@@ -218,6 +221,19 @@ export async function getSupplierPaymentsAction(
 
     const payments = normalizePaymentRows(data as Record<string, unknown>[]);
     await attachInvoiceReferences(payments, org.id);
+    const checks = await getEndorsedChecksByPayment(
+      org.id,
+      payments
+        .filter((payment) => payment.payment_method === "cheque")
+        .map((payment) => payment.id)
+    );
+    for (const payment of payments) {
+      const endorsed = checks.get(payment.id);
+      if (endorsed?.length) {
+        payment.payment_method = "cheque_endosado";
+        payment.endorsedChecks = endorsed;
+      }
+    }
 
     return {
       success: true,

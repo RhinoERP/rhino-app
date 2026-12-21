@@ -253,13 +253,15 @@ router.get(
   validateQuery(ReceivedChecksQuerySchema),
   async (req, res, next) => {
     try {
-      const { org_id, estado } = req.query as {
+      const { org_id, estado, payable_payment_ids } = req.query as {
         org_id: string;
         estado?: string;
+        payable_payment_ids?: string;
       };
       const data = await listReceivedChecks(
         org_id,
-        estado as Parameters<typeof listReceivedChecks>[1]
+        estado as Parameters<typeof listReceivedChecks>[1],
+        payable_payment_ids?.split(",")
       );
       res.json({ ok: true, data });
     } catch (err) {

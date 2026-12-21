@@ -142,6 +142,8 @@ export type BulkPaymentInput = {
   orgSlug: string;
   customerId: string;
   totalAmount: number;
+  withholdings?: Withholding[];
+  operationId?: string;
   paymentMethod: PaymentMethod;
   paymentDate?: string;
   referenceNumber?: string;
@@ -155,6 +157,7 @@ export type BulkPaymentResult =
       creditBalance: number;
       affectedAccounts: number;
       distributions: BulkPaymentDistribution[];
+      accountingEvents?: AnyEvento[];
       /** Facturas en USD omitidas (se cobran con el pago individual). */
       excludedUsdCount?: number;
     }
@@ -226,12 +229,14 @@ export type PayablesMetrics = {
 };
 
 import type { AnyEvento } from "@/modules/accounting/types";
+import type { Withholding } from "./utils/withholdings";
 
 export type RegisterPaymentInput = {
   orgSlug: string;
   accountId: string;
   amount: number;
   creditAmount?: number;
+  withholdings?: Withholding[];
   /** Apply this exact customer credit instead of consuming the FIFO balance. */
   customerCreditId?: string;
   /** @deprecated Ignored: the server inherits the quote from the source document. */

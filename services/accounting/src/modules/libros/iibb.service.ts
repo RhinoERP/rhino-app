@@ -46,7 +46,8 @@ export async function queryLibroIIBB(params: LibroQuery): Promise<IIBBResult> {
         je.referencia_id,
         coa.nombre              AS cuenta_nombre,
         coa.account_code        AS cuenta_codigo,
-        jel.debe + jel.haber    AS monto_iibb
+        CASE WHEN coa.account_code = 'RETENCIONES_IIBB'
+          THEN jel.debe - jel.haber ELSE jel.debe + jel.haber END AS monto_iibb
       FROM accounting.journal_entry_lines jel
       INNER JOIN accounting.journal_entries je ON je.id = jel.journal_entry_id
       INNER JOIN accounting.chart_of_accounts coa ON coa.id = jel.cuenta_id

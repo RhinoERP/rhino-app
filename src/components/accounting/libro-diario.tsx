@@ -31,6 +31,7 @@ const TIPOS_EVENTO = [
   { value: "ND_VENTA", label: "ND Venta" },
   { value: "NC_COMPRA", label: "NC Compra" },
   { value: "COBRO", label: "Cobro" },
+  { value: "COBRO_RETENCION_AJUSTE", label: "Ajuste de retenciones" },
   { value: "ORDEN_PAGO", label: "Orden de Pago" },
   { value: "ASIENTO_MANUAL", label: "Asiento Manual" },
   { value: "CONTRA_ASIENTO", label: "Contra Asiento" },
@@ -114,7 +115,9 @@ function DiarioRow({
           <div className="space-y-1">
             <span className="font-medium">{row.descripcion ?? "—"}</span>
             <p className="text-muted-foreground text-xs">
-              {row.tipo_evento ?? "Sin tipo"}
+              {row.tipo_evento === "COBRO_RETENCION_AJUSTE"
+                ? "Ajuste de retenciones"
+                : (row.tipo_evento ?? "Sin tipo")}
             </p>
           </div>
         ) : null}

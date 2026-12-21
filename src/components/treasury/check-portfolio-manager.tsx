@@ -284,6 +284,8 @@ function ReceivedChecksTab({
               <TableHead>Tipo</TableHead>
               <TableHead>Banco emisor</TableHead>
               <TableHead>Librador</TableHead>
+              <TableHead>Cliente de origen</TableHead>
+              <TableHead>Endosado a</TableHead>
               <TableHead className="text-right">Importe</TableHead>
               <TableHead>Vencimiento</TableHead>
               <TableHead>Estado</TableHead>
@@ -295,7 +297,7 @@ function ReceivedChecksTab({
               <TableRow>
                 <TableCell
                   className="py-6 text-center text-muted-foreground text-sm"
-                  colSpan={8}
+                  colSpan={10}
                 >
                   Sin cheques recibidos
                 </TableCell>
@@ -319,6 +321,12 @@ function ReceivedChecksTab({
                 </TableCell>
                 <TableCell className="text-sm">{c.banco_emisor}</TableCell>
                 <TableCell className="text-sm">{c.librador ?? "—"}</TableCell>
+                <TableCell className="text-sm">
+                  {c.origin_customer_name ?? "—"}
+                </TableCell>
+                <TableCell className="text-sm">
+                  {c.endorsement_supplier_name ?? "—"}
+                </TableCell>
                 <TableCell className="text-right font-mono text-sm">
                   {formatCurrency(Number(c.importe))}
                 </TableCell>

@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
+import { AsientoModal } from "@/components/accounting/asiento-modal";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import {
@@ -49,16 +50,25 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import type { AnyEvento } from "@/modules/accounting/types";
+import { markPaymentAccountingJournalAction } from "@/modules/collections/actions/register-payment.action";
 import type {
   BulkPaymentInput,
   BulkPaymentPreviewResponse,
   PaymentMethod,
 } from "@/modules/collections/types";
+import {
+  type Withholding,
+  withholdingsSchema,
+  withholdingTotal,
+} from "@/modules/collections/utils/withholdings";
+import { useTreasuryOperationId } from "@/modules/treasury/hooks/use-treasury-operation-id";
 import { BulkPaymentPreview } from "./bulk-payment-preview";
+import { WithholdingsSection } from "./withholdings-section";
 
 const formSchema = z.object({
   customerId: z.string().min(1, "Selecciona un cliente"),
-  totalAmount: z.number().positive("El monto debe ser mayor a cero"),
+  totalAmount: z.number().nonnegative("El monto debe ser mayor o igual a cero"),
   paymentMethod: z.enum([
     "efectivo",
     "transferencia",
@@ -89,6 +99,10 @@ export function BulkPaymentDialog({
   preselectedCustomerId,
 }: BulkPaymentDialogProps) {
   const [showPreview, setShowPreview] = useState(false);
+  const [accountingEvents, setAccountingEvents] = useState<AnyEvento[]>([]);
+  const [uploadingCertificate, setUploadingCertificate] = useState(false);
+  const [withholdings, setWithholdings] = useState<Withholding[]>([]);
+  const { getOperationId, resetOperationId } = useTreasuryOperationId();
   const [customerOpen, setCustomerOpen] = useState(false);
 
   const queryClient = useQueryClient();
@@ -107,6 +121,7 @@ export function BulkPaymentDialog({
 
   const customerId = form.watch("customerId");
   const totalAmount = form.watch("totalAmount");
+  const appliedTotal = totalAmount + withholdingTotal(withholdings);
 
   // Reset preselected customer when dialog opens
   useEffect(() => {
@@ -118,14 +133,14 @@ export function BulkPaymentDialog({
   // Fetch distribution preview
   const { data: previewData, isLoading: isLoadingPreview } =
     useQuery<BulkPaymentPreviewResponse>({
-      queryKey: ["bulk-payment-preview", orgSlug, customerId, totalAmount],
+      queryKey: ["bulk-payment-preview", orgSlug, customerId, appliedTotal],
       queryFn: async () => {
-        if (!customerId || totalAmount <= 0) {
+        if (!customerId || appliedTotal <= 0) {
           return { distributions: [], excludedUsdCount: 0, usdOnly: false };
         }
 
         const response = await fetch(
-          `/api/collections/bulk-payment-preview?orgSlug=${orgSlug}&customerId=${customerId}&totalAmount=${totalAmount}`
+          `/api/collections/bulk-payment-preview?orgSlug=${orgSlug}&customerId=${customerId}&totalAmount=${appliedTotal}`
         );
 
         if (!response.ok) {
@@ -134,7 +149,7 @@ export function BulkPaymentDialog({
 
         return response.json();
       },
-      enabled: Boolean(customerId && totalAmount > 0),
+      enabled: Boolean(customerId && appliedTotal > 0),
     });
 
   const preview = previewData?.distributions ?? [];
@@ -147,6 +162,8 @@ export function BulkPaymentDialog({
         orgSlug,
         customerId: values.customerId,
         totalAmount: values.totalAmount,
+        withholdings,
+        operationId: getOperationId(),
         paymentMethod: values.paymentMethod as PaymentMethod,
         paymentDate: format(values.paymentDate, "yyyy-MM-dd"),
         referenceNumber: values.referenceNumber,
@@ -185,8 +202,14 @@ export function BulkPaymentDialog({
         `Pago masivo procesado exitosamente. ${result.affectedAccounts} facturas actualizadas.${creditMessage}${usdMessage}`
       );
 
-      onOpenChange(false);
+      if (result.accountingEvents?.length) {
+        setAccountingEvents(result.accountingEvents);
+      } else {
+        onOpenChange(false);
+      }
       form.reset();
+      setWithholdings([]);
+      resetOperationId();
       setShowPreview(false);
     },
     onError: (error) => {
@@ -197,6 +220,25 @@ export function BulkPaymentDialog({
   });
 
   const handleSubmit = (values: FormValues) => {
+    if (uploadingCertificate) {
+      return;
+    }
+    if (
+      !withholdingsSchema.safeParse(withholdings).success ||
+      appliedTotal <= 0
+    ) {
+      toast.error("Completá el importe de la cobranza y sus retenciones");
+      return;
+    }
+    if (
+      withholdings.length &&
+      preview.reduce((sum, entry) => sum + entry.appliedAmount, 0) + 0.001 <
+        appliedTotal &&
+      showPreview
+    ) {
+      toast.error("La cobranza supera el saldo pendiente");
+      return;
+    }
     if (!showPreview) {
       setShowPreview(true);
       return;
@@ -215,6 +257,37 @@ export function BulkPaymentDialog({
     }
     return showPreview ? "Confirmar Pago" : "Ver Distribución";
   };
+
+  const advanceAccounting = () => {
+    setAccountingEvents((events) => events.slice(1));
+    if (accountingEvents.length <= 1) {
+      onOpenChange(false);
+    }
+  };
+  if (accountingEvents[0]) {
+    return (
+      <AsientoModal
+        eventoPayload={accountingEvents[0]}
+        key={accountingEvents[0].idempotencyKey}
+        mode="gate"
+        onCancel={advanceAccounting}
+        onConfirm={async (journalEntryId) => {
+          const result = await markPaymentAccountingJournalAction({
+            orgSlug,
+            type: "receivable",
+            paymentId: accountingEvents[0].referenciaId,
+            journalEntryId,
+          });
+          if (!result.success) {
+            toast.error(result.error);
+          }
+          advanceAccounting();
+        }}
+        open={true}
+        persistAs="formal"
+      />
+    );
+  }
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
@@ -248,7 +321,7 @@ export function BulkPaymentDialog({
                   excludedUsdCount={excludedUsdCount}
                   isLoading={isLoadingPreview}
                   preview={preview}
-                  totalAmount={totalAmount}
+                  totalAmount={appliedTotal}
                   usdOnly={usdOnly}
                 />
               </div>
@@ -354,6 +427,18 @@ export function BulkPaymentDialog({
                       <FormMessage />
                     </FormItem>
                   )}
+                />
+
+                <WithholdingsSection
+                  currency="ARS"
+                  items={withholdings}
+                  onChange={(items) => {
+                    setWithholdings(items);
+                    resetOperationId();
+                  }}
+                  onUploadingChange={setUploadingCertificate}
+                  orgSlug={orgSlug}
+                  received={totalAmount}
                 />
 
                 <FormField
@@ -482,6 +567,8 @@ export function BulkPaymentDialog({
                 onClick={() => {
                   onOpenChange(false);
                   form.reset();
+                  setWithholdings([]);
+                  resetOperationId();
                   setShowPreview(false);
                 }}
                 type="button"
@@ -492,6 +579,7 @@ export function BulkPaymentDialog({
               <Button
                 disabled={
                   mutation.isPending ||
+                  uploadingCertificate ||
                   (showPreview && (!preview || preview.length === 0))
                 }
                 type="submit"

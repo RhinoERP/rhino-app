@@ -104,6 +104,13 @@ export const CreateReceivedCheckSchema = z
 
 export const ReceivedChecksQuerySchema = z.object({
   org_id: uuidStr,
+  payable_payment_ids: z
+    .string()
+    .refine(
+      (value) =>
+        z.array(uuidStr).min(1).max(100).safeParse(value.split(",")).success
+    )
+    .optional(),
   estado: z
     .enum(["EN_CARTERA", "DEPOSITADO", "ENDOSADO", "RECHAZADO", "ANULADO"])
     .optional(),

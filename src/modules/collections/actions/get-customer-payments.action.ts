@@ -3,6 +3,10 @@
 import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
 import { ensureCollectionsRead } from "@/modules/collections/utils/permissions";
+import {
+  readWithholdings,
+  type Withholding,
+} from "@/modules/collections/utils/withholdings";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import type { Database } from "@/types/supabase";
 
@@ -22,6 +26,7 @@ export type CustomerPaymentEntry = {
   source: "payment" | "credit";
   receipt_number: string | null;
   receipt_pdf_url: string | null;
+  withholdings?: Withholding[];
 };
 
 type CustomerPaymentsInput = {
@@ -125,6 +130,7 @@ const normalizePaymentRow = (
         ? row.account_receivable_id
         : null,
     amount: truncateMoney(Number(row.amount) || 0),
+    withholdings: readWithholdings(row.withholdings),
     currency: getCurrencyFromRow(row),
     payment_method: normalizePaymentMethod(
       typeof row.payment_method === "string" ? row.payment_method : null
@@ -222,6 +228,7 @@ export async function getCustomerPaymentsAction(
         payment_group_id,
         receipt_number,
         receipt_pdf_url,
+        withholdings,
         accounts_receivable!inner(
           customer_id,
           sale:sales_orders(invoice_number, sale_number)

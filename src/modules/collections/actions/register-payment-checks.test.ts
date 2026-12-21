@@ -527,3 +527,93 @@ describe("rollback de créditos al fallar el cheque", () => {
     ]);
   });
 });
+
+describe("registro de cobranzas con retenciones", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("persiste el dinero recibido y las retenciones en una sola mutación del saldo", async () => {
+    const rpc = vi.fn(async () => ({
+      data: {
+        payment: {
+          ...payment,
+          id: "withheld-payment",
+          amount: 95,
+          payment_method: "transferencia",
+        },
+        pendingBalance: 0,
+        status: "PAID",
+      },
+      error: null,
+    }));
+    const accountQuery = makeQuery(receivable);
+    const update = vi.fn(() => accountQuery);
+    accountQuery.update = update;
+    const from = vi.fn((table: string) => {
+      if (table === "accounts_receivable") {
+        return accountQuery;
+      }
+      if (table === "receivable_payments") {
+        return makeQuery(null);
+      }
+      throw new Error(`Unexpected query of ${table}`);
+    });
+    createClient.mockResolvedValue({ from, rpc });
+    const result = await registerPaymentAction({
+      orgSlug: "org",
+      accountId: "ar-1",
+      amount: 95,
+      paymentMethod: "transferencia",
+      type: "receivable",
+      paymentDate: "2026-12-21",
+      withholdings: [
+        { type: "ganancias", amount: 3 },
+        { type: "iibb", amount: 2 },
+      ],
+    });
+    expect(result).toMatchObject({
+      success: true,
+      newPendingBalance: 0,
+      newStatus: "PAID",
+      paymentId: "withheld-payment",
+    });
+    expect(rpc).toHaveBeenCalledWith(
+      "mutate_receivable_withholding_payment",
+      expect.objectContaining({
+        p_expected_pending: 100,
+        p_action: "create",
+        p_payment: expect.objectContaining({
+          amount: 95,
+          amount_ars: 95,
+          withholdings: [
+            { type: "ganancias", amount: 3 },
+            { type: "iibb", amount: 2 },
+          ],
+        }),
+      })
+    );
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("rechaza retenciones que exceden el saldo y evita generar crédito ficticio", async () => {
+    const rpc = vi.fn();
+    createClient.mockResolvedValue({
+      rpc,
+      from: vi.fn(() => makeQuery(receivable)),
+    });
+    const result = await registerPaymentAction({
+      orgSlug: "org",
+      accountId: "ar-1",
+      amount: 95,
+      paymentMethod: "transferencia",
+      type: "receivable",
+      withholdings: [{ type: "iva", amount: 6 }],
+    });
+    expect(result).toMatchObject({
+      success: false,
+      code: "amount_exceeds_pending",
+    });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+});

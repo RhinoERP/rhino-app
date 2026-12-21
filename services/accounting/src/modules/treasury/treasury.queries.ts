@@ -255,18 +255,43 @@ export async function applyMovementToBalance(options: {
 
 export function listReceivedChecks(
   orgId: string,
-  estado?: ReceivedCheckEstado
-): Promise<ReceivedCheck[]> {
+  estado?: ReceivedCheckEstado,
+  payablePaymentIds?: string[]
+) {
   let query = db
-    .selectFrom("accounting.received_checks")
-    .selectAll()
-    .where("org_id", "=", orgId);
+    .selectFrom("accounting.received_checks as check_row")
+    .leftJoin("accounting.received_check_endorsements as endorsement", (join) =>
+      join
+        .onRef("endorsement.received_check_id", "=", "check_row.id")
+        .onRef("endorsement.org_id", "=", "check_row.org_id")
+    )
+    .selectAll("check_row")
+    .select([
+      "endorsement.payable_payment_id as endorsement_payment_id",
+      "endorsement.supplier_id as endorsement_supplier_id",
+      sql<string | null>`(select c.business_name from public.customers c
+        where c.id = check_row.librador_id and c.organization_id = check_row.org_id)`.as(
+        "origin_customer_name"
+      ),
+      sql<string | null>`(select s.name from public.suppliers s
+        where s.id = endorsement.supplier_id and s.organization_id = check_row.org_id)`.as(
+        "endorsement_supplier_name"
+      ),
+    ])
+    .where("check_row.org_id", "=", orgId);
 
   if (estado) {
-    query = query.where("estado", "=", estado);
+    query = query.where("check_row.estado", "=", estado);
+  }
+  if (payablePaymentIds?.length) {
+    query = query.where(
+      "endorsement.payable_payment_id",
+      "in",
+      payablePaymentIds
+    );
   }
 
-  return query.orderBy("fecha_vencimiento", "asc").execute();
+  return query.orderBy("check_row.fecha_vencimiento", "asc").execute();
 }
 
 export function getReceivedCheckById(

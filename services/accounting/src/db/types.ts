@@ -333,6 +333,7 @@ export type PublicAccountsReceivable =
   Selectable<PublicAccountsReceivableTable>;
 
 export type PublicReceivablePaymentsTable = {
+  withholding_total: Generated<string>;
   id: Generated<string>;
   organization_id: string;
   account_receivable_id: string;
@@ -355,6 +356,7 @@ export type PublicCustomerCreditsTable = {
 };
 
 export type PublicCustomerCreditApplicationsTable = {
+  receivable_payment_id: string | null;
   id: Generated<string>;
   organization_id: string;
   customer_credit_id: string | null;

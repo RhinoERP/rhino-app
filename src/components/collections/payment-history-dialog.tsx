@@ -39,7 +39,12 @@ import {
   getPaymentHistoryAction,
   type PaymentHistoryEntry,
 } from "@/modules/collections/actions/get-payment-history.action";
+import { getWithholdingCertificateUrlAction } from "@/modules/collections/actions/withholding-certificate.action";
 import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-method";
+import {
+  withholdingLabel,
+  withholdingTotal,
+} from "@/modules/collections/utils/withholdings";
 import { RegisterPaymentDialog } from "./register-payment-dialog";
 
 type PaymentHistoryDialogProps = {
@@ -55,6 +60,71 @@ type PaymentHistoryDialogProps = {
   totalAmount: number;
   currency?: string;
 };
+
+function PaymentMethodLabel({ payment }: { payment: PaymentHistoryEntry }) {
+  return (
+    <p>
+      Método:{" "}
+      <span className="font-medium">
+        {payment.endorsedChecks?.length
+          ? "Cheque endosado"
+          : payment.payment_method}
+      </span>
+    </p>
+  );
+}
+
+function PaymentWithholdingDetails({
+  payment,
+  currency,
+  orgSlug,
+  onError,
+}: {
+  payment: PaymentHistoryEntry;
+  currency: string;
+  orgSlug: string;
+  onError: (message: string) => void;
+}) {
+  const items = payment.withholdings ?? [];
+  if (!items.length) {
+    return null;
+  }
+  return (
+    <>
+      {items.map((item, index) => (
+        <p key={item.id ?? `${item.type}-${index}`}>
+          {withholdingLabel(item.type)}: {formatCurrency(item.amount, currency)}
+          {item.certificateNumber ? ` · Cert. ${item.certificateNumber}` : ""}
+          {item.certificateStoragePath && (
+            <Button
+              onClick={async () => {
+                const result = await getWithholdingCertificateUrlAction(
+                  orgSlug,
+                  payment.id,
+                  index
+                );
+                if (result.success) {
+                  window.location.assign(result.url);
+                } else {
+                  onError(result.error);
+                }
+              }}
+              size="sm"
+              type="button"
+              variant="link"
+            >
+              Ver comprobante
+            </Button>
+          )}
+        </p>
+      ))}
+      <p className="font-medium">
+        Total aplicado:{" "}
+        {formatCurrency(payment.amount + withholdingTotal(items), currency)}
+      </p>
+    </>
+  );
+}
 
 function PaymentAmountLabel({
   payment,
@@ -339,12 +409,20 @@ export function PaymentHistoryDialog({
                   </div>
                 </div>
                 <div className="mt-1 text-muted-foreground text-xs">
-                  <p>
-                    Método:{" "}
-                    <span className="font-medium">
-                      {payment.payment_method}
-                    </span>
-                  </p>
+                  <PaymentMethodLabel payment={payment} />
+                  <PaymentWithholdingDetails
+                    currency={currency}
+                    onError={setError}
+                    orgSlug={orgSlug}
+                    payment={payment}
+                  />
+                  {payment.endorsedChecks?.map((check) => (
+                    <p key={check.id}>
+                      Cheque {check.numero_cheque} ·{" "}
+                      {check.origin_customer_name ?? "Cliente sin identificar"}{" "}
+                      · {formatCurrency(Number(check.importe), "ARS")}
+                    </p>
+                  ))}
                   {payment.reference_number ? (
                     <p>
                       Referencia:{" "}

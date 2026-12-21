@@ -580,6 +580,20 @@ export function createMovimientoBancarioServer(
 
 // ── Cheques recibidos ─────────────────────────────────────────────────────────
 
+export function fetchEndorsedChecksServer(
+  orgId: string,
+  payablePaymentIds: string[]
+): Promise<ReceivedCheck[]> {
+  if (payablePaymentIds.length === 0) {
+    return Promise.resolve([]);
+  }
+  const params = new URLSearchParams({
+    org_id: orgId,
+    payable_payment_ids: payablePaymentIds.join(","),
+  });
+  return serviceGet(`tesoreria/cheques/recibidos?${params}`);
+}
+
 export function createChequeRecibidoServer(
   input: CreateReceivedCheckInput
 ): Promise<ReceivedCheck> {

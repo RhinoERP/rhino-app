@@ -5,6 +5,10 @@ import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
 import { renderHtmlToPdfBuffer } from "@/modules/arca/server/html-to-pdf.service";
 import {
+  readWithholdings,
+  withholdingTotal,
+} from "@/modules/collections/utils/withholdings";
+import {
   generateReceiptHTML,
   type ReceiptDocumentData,
 } from "../service/receipt-generator.service";
@@ -69,6 +73,44 @@ export async function claimReceiptNumber(orgId: string): Promise<string> {
   return data;
 }
 
+async function fetchReceiptDocument(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  orgId: string,
+  account: {
+    sales_order_id: string | null;
+    manual_fiscal_invoice_id: string | null;
+  }
+) {
+  if (account.sales_order_id) {
+    const { data } = await supabase
+      .from("sales_orders")
+      .select(
+        "id, invoice_number, invoice_type, sale_date, sale_number, remittance_number, currency"
+      )
+      .eq("id", account.sales_order_id)
+      .eq("organization_id", orgId)
+      .single();
+    return data;
+  }
+  if (account.manual_fiscal_invoice_id) {
+    const { data } = await supabase
+      .from("manual_fiscal_invoices")
+      .select("id, invoice_number, invoice_type, issue_date, currency")
+      .eq("id", account.manual_fiscal_invoice_id)
+      .eq("organization_id", orgId)
+      .single();
+    return data
+      ? {
+          ...data,
+          sale_date: data.issue_date,
+          remittance_number: null,
+          sale_number: null,
+        }
+      : null;
+  }
+  return null;
+}
+
 export async function buildReceiptDocumentData(params: {
   orgId: string;
   paymentId: string;
@@ -82,7 +124,7 @@ export async function buildReceiptDocumentData(params: {
   const { data: payment, error: paymentError } = await supabase
     .from("receivable_payments")
     .select(
-      "id, amount, payment_date, reference_number, account_receivable_id, organization_id"
+      "id, amount, payment_date, reference_number, account_receivable_id, organization_id, withholdings"
     )
     .eq("id", params.paymentId)
     .eq("organization_id", params.orgId)
@@ -94,19 +136,18 @@ export async function buildReceiptDocumentData(params: {
 
   const { data: account } = await supabase
     .from("accounts_receivable")
-    .select("id, pending_balance, total_amount, sales_order_id, customer_id")
+    .select(
+      "id, pending_balance, total_amount, sales_order_id, manual_fiscal_invoice_id, customer_id, currency"
+    )
     .eq("id", payment.account_receivable_id)
+    .eq("organization_id", params.orgId)
     .single();
 
   if (!account) {
     throw new Error("Cuenta por cobrar no encontrada");
   }
 
-  if (!account.sales_order_id) {
-    throw new Error(
-      "La cuenta por cobrar no tiene una venta asociada para generar el recibo"
-    );
-  }
+  const documentPromise = fetchReceiptDocument(supabase, params.orgId, account);
 
   const [customerResult, saleResult, creditApplicationsResult, orgResult] =
     await Promise.all([
@@ -115,13 +156,7 @@ export async function buildReceiptDocumentData(params: {
         .select("id, business_name, cuit")
         .eq("id", account.customer_id)
         .single(),
-      supabase
-        .from("sales_orders")
-        .select(
-          "id, invoice_number, invoice_type, sale_date, sale_number, remittance_number, currency"
-        )
-        .eq("id", account.sales_order_id)
-        .single(),
+      documentPromise,
       supabase
         .from("customer_credit_applications")
         .select("amount")
@@ -134,7 +169,7 @@ export async function buildReceiptDocumentData(params: {
     ]);
 
   const customer = customerResult.data;
-  const sale = saleResult.data;
+  const sale = saleResult;
   const organization = orgResult.data;
 
   if (!(customer && sale && organization)) {
@@ -148,14 +183,17 @@ export async function buildReceiptDocumentData(params: {
     )
   );
 
+  const withholdings = readWithholdings(payment.withholdings);
   const appliedAmount = truncateMoney(
-    Number(payment.amount ?? 0) + creditApplied
+    Number(payment.amount ?? 0) + creditApplied + withholdingTotal(withholdings)
   );
   const pendingBalance = truncateMoney(Number(account.pending_balance ?? 0));
   const originBalance = truncateMoney(
     Math.min(pendingBalance + appliedAmount, Number(account.total_amount ?? 0))
   );
 
+  const customerName = customer.business_name ?? "Cliente";
+  const currency = account.currency ?? sale.currency ?? "ARS";
   const data: ReceiptDocumentData = {
     receiptNumber: params.receiptNumber,
     date: payment.payment_date,
@@ -166,11 +204,11 @@ export async function buildReceiptDocumentData(params: {
       logoUrl: organization.logo_url ?? remittanceIssuerConfig.logoUrl,
     },
     customer: {
-      businessName: customer.business_name ?? "Cliente",
+      businessName: customerName,
       cuit: customer.cuit,
       reference: payment.reference_number,
     },
-    currencyLabel: buildCurrencyLabel(sale.currency),
+    currencyLabel: buildCurrencyLabel(currency),
     appliedDocuments: [
       {
         date: sale.sale_date,
@@ -185,9 +223,13 @@ export async function buildReceiptDocumentData(params: {
       },
     ],
     totalAmount: appliedAmount,
+    receivedAmount: Number(payment.amount ?? 0),
+    creditApplied,
+    withholdings,
+    currency,
   };
 
-  return { data, customerName: customer.business_name ?? "Cliente" };
+  return { data, customerName };
 }
 
 export async function renderReceiptPdfDocument(params: {
