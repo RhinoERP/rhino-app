@@ -7173,6 +7173,9 @@ export type Database = {
             };
             organization_arca_settings: {
                 Row: {
+                    fce_enabled: boolean;
+                    fce_cbu: string | null;
+                    fce_transfer_option: string | null;
                     cert_encrypted: string | null;
                     cert_expires_at: string | null;
                     created_at: string;
@@ -7199,6 +7202,9 @@ export type Database = {
                 };
                 ComputedFields: never;
                 Insert: {
+                    fce_enabled?: boolean;
+                    fce_cbu?: string | null;
+                    fce_transfer_option?: string | null;
                     cert_encrypted?: string | null;
                     cert_expires_at?: string | null;
                     created_at?: string;
@@ -7224,6 +7230,9 @@ export type Database = {
                     updated_at?: string;
                 };
                 Update: {
+                    fce_enabled?: boolean;
+                    fce_cbu?: string | null;
+                    fce_transfer_option?: string | null;
                     cert_encrypted?: string | null;
                     cert_expires_at?: string | null;
                     created_at?: string;
@@ -20552,7 +20561,7 @@ export type Database = {
         } & CotFunctions;
         Enums: {
             invitation_type: "one_time" | "multi_use";
-            invoice_type: "FACTURA_A" | "FACTURA_B" | "FACTURA_C" | "NOTA_DE_VENTA" | "FACTURA_E" | "FACTURA_A_RETENCION" | "NOTA_DE_CREDITO_A" | "NOTA_DE_CREDITO_B" | "NOTA_DE_CREDITO_C" | "NOTA_DE_DEBITO_A" | "NOTA_DE_DEBITO_B" | "NOTA_DE_DEBITO_C";
+            invoice_type: "FACTURA_A" | "FACTURA_B" | "FACTURA_C" | "NOTA_DE_VENTA" | "FACTURA_E" | "FACTURA_A_RETENCION" | "FACTURA_CREDITO_MIPYME_A" | "FACTURA_CREDITO_MIPYME_B" | "NOTA_DE_CREDITO_A" | "NOTA_DE_CREDITO_B" | "NOTA_DE_CREDITO_C" | "NOTA_DE_DEBITO_A" | "NOTA_DE_DEBITO_B" | "NOTA_DE_DEBITO_C";
             invoice_type_enum: "FACTURA_A" | "FACTURA_B" | "FACTURA_C" | "TICKET_X" | "PRESUPUESTO";
             order_flow_status: "PENDING_FINANCE" | "FINANCE_REJECTED" | "PENDING_STOCK" | "STOCK_OK" | "PURCHASE_REQUIRED" | "PURCHASING" | "GOODS_RECEIVED" | "IN_PRODUCTION" | "DESIGN_REVIEW" | "PREPARING" | "DISPATCHED" | "DELIVERED" | "CANCELLED" | "STOCK_RESERVED";
             order_status: "DRAFT" | "CONFIRMED" | "CANCELLED" | "DISPATCH" | "DELIVERED" | "INCOMPLETE";
@@ -20637,6 +20646,8 @@ export const Constants = [{
                     "NOTA_DE_VENTA",
                     "FACTURA_E",
                     "FACTURA_A_RETENCION",
+                    "FACTURA_CREDITO_MIPYME_A",
+                    "FACTURA_CREDITO_MIPYME_B",
                     "NOTA_DE_CREDITO_A",
                     "NOTA_DE_CREDITO_B",
                     "NOTA_DE_CREDITO_C",
@@ -20757,7 +20768,7 @@ export const Constants = [{
         public: {
             Enums: {
                 invitation_type: ["one_time", "multi_use"], invoice_type: [
-                    "FACTURA_A", "FACTURA_B", "FACTURA_C", "NOTA_DE_VENTA", "FACTURA_E", "FACTURA_A_RETENCION", "NOTA_DE_CREDITO_A", "NOTA_DE_CREDITO_B", "NOTA_DE_CREDITO_C", "NOTA_DE_DEBITO_A", "NOTA_DE_DEBITO_B", "NOTA_DE_DEBITO_C",
+                    "FACTURA_A", "FACTURA_B", "FACTURA_C", "NOTA_DE_VENTA", "FACTURA_E", "FACTURA_A_RETENCION", "FACTURA_CREDITO_MIPYME_A", "FACTURA_CREDITO_MIPYME_B", "NOTA_DE_CREDITO_A", "NOTA_DE_CREDITO_B", "NOTA_DE_CREDITO_C", "NOTA_DE_DEBITO_A", "NOTA_DE_DEBITO_B", "NOTA_DE_DEBITO_C",
                 ], invoice_type_enum: [
                     "FACTURA_A", "FACTURA_B", "FACTURA_C", "TICKET_X", "PRESUPUESTO",
                 ], order_flow_status: [

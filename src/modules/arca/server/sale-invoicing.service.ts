@@ -14,6 +14,7 @@ import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 import {
   isArcaSupportedInvoiceType,
   isFacturaAInvoiceType,
+  isFceInvoiceType,
 } from "@/modules/sales/invoice-type-utils";
 import {
   canIssueArcaInvoiceForPreventa,
@@ -34,6 +35,7 @@ import {
   isDefinitiveArcaRejection,
   sanitizeArcaErrorMessage,
 } from "../errors";
+import { buildFceInvoiceFields } from "../fce-invoice";
 import {
   type AuthorizedArcaFiscalCurrency,
   buildArcaCurrencyRequestFields,
@@ -270,6 +272,8 @@ type ArcaVoucherRequest = {
   ImpTrib: number;
   MonId: string;
   MonCotiz: number;
+  FchVtoPago?: number;
+  Opcionales?: Array<{ Id: number; Valor: string }>;
   CanMisMonExt?: "S";
   PtoVta: number;
   CbteTipo: number;
@@ -292,6 +296,8 @@ const ARCA_VOUCHER_TYPE_MAP: Partial<Record<InvoiceType, number>> = {
   FACTURA_A_RETENCION: 51,
   FACTURA_B: 6,
   FACTURA_C: 11,
+  FACTURA_CREDITO_MIPYME_A: 201,
+  FACTURA_CREDITO_MIPYME_B: 206,
 };
 
 const TAXPAYER_CUIT_REGEX = /^\d{11}$/;
@@ -1329,6 +1335,11 @@ export async function validateSaleForArcaInvoicing(params: {
       resolvedCredentials.settings.invoice_a_authorization_type,
   });
   assertSupportedInvoiceType(effectiveInvoiceType);
+  validateFceSaleContext(
+    sale,
+    effectiveInvoiceType,
+    resolvedCredentials.settings
+  );
 
   const validatedOrganizationCuit = validateOrganizationCuit(organizationCuit);
 
@@ -1346,6 +1357,32 @@ export async function validateSaleForArcaInvoicing(params: {
       effectiveInvoiceType,
     },
   };
+}
+
+function validateFceSaleContext(
+  sale: LoadedSale,
+  invoiceType: InvoiceType,
+  settings: ValidatedSaleContext["resolvedCredentials"]["settings"]
+): void {
+  if (!isFceInvoiceType(invoiceType)) {
+    return;
+  }
+  const receiver = buildArcaReceiverDocument({
+    receiverDocument: sale.customer.document,
+    customerCuit: sale.customer.cuit,
+    customerTaxCondition: sale.customer.taxCondition,
+    invoiceType,
+    totalAmount: sale.totalAmount,
+  });
+  buildFceInvoiceFields({
+    invoiceType,
+    enabled: settings.fce_enabled,
+    cbu: settings.fce_cbu,
+    transferOption: settings.fce_transfer_option,
+    receiverDocumentType: receiver.documentType,
+    expirationDate: sale.expirationDate,
+    issueDate: getCurrentArcaDateNumber(),
+  });
 }
 
 async function assertMeliSaleFiscalRules(
@@ -1398,7 +1435,8 @@ function validateSaleCustomerVoucherCompatibility(sale: LoadedSale): void {
   );
 
   if (
-    sale.invoiceType === "FACTURA_B" &&
+    (sale.invoiceType === "FACTURA_B" ||
+      sale.invoiceType === "FACTURA_CREDITO_MIPYME_B") &&
     normalizedTaxCondition === "RESPONSABLE_INSCRIPTO"
   ) {
     throw new ArcaValidationError(
@@ -1425,6 +1463,14 @@ function validateSaleInvoiceTypeAgainstArcaSettings(params: {
   ) {
     throw new ArcaValidationError(
       "La venta está marcada como Factura A con leyenda operación sujeta a retención, pero la configuración ARCA de la organización no tiene esa habilitación activa."
+    );
+  }
+  if (
+    params.sale.invoiceType === "FACTURA_CREDITO_MIPYME_A" &&
+    invoiceAAuthorizationType === "operation_subject_to_withholding"
+  ) {
+    throw new ArcaValidationError(
+      "Los comprobantes A con leyenda operación sujeta a retención están excluidos del régimen FCE MiPyME."
     );
   }
 
@@ -1495,7 +1541,8 @@ function assertExplicitFiscalClassification(params: {
 }): void {
   const requiresExplicitFiscalClassification =
     isFacturaAInvoiceType(params.effectiveInvoiceType) ||
-    params.effectiveInvoiceType === "FACTURA_B";
+    params.effectiveInvoiceType === "FACTURA_B" ||
+    params.effectiveInvoiceType === "FACTURA_CREDITO_MIPYME_B";
   if (
     requiresExplicitFiscalClassification &&
     params.sale.totalAmount > params.tributeAmount &&
@@ -1616,6 +1663,19 @@ export function buildArcaVoucherRequestFromSale(
   const voucherTypeCode = mapInvoiceTypeToArcaVoucherType(
     context.effectiveInvoiceType
   );
+  const issueDate = getCurrentArcaDateNumber();
+  const fceFields = isFceInvoiceType(context.effectiveInvoiceType)
+    ? buildFceInvoiceFields({
+        invoiceType: context.effectiveInvoiceType,
+        enabled: context.resolvedCredentials.settings.fce_enabled,
+        cbu: context.resolvedCredentials.settings.fce_cbu,
+        transferOption:
+          context.resolvedCredentials.settings.fce_transfer_option,
+        receiverDocumentType: receiverDocument.documentType,
+        expirationDate: context.sale.expirationDate,
+        issueDate,
+      })
+    : null;
   const { ivaTaxes, tributeTaxes } = classifySaleTaxes(context.sale);
   const { taxableBase, exemptAmount, ivaAmount, tributeAmount } =
     resolveArcaSaleTaxAmounts({
@@ -1630,7 +1690,8 @@ export function buildArcaVoucherRequestFromSale(
     DocTipo: receiverDocument.documentType,
     DocNro: receiverDocument.documentNumber,
     CondicionIVAReceptorId: receiverVatConditionId,
-    CbteFch: getCurrentArcaDateNumber(),
+    CbteFch: issueDate,
+    ...(fceFields ?? {}),
     ImpTotal: truncateMoney(context.sale.totalAmount),
     ImpTotConc: 0,
     ImpNeto: taxableBase,

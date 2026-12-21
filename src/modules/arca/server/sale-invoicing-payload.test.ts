@@ -43,6 +43,48 @@ function buildContext(params: {
 }
 
 describe("buildArcaVoucherRequestFromSale", () => {
+  it("builds a FCE B request with payment due date and circulation fields", () => {
+    const context = {
+      sale: {
+        totalAmount: 300_000,
+        subTotal: 300_000,
+        globalDiscountAmount: 0,
+        isVatExempt: true,
+        expirationDate: "2099-12-31",
+        customer: {
+          cuit: "30-54139510-1",
+          taxCondition: "EXENTO",
+        },
+        taxes: [],
+      },
+      effectiveInvoiceType: "FACTURA_CREDITO_MIPYME_B",
+      resolvedCredentials: {
+        pointOfSale: 2,
+        settings: {
+          fce_enabled: true,
+          fce_cbu: "1234567890123456789012",
+          fce_transfer_option: "SCA",
+        },
+      },
+    } as never;
+    const request = buildArcaVoucherRequestFromSale(context, {
+      code: "PES",
+      rate: 1,
+      sameCurrencySettlement: false,
+    });
+
+    expect(request).toMatchObject({
+      CbteTipo: 206,
+      DocTipo: 80,
+      FchVtoPago: 20_991_231,
+      Opcionales: [
+        { Id: 2101, Valor: "1234567890123456789012" },
+        { Id: 27, Valor: "SCA" },
+      ],
+    });
+    expect(request.ImpOpEx).toBe(300_000);
+  });
+
   it("serializes an explicitly exempt sale into ImpOpEx without IVA", () => {
     const request = buildArcaVoucherRequestFromSale(
       buildContext({

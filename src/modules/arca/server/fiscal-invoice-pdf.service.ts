@@ -85,6 +85,8 @@ type StoredWsfeRequest = {
   MonCotiz?: number;
   ImpNeto?: number;
   ImpOpEx?: number;
+  FchVtoPago?: number;
+  Opcionales?: Array<{ Id: number; Valor: string }>;
 };
 
 type PrintableFiscalInvoice = {
@@ -184,6 +186,20 @@ function extractWsfeRequest(
     MonCotiz: quote,
     ImpNeto: netAmount,
     ImpOpEx: exemptAmount,
+    FchVtoPago:
+      typeof wsfeRequest.FchVtoPago === "number"
+        ? wsfeRequest.FchVtoPago
+        : undefined,
+    Opcionales: Array.isArray(wsfeRequest.Opcionales)
+      ? wsfeRequest.Opcionales.filter(
+          (item): item is { Id: number; Valor: string } =>
+            typeof item === "object" &&
+            item !== null &&
+            !Array.isArray(item) &&
+            typeof item.Id === "number" &&
+            typeof item.Valor === "string"
+        )
+      : undefined,
   };
 }
 
@@ -519,6 +535,11 @@ export async function generateFiscalInvoiceHtml(params: {
   const qrVerificationUrl = buildArcaQrVerifierUrl(qrPayload);
   const qrDataUrl = await generateFiscalQrDataUrl(qrVerificationUrl);
   const invoiceTypeLabel = getInvoiceTypeLabel(sale.invoice_type);
+  const fceCbu = request?.Opcionales?.find((item) => item.Id === 2101)?.Valor;
+  const fceTransferOption = request?.Opcionales?.find(
+    (item) => item.Id === 27
+  )?.Valor;
+  const fceDueDate = formatArcaDateNumberToIso(request?.FchVtoPago);
   const invoiceLegend =
     sale.invoice_type === "FACTURA_A_RETENCION"
       ? "Operación sujeta a retención"
@@ -613,6 +634,9 @@ export async function generateFiscalInvoiceHtml(params: {
             <div class="voucher-row"><span>Comp. nro.</span><strong>${escapeHtml(voucherNumberLabel)}</strong></div>
             <div class="voucher-row"><span>Fecha de emisión</span><strong>${formatDateOnly(issueDate)}</strong></div>
             <div class="voucher-row"><span>Fecha de venta</span><strong>${formatDateOnly(sale.sale_date)}</strong></div>
+            ${fceDueDate ? `<div class="voucher-row"><span>Vencimiento de pago</span><strong>${formatDateOnly(fceDueDate)}</strong></div>` : ""}
+            ${fceCbu ? `<div class="voucher-row"><span>CBU de pago</span><strong>${escapeHtml(fceCbu)}</strong></div>` : ""}
+            ${fceTransferOption ? `<div class="voucher-row"><span>Circulación FCE</span><strong>${escapeHtml(fceTransferOption)}</strong></div>` : ""}
             <div class="voucher-row"><span>Venta interna</span><strong>#${sale.sale_number ?? "—"}</strong></div>
             <div class="voucher-row"><span>Moneda</span><strong>${displayCurrency}</strong></div>
             ${commercialRate ? `<div class="voucher-row"><span>Tipo de cambio comercial USD → ARS</span><strong>${commercialRate}</strong></div>` : ""}

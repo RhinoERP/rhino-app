@@ -42,6 +42,154 @@ function buildSale(
 
 describe("buildArcaCreditNoteVoucherRequest", () => {
   it.each([
+    {
+      invoiceType: "FACTURA_CREDITO_MIPYME_A",
+      invoiceCode: 201,
+      creditCode: 203,
+      debitCode: 202,
+    },
+    {
+      invoiceType: "FACTURA_CREDITO_MIPYME_B",
+      invoiceCode: 206,
+      creditCode: 208,
+      debitCode: 207,
+    },
+  ] as const)("genera notas FCE $invoiceType asociadas con CUIT y opción 22", ({
+    invoiceType,
+    invoiceCode,
+    creditCode,
+    debitCode,
+  }) => {
+    const context = {
+      creditNote: { id: "note-1", amount: 100, invoiceType },
+      sale: buildSale({ invoiceType, arcaVoucherTypeCode: invoiceCode }),
+      pointOfSale: 4,
+      issuerCuit: "30-12345678-9",
+      fceMode: "adjustment" as const,
+      cbteFch: TEST_CBTE_FCH,
+      associatedVoucherDate: TEST_ASSOCIATED_CBTE_FCH,
+    };
+    const credit = buildArcaCreditNoteVoucherRequest(context);
+    const debit = buildArcaDebitNoteVoucherRequest(context);
+    expect(credit).toMatchObject({
+      CbteTipo: creditCode,
+      DocTipo: 80,
+      CbtesAsoc: [
+        {
+          Tipo: invoiceCode,
+          PtoVta: 3,
+          Nro: 42,
+          CbteFch: TEST_ASSOCIATED_CBTE_FCH,
+          Cuit: 30_123_456_789,
+        },
+      ],
+      Opcionales: [{ Id: 22, Valor: "N" }],
+    });
+    expect(debit).toMatchObject({
+      CbteTipo: debitCode,
+      CbtesAsoc: credit.CbtesAsoc,
+      Opcionales: credit.Opcionales,
+    });
+    expect(
+      buildArcaCreditNoteVoucherRequest({
+        ...context,
+        creditNote: { ...context.creditNote, amount: 1210 },
+        fceMode: "cancellation",
+      }).Opcionales
+    ).toEqual([{ Id: 22, Valor: "S" }]);
+  });
+
+  it("bloquea notas FCE sin estado o con múltiples facturas asociadas", () => {
+    const sale = buildSale({
+      invoiceType: "FACTURA_CREDITO_MIPYME_A",
+      arcaVoucherTypeCode: 201,
+    });
+    const source = {
+      id: "source-1",
+      salesOrderId: sale.id,
+      appliedAmount: 1210,
+      invoiceType: sale.invoiceType,
+      invoiceNumber: null,
+      arcaStatus: "authorized",
+      arcaPointOfSale: sale.arcaPointOfSale,
+      arcaVoucherNumber: sale.arcaVoucherNumber,
+      arcaVoucherTypeCode: sale.arcaVoucherTypeCode,
+      arcaVoucherDate: sale.saleDate,
+    };
+    const context = {
+      creditNote: {
+        id: "note-1",
+        amount: 100,
+        invoiceType: sale.invoiceType,
+      },
+      sale,
+      pointOfSale: 4,
+      issuerCuit: "30123456789",
+      associatedVoucherDate: TEST_ASSOCIATED_CBTE_FCH,
+    };
+    expect(() => buildArcaCreditNoteVoucherRequest(context)).toThrow(
+      "estado verificado"
+    );
+    expect(() =>
+      buildArcaCreditNoteVoucherRequest({
+        ...context,
+        fceMode: "adjustment",
+        creditNote: {
+          ...context.creditNote,
+          sourceDocuments: [source, { ...source, id: "source-2" }],
+        },
+      })
+    ).toThrow("única factura");
+    expect(() =>
+      buildArcaDebitNoteVoucherRequest({
+        ...context,
+        fceMode: "adjustment",
+        creditNote: {
+          ...context.creditNote,
+          sourceDocuments: [{ ...source, arcaVoucherNumber: 43 }],
+        },
+      })
+    ).toThrow("no coincide");
+    expect(() =>
+      buildArcaDebitNoteVoucherRequest({
+        ...context,
+        fceMode: "cancellation",
+        creditNote: { ...context.creditNote, amount: 1210 },
+      })
+    ).toThrow("no puede anular");
+  });
+
+  it("respeta exención de IVA en una nota de débito FCE B", () => {
+    const request = buildArcaDebitNoteVoucherRequest({
+      creditNote: {
+        id: "debit-exempt",
+        amount: 100,
+        invoiceType: "FACTURA_CREDITO_MIPYME_B",
+        taxes: [],
+        useExplicitTaxes: true,
+      },
+      sale: buildSale({
+        invoiceType: "FACTURA_CREDITO_MIPYME_B",
+        arcaVoucherTypeCode: 206,
+        isVatExempt: true,
+        taxes: [],
+        customer: { cuit: "30-54139510-1", taxCondition: "EXENTO" },
+      }),
+      pointOfSale: 4,
+      issuerCuit: "30123456789",
+      fceMode: "adjustment",
+      associatedVoucherDate: TEST_ASSOCIATED_CBTE_FCH,
+    });
+    expect(request).toMatchObject({
+      CbteTipo: 207,
+      DocTipo: 80,
+      ImpOpEx: 100,
+      ImpIVA: 0,
+      Opcionales: [{ Id: 22, Valor: "N" }],
+    });
+  });
+
+  it.each([
     { invoiceType: "FACTURA_B", invoiceVoucher: 6, creditVoucher: 8 },
     { invoiceType: "FACTURA_C", invoiceVoucher: 11, creditVoucher: 13 },
   ] as const)("conserva el DNI del snapshot Meli para $invoiceType", ({
