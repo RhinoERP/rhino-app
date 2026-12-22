@@ -83,35 +83,12 @@ function makeQuery(result: unknown): Query {
   return query;
 }
 
-function makeCreditsQuery({
-  credits,
-  currentBalance,
-  updates,
-}: {
-  credits: Array<{ id: string; remaining_amount: number }>;
-  currentBalance: number;
-  updates: unknown[];
-}) {
-  const query = makeQuery(credits);
-  query.maybeSingle = () =>
-    Promise.resolve({
-      data: { remaining_amount: currentBalance },
-      error: null,
-    });
-  query.update = (values: unknown) => {
-    updates.push(values);
-    return query;
-  };
-  return query;
-}
-
 const receivedCheckData = {
   bancoEmisor: "Banco",
   numeroCheque: "123",
   fechaEmision: "2026-01-01",
   fechaVencimiento: "2026-02-01",
 };
-
 const issuedCheckData = {
   cuentaBancariaId: "bank-1",
   numeroCheque: "123",
@@ -119,7 +96,6 @@ const issuedCheckData = {
   fechaDebito: "2026-02-01",
   beneficiario: "Proveedor",
 };
-
 const receivable = {
   id: "ar-1",
   organization_id: "org-1",
@@ -162,7 +138,6 @@ describe("nominal ARS de cheques aplicados a deudas USD", () => {
     "cheque",
     "e-cheq",
   ] as const)("registra un %s recibido por el equivalente ARS sin cambiar el pago USD", async (paymentMethod) => {
-    const insertedPayments: unknown[] = [];
     const from = vi.fn((table: string) => {
       if (table === "accounts_receivable") {
         return makeQuery({
@@ -178,17 +153,18 @@ describe("nominal ARS de cheques aplicados a deudas USD", () => {
           arca_status: "authorized",
         });
       }
-      if (table === "receivable_payments") {
-        return {
-          insert: (values: unknown) => {
-            insertedPayments.push(values);
-            return makeQuery({ ...payment, amount: 50 });
-          },
-        };
-      }
       throw new Error(`Unexpected query of ${table}`);
     });
-    createClient.mockResolvedValue({ from });
+    const rpc = vi.fn(async () => ({
+      data: {
+        payment: { ...payment, amount: 50, amount_ars: 60_000 },
+        pendingBalance: 50,
+        status: "PARTIAL",
+        creditGenerated: 0,
+      },
+      error: null,
+    }));
+    createClient.mockResolvedValue({ from, rpc });
 
     const result = await registerPaymentAction({
       orgSlug: "org",
@@ -202,28 +178,27 @@ describe("nominal ARS de cheques aplicados a deudas USD", () => {
     });
 
     expect(result).toMatchObject({ success: true, paymentId: "payment-1" });
-    expect(insertedPayments).toEqual([
+    expect(rpc).toHaveBeenCalledWith(
+      "mutate_receivable_withholding_payment",
       expect.objectContaining({
-        amount: 50,
-        amount_ars: 60_000,
-        currency: "USD",
-        exchange_rate: 1200,
-      }),
-    ]);
-    expect(createChequeRecibidoServer).toHaveBeenCalledWith(
-      expect.objectContaining({
-        importe: "60000.0000",
-        receivablePaymentId: "payment-1",
-        tipo: paymentMethod === "e-cheq" ? "ECH" : "CDF",
+        p_action: "create",
+        p_payment: expect.objectContaining({
+          amount: 50,
+          amount_ars: 60_000,
+          currency: "USD",
+          exchange_rate: 1200,
+          payment_method: paymentMethod,
+          received_check: receivedCheckData,
+        }),
       })
     );
+    expect(createChequeRecibidoServer).not.toHaveBeenCalled();
   });
 
   it.each([
     "cheque",
     "e-cheq",
   ] as const)("registra un %s propio por el equivalente ARS sin cambiar el pago USD", async (paymentMethod) => {
-    const insertedPayments: unknown[] = [];
     const from = vi.fn((table: string) => {
       if (table === "accounts_payable") {
         return makeQuery({
@@ -240,17 +215,18 @@ describe("nominal ARS de cheques aplicados a deudas USD", () => {
           exchange_rate: 1200,
         });
       }
-      if (table === "payable_payments") {
-        return {
-          insert: (values: unknown) => {
-            insertedPayments.push(values);
-            return makeQuery({ ...payment, account_payable_id: "ap-1" });
-          },
-        };
-      }
       throw new Error(`Unexpected query of ${table}`);
     });
-    createClient.mockResolvedValue({ from });
+    const rpc = vi.fn(async () => ({
+      data: {
+        payment: { ...payment, account_payable_id: "ap-1", amount_ars: 60_000 },
+        pendingBalance: 50,
+        status: "PARTIAL",
+        creditGenerated: 0,
+      },
+      error: null,
+    }));
+    createClient.mockResolvedValue({ from, rpc });
 
     const result = await registerPaymentAction({
       orgSlug: "org",
@@ -264,21 +240,20 @@ describe("nominal ARS de cheques aplicados a deudas USD", () => {
     });
 
     expect(result).toMatchObject({ success: true, paymentId: "payment-1" });
-    expect(insertedPayments).toEqual([
+    expect(rpc).toHaveBeenCalledWith(
+      "mutate_payable_settlement",
       expect.objectContaining({
-        amount: 50,
-        amount_ars: 60_000,
-        currency: "USD",
-        exchange_rate: 1200,
-      }),
-    ]);
-    expect(createChequeEmitidoServer).toHaveBeenCalledWith(
-      expect.objectContaining({
-        importe: "60000.0000",
-        referenciaPagoId: "payment-1",
-        tipo: paymentMethod === "e-cheq" ? "ECH" : "CDF",
+        p_payment: expect.objectContaining({
+          amount: 50,
+          amount_ars: 60_000,
+          currency: "USD",
+          exchange_rate: 1200,
+          payment_method: paymentMethod,
+          issued_check: issuedCheckData,
+        }),
       })
     );
+    expect(createChequeEmitidoServer).not.toHaveBeenCalled();
   });
 
   it("rechaza un cheque USD si la deuda no tiene cotización de factura", async () => {
@@ -369,41 +344,13 @@ describe("rollback de créditos al fallar el cheque", () => {
     vi.clearAllMocks();
   });
 
-  it("restaura los créditos del cliente si no se puede registrar el cheque", async () => {
-    const creditUpdates: unknown[] = [];
-    const creditQuery = makeCreditsQuery({
-      credits: [{ id: "credit-1", remaining_amount: 50 }],
-      currentBalance: 0,
-      updates: creditUpdates,
-    });
-    const insertPayment = makeQuery(payment);
-    const deletePayment = makeQuery({ id: "payment-1" });
-    const insertApplications = makeQuery(null);
-    const deleteApplications = makeQuery(null);
-    const from = vi.fn((table: string) => {
-      if (table === "accounts_receivable") {
-        return makeQuery(receivable);
-      }
-      if (table === "customer_credits") {
-        return creditQuery;
-      }
-      if (table === "customer_credit_applications") {
-        return {
-          insert: () => insertApplications,
-          delete: () => deleteApplications,
-        };
-      }
-      if (table === "receivable_payments") {
-        return {
-          insert: () => insertPayment,
-          delete: () => deletePayment,
-        };
-      }
-      throw new Error(`Unexpected query of ${table}`);
-    });
-    createClient.mockResolvedValue({ from });
-    createChequeRecibidoServer.mockRejectedValue(new Error("boom"));
-
+  it("envía el crédito y el cheque al mismo registro transaccional; un error revierte ambos", async () => {
+    const rpc = vi.fn(async () => ({
+      data: null,
+      error: { code: "P0001", message: "Datos del cheque inválidos" },
+    }));
+    const from = vi.fn(() => makeQuery(receivable));
+    createClient.mockResolvedValue({ from, rpc });
     const result = await registerPaymentAction({
       orgSlug: "org",
       accountId: "ar-1",
@@ -414,51 +361,31 @@ describe("rollback de créditos al fallar el cheque", () => {
       receivedCheckData,
       type: "receivable",
     });
-
     expect(result).toMatchObject({
       success: false,
-      error: "No se pudo registrar el cheque recibido: boom",
+      error: "Datos del cheque inválidos",
     });
-    expect(creditUpdates).toEqual([
-      { remaining_amount: 0 },
-      { remaining_amount: 50 },
-    ]);
+    expect(rpc).toHaveBeenCalledWith(
+      "mutate_receivable_withholding_payment",
+      expect.objectContaining({
+        p_payment: expect.objectContaining({
+          amount: 50,
+          credit_amount: 50,
+          received_check: receivedCheckData,
+        }),
+      })
+    );
+    expect(from).toHaveBeenCalledTimes(1);
+    expect(createChequeRecibidoServer).not.toHaveBeenCalled();
   });
 
-  it("no restaura créditos si el pago no pudo eliminarse", async () => {
-    const creditUpdates: unknown[] = [];
-    const creditQuery = makeCreditsQuery({
-      credits: [{ id: "credit-1", remaining_amount: 50 }],
-      currentBalance: 0,
-      updates: creditUpdates,
-    });
-    const insertPayment = makeQuery(payment);
-    const deletePayment = makeQuery(null);
-    const insertApplications = makeQuery(null);
-    const from = vi.fn((table: string) => {
-      if (table === "accounts_receivable") {
-        return makeQuery(receivable);
-      }
-      if (table === "customer_credits") {
-        return creditQuery;
-      }
-      if (table === "customer_credit_applications") {
-        return {
-          insert: () => insertApplications,
-          delete: () => makeQuery(null),
-        };
-      }
-      if (table === "receivable_payments") {
-        return {
-          insert: () => insertPayment,
-          delete: () => deletePayment,
-        };
-      }
-      throw new Error(`Unexpected query of ${table}`);
-    });
-    createClient.mockResolvedValue({ from });
-    createChequeRecibidoServer.mockRejectedValue(new Error("boom"));
-
+  it("no reintenta una operación cuando no puede confirmar la respuesta del registro", async () => {
+    const rpc = vi.fn(async () => ({
+      data: null,
+      error: { code: "PGRST000", message: "Connection lost" },
+    }));
+    const from = vi.fn(() => makeQuery(receivable));
+    createClient.mockResolvedValue({ from, rpc });
     const result = await registerPaymentAction({
       orgSlug: "org",
       accountId: "ar-1",
@@ -469,43 +396,24 @@ describe("rollback de créditos al fallar el cheque", () => {
       receivedCheckData,
       type: "receivable",
     });
-
-    expect(result).toMatchObject({ success: false });
-    expect((result as { error: string }).error).toContain("revisión manual");
-    expect(creditUpdates).toEqual([{ remaining_amount: 0 }]);
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining("Revisá el historial"),
+    });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(from).toHaveBeenCalledTimes(1);
   });
 
-  it("restaura los créditos del proveedor si no se puede registrar el cheque", async () => {
-    const creditUpdates: unknown[] = [];
-    const creditQuery = makeCreditsQuery({
-      credits: [{ id: "supplier-credit-1", remaining_amount: 50 }],
-      currentBalance: 0,
-      updates: creditUpdates,
-    });
-    const insertPayment = makeQuery({
-      ...payment,
-      account_receivable_id: null,
-      account_payable_id: "ap-1",
-    });
-    const deletePayment = makeQuery({ id: "payment-1" });
-    const from = vi.fn((table: string) => {
-      if (table === "accounts_payable") {
-        return makeQuery(payable);
-      }
-      if (table === "supplier_credits") {
-        return creditQuery;
-      }
-      if (table === "payable_payments") {
-        return {
-          insert: () => insertPayment,
-          delete: () => deletePayment,
-        };
-      }
-      throw new Error(`Unexpected query of ${table}`);
-    });
-    createClient.mockResolvedValue({ from });
-    createChequeEmitidoServer.mockRejectedValue(new Error("boom"));
-
+  it("registra el cheque propio y el crédito del proveedor de forma atómica", async () => {
+    const rpc = vi.fn(async () => ({
+      data: null,
+      error: {
+        code: "P0001",
+        message: "Cuenta bancaria en pesos no disponible",
+      },
+    }));
+    const from = vi.fn(() => makeQuery(payable));
+    createClient.mockResolvedValue({ from, rpc });
     const result = await registerPaymentAction({
       orgSlug: "org",
       accountId: "ap-1",
@@ -516,15 +424,22 @@ describe("rollback de créditos al fallar el cheque", () => {
       issuedCheckData,
       type: "payable",
     });
-
     expect(result).toMatchObject({
       success: false,
-      error: "No se pudo registrar el cheque propio: boom",
+      error: "Cuenta bancaria en pesos no disponible",
     });
-    expect(creditUpdates).toEqual([
-      { remaining_amount: 0 },
-      { remaining_amount: 50 },
-    ]);
+    expect(rpc).toHaveBeenCalledWith(
+      "mutate_payable_settlement",
+      expect.objectContaining({
+        p_payment: expect.objectContaining({
+          amount: 50,
+          credit_amount: 50,
+          issued_check: issuedCheckData,
+        }),
+      })
+    );
+    expect(createChequeEmitidoServer).not.toHaveBeenCalled();
+    expect(from).toHaveBeenCalledTimes(1);
   });
 });
 

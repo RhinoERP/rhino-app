@@ -2,6 +2,7 @@ import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
 import { getCategoryAccountingRules } from "@/modules/categories/service/categories.service";
 import { getPayableInvoiceDocuments } from "@/modules/collections/service/payable-documents.service";
+import { mutatePayableSettlement } from "@/modules/collections/service/payment-settlement.service";
 import type { CollectionAccountStatus } from "@/modules/collections/types";
 import { resolvePaymentCurrencyFields } from "@/modules/collections/utils/payment-currency";
 import {
@@ -2319,15 +2320,6 @@ function calculateSupplierPaymentDistributions(
     newBalance: number;
     newStatus: CollectionAccountStatus;
   }> = [];
-  const accountsToUpdate: Array<{
-    id: string;
-    newBalance: number;
-    newStatus: CollectionAccountStatus;
-  }> = [];
-  const paymentsToInsert: Array<{
-    account_payable_id: string;
-    amount: number;
-  }> = [];
 
   for (const account of pendingAccounts) {
     if (remainingAmount <= 0) {
@@ -2360,134 +2352,14 @@ function calculateSupplierPaymentDistributions(
       newStatus,
     });
 
-    accountsToUpdate.push({
-      id: account.id,
-      newBalance,
-      newStatus,
-    });
-
-    paymentsToInsert.push({
-      account_payable_id: account.id,
-      amount: appliedAmount,
-    });
-
     remainingAmount = truncateMoney(remainingAmount - appliedAmount);
   }
 
   return {
     distributions,
-    accountsToUpdate,
-    paymentsToInsert,
     appliedAmount: truncateMoney(totalAmount - remainingAmount),
     creditBalance: truncateMoney(remainingAmount),
   };
-}
-
-function insertBulkSupplierPayments(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  params: {
-    orgId: string;
-    paymentsToInsert: Array<{ account_payable_id: string; amount: number }>;
-    paymentMethodValue: Database["public"]["Enums"]["payment_method_type"];
-    paymentDateValue: string;
-    sanitizedReference: string | null;
-    sanitizedNotes: string | null;
-    currency: string;
-    exchangeRate?: number | null;
-  }
-) {
-  const {
-    orgId,
-    paymentsToInsert,
-    paymentMethodValue,
-    paymentDateValue,
-    sanitizedReference,
-    sanitizedNotes,
-    currency,
-    exchangeRate,
-  } = params;
-
-  return supabase.from("payable_payments").insert(
-    paymentsToInsert.map((p) => {
-      const currencyFields = resolvePaymentCurrencyFields(
-        currency,
-        p.amount,
-        exchangeRate
-      );
-      return {
-        organization_id: orgId,
-        account_payable_id: p.account_payable_id,
-        amount: truncateMoney(p.amount),
-        currency: currencyFields.currency,
-        exchange_rate: currencyFields.exchangeRate,
-        amount_ars: currencyFields.amountArs,
-        payment_method: paymentMethodValue,
-        payment_date: paymentDateValue,
-        reference_number: sanitizedReference,
-        notes: sanitizedNotes,
-      };
-    })
-  );
-}
-
-async function updatePayablesStatus(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  orgId: string,
-  accountsToUpdate: Array<{
-    id: string;
-    newBalance: number;
-    newStatus: CollectionAccountStatus;
-  }>
-) {
-  for (const update of accountsToUpdate) {
-    let statusValue = "PENDING";
-    if (update.newStatus === "PAID") {
-      statusValue = "PAID";
-    } else if (update.newStatus === "PARTIAL") {
-      statusValue = "PARTIALLY_PAID";
-    }
-
-    const { error } = await supabase
-      .from("accounts_payable")
-      .update({
-        pending_balance: truncateMoney(update.newBalance),
-        status: statusValue,
-      })
-      .eq("id", update.id)
-      .eq("organization_id", orgId);
-
-    if (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`Error al actualizar saldos: ${message}`);
-    }
-  }
-}
-
-async function rollbackBulkSupplierPayments(options: {
-  supabase: Awaited<ReturnType<typeof createClient>>;
-  orgId: string;
-  paymentsToInsert: Array<{ account_payable_id: string; amount: number }>;
-  paymentDateValue: string;
-  paymentMethodValue: Database["public"]["Enums"]["payment_method_type"];
-}) {
-  const {
-    supabase,
-    orgId,
-    paymentsToInsert,
-    paymentDateValue,
-    paymentMethodValue,
-  } = options;
-
-  await supabase
-    .from("payable_payments")
-    .delete()
-    .eq("organization_id", orgId)
-    .in(
-      "account_payable_id",
-      paymentsToInsert.map((p) => p.account_payable_id)
-    )
-    .eq("payment_date", paymentDateValue)
-    .eq("payment_method", paymentMethodValue);
 }
 
 /**
@@ -2498,6 +2370,7 @@ export async function processBulkSupplierPayment(input: {
   orgSlug: string;
   supplierId: string;
   totalAmount: number;
+  operationId?: string;
   paymentMethod: string;
   paymentDate?: string;
   referenceNumber?: string;
@@ -2580,7 +2453,7 @@ export async function processBulkSupplierPayment(input: {
     `)
     .eq("organization_id", org.id)
     .eq("supplier_id", supplierId)
-    .in("status", ["PENDING", "PARTIALLY_PAID"])
+    .in("status", ["PENDING", "PARTIALLY_PAID", "PARTIAL"])
     .gt("pending_balance", 0)
     .order("due_date", { ascending: true });
 
@@ -2657,16 +2530,8 @@ export async function processBulkSupplierPayment(input: {
   }
 
   // Calculate distribution (FIFO) solo sobre cuentas de la moneda del lote
-  const {
-    distributions,
-    accountsToUpdate,
-    paymentsToInsert,
-    appliedAmount,
-    creditBalance,
-  } = calculateSupplierPaymentDistributions(
-    batchAccounts,
-    normalizedTotalAmount
-  );
+  const { distributions, appliedAmount, creditBalance } =
+    calculateSupplierPaymentDistributions(batchAccounts, normalizedTotalAmount);
 
   // Payment method mapping
   const paymentMethodMap: Record<
@@ -2686,56 +2551,39 @@ export async function processBulkSupplierPayment(input: {
   const sanitizedReference = referenceNumber?.trim() || null;
   const sanitizedNotes = notes?.trim() || null;
 
-  // Insert payments
-  const { error: paymentsError } = await insertBulkSupplierPayments(supabase, {
-    orgId: org.id,
-    paymentsToInsert,
-    paymentMethodValue,
-    paymentDateValue,
-    sanitizedReference,
-    sanitizedNotes,
-    currency: batchCurrency,
-    exchangeRate: effectiveExchangeRate,
-  });
-
+  const { error: paymentsError } = await supabase.rpc(
+    "register_bulk_payable_settlements",
+    {
+      p_org_id: org.id,
+      p_supplier_id: supplierId,
+      p_group_id: input.operationId ?? crypto.randomUUID(),
+      p_excess_amount: creditBalance,
+      p_payments: distributions.map((entry) => {
+        const value = resolvePaymentCurrencyFields(
+          batchCurrency,
+          entry.appliedAmount,
+          effectiveExchangeRate
+        );
+        return {
+          accountId: entry.accountId,
+          paymentId: crypto.randomUUID(),
+          expectedPending: entry.pendingBalance,
+          payment: {
+            amount: entry.appliedAmount,
+            currency: value.currency,
+            amount_ars: value.amountArs,
+            exchange_rate: value.exchangeRate,
+            payment_method: paymentMethodValue,
+            payment_date: paymentDateValue,
+            reference_number: sanitizedReference,
+            notes: sanitizedNotes,
+          },
+        };
+      }),
+    }
+  );
   if (paymentsError) {
-    return {
-      success: false,
-      error: `Error al registrar pagos: ${paymentsError.message}`,
-    };
-  }
-
-  // Update payables status
-  try {
-    await updatePayablesStatus(supabase, org.id, accountsToUpdate);
-  } catch (error) {
-    // Rollback: delete all inserted payments
-    await rollbackBulkSupplierPayments({
-      supabase,
-      orgId: org.id,
-      paymentsToInsert,
-      paymentDateValue,
-      paymentMethodValue,
-    });
-
-    const errorMessage =
-      error instanceof Error ? error.message : "Error desconocido";
-    return {
-      success: false,
-      error: `Error al actualizar saldos: ${errorMessage}`,
-    };
-  }
-
-  // Save credit balance if there's surplus
-  if (creditBalance > 0) {
-    await saveSupplierCredit({
-      supabase,
-      orgId: org.id,
-      supplierId,
-      creditBalance,
-      notes: sanitizedNotes,
-      currency: batchCurrency,
-    });
+    return { success: false, error: paymentsError.message };
   }
 
   return {
@@ -2746,36 +2594,6 @@ export async function processBulkSupplierPayment(input: {
     distributions,
     excludedCount: excludedCount > 0 ? excludedCount : undefined,
   };
-}
-
-async function saveSupplierCredit(options: {
-  supabase: Awaited<ReturnType<typeof createClient>>;
-  orgId: string;
-  supplierId: string;
-  creditBalance: number;
-  notes: string | null;
-  currency?: string;
-}) {
-  const { supabase, orgId, supplierId, creditBalance, notes, currency } =
-    options;
-
-  const creditNotes = notes
-    ? `Crédito generado por pago masivo. ${notes}`
-    : "Crédito generado por pago masivo";
-
-  const { error } = await supabase.from("supplier_credits" as never).insert({
-    organization_id: orgId,
-    supplier_id: supplierId,
-    amount: truncateMoney(creditBalance),
-    remaining_amount: truncateMoney(creditBalance),
-    currency: (currency ?? "ARS").toUpperCase(),
-    source_payment_id: null,
-    notes: creditNotes,
-  } as never);
-
-  if (error) {
-    console.error("Error al guardar crédito con proveedor:", error);
-  }
 }
 
 /**
@@ -2827,7 +2645,7 @@ export async function calculateBulkSupplierPaymentDistribution(
     `)
     .eq("organization_id", org.id)
     .eq("supplier_id", supplierId)
-    .in("status", ["PENDING", "PARTIALLY_PAID"])
+    .in("status", ["PENDING", "PARTIALLY_PAID", "PARTIAL"])
     .gt("pending_balance", 0)
     .order("due_date", { ascending: true });
 
@@ -3008,106 +2826,39 @@ export async function applySupplierCreditToPurchase(
 
   const supabase = await createClient();
 
-  // Get available credits (FIFO - oldest first)
-  const credits = await getSupplierCredits(orgSlug, supplierId);
-
-  if (credits.length === 0) {
-    return { success: false, error: "No hay créditos disponibles" };
-  }
-
-  const totalAvailable = credits.reduce(
-    (sum, c) => truncateMoney(sum + truncateMoney(c.remaining_amount)),
-    0
-  );
-
-  if (totalAvailable < normalizedAmount) {
-    return {
-      success: false,
-      error: `Crédito insuficiente. Disponible: $${truncateMoney(totalAvailable).toFixed(2)}`,
-    };
-  }
-
-  // Get account payable
-  const { data: accountPayable, error: fetchError } = await supabase
+  const { data: account, error: accountError } = await supabase
     .from("accounts_payable")
-    .select("id, pending_balance, total_amount")
+    .select("id, pending_balance, currency")
     .eq("id", accountPayableId)
     .eq("organization_id", org.id)
     .eq("supplier_id", supplierId)
     .single();
-
-  if (fetchError || !accountPayable) {
+  if (accountError || !account) {
     return { success: false, error: "Cuenta por pagar no encontrada" };
   }
-
-  // Apply credits (FIFO)
-  let remainingToApply = normalizedAmount;
-
-  for (const credit of credits) {
-    if (remainingToApply <= 0) {
-      break;
-    }
-
-    const amountToUse = truncateMoney(
-      Math.min(remainingToApply, truncateMoney(credit.remaining_amount))
-    );
-    const newRemaining = truncateMoney(credit.remaining_amount - amountToUse);
-
-    // Update credit
-    const { error: updateCreditError } = await supabase
-      // biome-ignore lint/suspicious/noExplicitAny: supplier_credits no está en tipos generados
-      .from("supplier_credits" as any)
-      .update({
-        remaining_amount: newRemaining,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", credit.id)
-      .eq("organization_id", org.id);
-
-    if (updateCreditError) {
-      console.error("Error updating supplier credit:", updateCreditError);
-      return {
-        success: false,
-        error: "Error al aplicar crédito",
-      };
-    }
-
-    remainingToApply = truncateMoney(remainingToApply - amountToUse);
-  }
-
-  // Update account payable
-  const newPendingBalance = Math.max(
-    0,
-    truncateMoney(accountPayable.pending_balance) - normalizedAmount
-  );
-  const normalizedPendingBalance = truncateMoney(newPendingBalance);
-  const newStatus = derivePayableStatus(
-    truncateMoney(accountPayable.total_amount),
-    normalizedPendingBalance
-  );
-
-  let statusValue = "PENDING";
-  if (newStatus === "PAID") {
-    statusValue = "PAID";
-  } else if (newStatus === "PARTIAL") {
-    statusValue = "PARTIALLY_PAID";
-  }
-
-  const { error: updatePayableError } = await supabase
-    .from("accounts_payable")
-    .update({
-      pending_balance: normalizedPendingBalance,
-      status: statusValue,
-    })
-    .eq("id", accountPayableId)
-    .eq("organization_id", org.id);
-
-  if (updatePayableError) {
+  try {
+    await mutatePayableSettlement(supabase, {
+      orgId: org.id,
+      accountId: account.id,
+      paymentId: crypto.randomUUID(),
+      action: "create",
+      expectedPending: Number(account.pending_balance),
+      payment: {
+        amount: 0,
+        credit_amount: normalizedAmount,
+        currency: account.currency,
+        payment_method: "efectivo",
+        payment_date: new Date().toISOString().split("T")[0],
+      },
+    });
+    return { success: true };
+  } catch (error) {
     return {
       success: false,
-      error: "Error al actualizar cuenta por pagar",
+      error:
+        error instanceof Error
+          ? error.message
+          : "No se pudo aplicar el crédito",
     };
   }
-
-  return { success: true };
 }

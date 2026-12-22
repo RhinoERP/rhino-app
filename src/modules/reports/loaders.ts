@@ -1,3 +1,8 @@
+import {
+  readWithholdings,
+  WITHHOLDING_TYPES,
+  withholdingAmountForType,
+} from "@/modules/collections/utils/withholdings";
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -701,7 +706,7 @@ const loadCobranzas: Loader = async (ctx, lookups, range) => {
       ctx.db
         .from("receivable_payments")
         .select(
-          "id, payment_date, amount, amount_ars, currency, exchange_rate, payment_method, created_by, cancelled_at, accounts_receivable!inner(customer_id)"
+          "id, payment_date, amount, amount_ars, currency, exchange_rate, withholdings, withholding_total, payment_method, created_by, cancelled_at, accounts_receivable!inner(customer_id)"
         )
         .eq("organization_id", ctx.organizationId)
         .is("cancelled_at", null)
@@ -722,14 +727,26 @@ const loadCobranzas: Loader = async (ctx, lookups, range) => {
     if (!ownedBy(ctx, customer, p.created_by as string)) {
       continue;
     }
+    const received =
+      p.amount_ars !== null && p.amount_ars !== undefined
+        ? Number(p.amount_ars) || 0
+        : toArs(p.amount, p.currency as string, p.exchange_rate);
+    const items = readWithholdings(p.withholdings);
+    const rate = p.currency === "USD" ? Number(p.exchange_rate) || 1 : 1;
+    const retained = items.length
+      ? WITHHOLDING_TYPES.reduce(
+          (sum, entry) =>
+            sum + withholdingAmountForType(items, entry.value, rate),
+          0
+        )
+      : toArs(p.withholding_total, p.currency as string, p.exchange_rate);
     rows.push({
       fecha: String(p.payment_date).slice(0, DAY),
       ...customerFields(customer, members, customerId),
       medio: (p.payment_method as string) || null,
-      cobrado:
-        p.amount_ars !== null && p.amount_ars !== undefined
-          ? Number(p.amount_ars) || 0
-          : toArs(p.amount, p.currency as string, p.exchange_rate),
+      cobrado: received,
+      retenido: retained,
+      total_cancelado: received + retained,
     });
   }
   return { rows, truncated: payments.truncated, notes: [] };

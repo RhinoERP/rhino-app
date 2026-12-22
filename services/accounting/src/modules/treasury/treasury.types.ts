@@ -92,6 +92,7 @@ export type EndorseReceivedChecksForPayableInput = {
   supplierId: string;
   receivedCheckIds: string[];
   creditAmount?: string;
+  accountingPending?: boolean;
   paymentDate: string;
   referenceNumber?: string;
   notes?: string;
@@ -116,6 +117,7 @@ export type EndorseReceivedChecksForPayableResult = {
 };
 
 export type RejectReceivedCheckInput = {
+  preserveWithholdings?: boolean;
   /** account_code contrapartida: por defecto 'CHEQUES_RECHAZADOS', configurable */
   cuentaContrapartidaCode?: string;
   creadoPor?: string;

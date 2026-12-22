@@ -1,4 +1,3 @@
-import { truncateMoney } from "@/lib/decimal";
 import type {
   AnyEvento,
   EventoAsientoManual,
@@ -16,7 +15,10 @@ import type {
   InformalEntryWithLines,
   PreviewResponse,
 } from "@/modules/accounting/types";
-import type { Withholding } from "@/modules/collections/utils/withholdings";
+import {
+  type Withholding,
+  withholdingAmountForType,
+} from "@/modules/collections/utils/withholdings";
 
 const BASE_URL = "/api/contabilidad";
 const TIMEOUT_MS = 10_000;
@@ -865,11 +867,10 @@ export function buildCobro(
   const reference = payment.reference_number?.trim();
   const retentionAmount = (type: Withholding["type"]) =>
     toAccountingStr(
-      truncateMoney(
-        (options.withholdings ?? [])
-          .filter((item) => item.type === type)
-          .reduce((sum, item) => sum + item.amount, 0) *
-          (options.moneda === "USD" ? Number(options.tipoCambio) : 1)
+      withholdingAmountForType(
+        options.withholdings ?? [],
+        type,
+        options.moneda === "USD" ? Number(options.tipoCambio) : 1
       )
     );
 
@@ -1644,6 +1645,9 @@ export type ReceivedCheck = {
   librador: string | null;
   librador_id: string | null;
   origin_customer_name?: string | null;
+  endorsement_allocated_amount?: string | null;
+  endorsement_reversal_reason?: "RECHAZADO" | "DEVUELTO" | null;
+  endorsement_record_id?: string | null;
   notas: string | null;
   estado: ReceivedCheckEstado;
   receivable_payment_id?: string | null;
@@ -1664,6 +1668,7 @@ export type EndorseReceivedChecksForPayableInput = {
   supplierId: string;
   receivedCheckIds: string[];
   creditAmount?: string;
+  accountingPending?: boolean;
   paymentDate: string;
   referenceNumber?: string;
   notes?: string;

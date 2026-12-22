@@ -21,9 +21,11 @@ import {
   listMovementsService,
   rejectIssuedCheckService,
   rejectReceivedCheckService,
+  returnEndorsedCheckService,
   toggleBankAccountEstadoService,
   updateBankAccountService,
 } from "../modules/treasury/treasury.service";
+import { endorseReceivedChecksForGroup } from "../modules/treasury/treasury-group-endorsement";
 import {
   BankAccountQuerySchema,
   CreateBankAccountSchema,
@@ -35,6 +37,7 @@ import {
   DebitIssuedCheckSchema,
   DepositSlipsQuerySchema,
   EndorseReceivedChecksForPayableSchema,
+  GroupEndorsementSchema,
   IssuedChecksQuerySchema,
   MovementsQuerySchema,
   ReceivedChecksQuerySchema,
@@ -332,12 +335,43 @@ router.put(
   }
 );
 
+router.put("/cheques/recibidos/:id/devolver-endoso", async (req, res, next) => {
+  try {
+    const { org_id } = req.query as { org_id?: string };
+    if (!org_id) {
+      res.status(400).json({ ok: false, error: "org_id es requerido" });
+      return;
+    }
+    const data = await returnEndorsedCheckService(
+      req.params.id,
+      org_id,
+      req.body?.endorsementId
+    );
+    res.json({ ok: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post(
   "/cheques/recibidos/endosar-para-pago",
   validateBody(EndorseReceivedChecksForPayableSchema),
   async (req, res, next) => {
     try {
       const data = await endorseReceivedChecksForPayableService(req.body);
+      res.status(201).json({ ok: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  "/cheques/recibidos/endosar-para-grupo",
+  validateBody(GroupEndorsementSchema),
+  async (req, res, next) => {
+    try {
+      const data = await endorseReceivedChecksForGroup(req.body);
       res.status(201).json({ ok: true, data });
     } catch (err) {
       next(err);

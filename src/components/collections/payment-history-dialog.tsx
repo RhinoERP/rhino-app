@@ -7,6 +7,7 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
+import { AsientoModal } from "@/components/accounting/asiento-modal";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,6 +31,7 @@ import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { downloadPdfFromBase64 } from "@/lib/download-pdf";
 import { formatCurrency, formatDateOnly } from "@/lib/format";
+import type { AnyEvento } from "@/modules/accounting/types";
 import {
   type DeletePaymentInput,
   deletePaymentAction,
@@ -39,6 +41,10 @@ import {
   getPaymentHistoryAction,
   type PaymentHistoryEntry,
 } from "@/modules/collections/actions/get-payment-history.action";
+import {
+  markPaymentAccountingJournalAction,
+  preparePaymentAccountingAction,
+} from "@/modules/collections/actions/register-payment.action";
 import { getWithholdingCertificateUrlAction } from "@/modules/collections/actions/withholding-certificate.action";
 import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-method";
 import {
@@ -62,16 +68,24 @@ type PaymentHistoryDialogProps = {
 };
 
 function PaymentMethodLabel({ payment }: { payment: PaymentHistoryEntry }) {
+  let method: string = payment.payment_method;
+  if (payment.amount === 0 && payment.withholdings?.length) {
+    method = "Retenciones";
+  } else if (payment.endorsedChecks?.length) {
+    method = "Cheque endosado";
+  }
   return (
     <p>
-      Método:{" "}
-      <span className="font-medium">
-        {payment.endorsedChecks?.length
-          ? "Cheque endosado"
-          : payment.payment_method}
-      </span>
+      {payment.cancelled && (
+        <span className="font-medium text-destructive">Anulado · </span>
+      )}
+      Método: <span className="font-medium">{method}</span>
     </p>
   );
+}
+
+function canModifyPayment(payment: PaymentHistoryEntry) {
+  return !(payment.cancelled || isCheckPaymentMethod(payment.payment_method));
 }
 
 function PaymentWithholdingDetails({
@@ -172,6 +186,32 @@ export function PaymentHistoryDialog({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [paymentToDelete, setPaymentToDelete] =
     useState<PaymentHistoryEntry | null>(null);
+  const [accountingEvent, setAccountingEvent] = useState<AnyEvento | null>(
+    null
+  );
+  const [loadingAccountingId, setLoadingAccountingId] = useState<string | null>(
+    null
+  );
+  const reviewAccounting = async (payment: PaymentHistoryEntry) => {
+    setLoadingAccountingId(payment.id);
+    try {
+      const result = await preparePaymentAccountingAction({
+        orgSlug,
+        type,
+        paymentId: payment.id,
+      });
+      if (!result.success) {
+        toast.error(result.error);
+      } else if (result.event) {
+        setAccountingEvent(result.event);
+      } else {
+        toast.success("Asiento vinculado");
+        setPayments(null);
+      }
+    } finally {
+      setLoadingAccountingId(null);
+    }
+  };
   const [isDeleting, setIsDeleting] = useState(false);
   const [downloadingReceiptId, setDownloadingReceiptId] = useState<
     string | null
@@ -275,203 +315,246 @@ export function PaymentHistoryDialog({
   };
 
   return (
-    <Dialog onOpenChange={setOpen} open={open}>
-      <DialogTrigger asChild>
-        {trigger ?? (
-          <Button size="sm" variant="outline">
-            Ver historial
-          </Button>
-        )}
-      </DialogTrigger>
-      <DialogContent onCloseAutoFocus={reset}>
-        <DialogHeader>
-          <DialogTitle>Historial de transacciones</DialogTitle>
-          <DialogDescription>{counterpartyName}</DialogDescription>
-        </DialogHeader>
-        <div className="space-y-2 text-sm">
-          {dueDate ? (
-            <p>
-              Vence: <span className="font-medium">{dueDate}</span>
-            </p>
-          ) : null}
-          {pendingBalance !== undefined ? (
-            <p>
-              Saldo pendiente:{" "}
-              <span className="font-medium">
-                {formatCurrency(pendingBalance, currency)}
-              </span>
-            </p>
-          ) : null}
-        </div>
-        <Separator />
-        {isPending && (
-          <div className="flex flex-col items-center gap-2 py-6 text-center text-muted-foreground">
-            <ClockClockwiseIcon
-              className="h-5 w-5 animate-spin"
-              weight="duotone"
-            />
-            <p className="text-sm">Cargando historial...</p>
-          </div>
-        )}
-        {!isPending && error && (
-          <div className="flex flex-col items-center gap-2 py-6 text-center text-destructive">
-            <p className="text-sm">No se pudo obtener el historial.</p>
-            <p className="text-xs">{error}</p>
-            <Button
-              onClick={() => {
-                setError(null);
-                setPayments(null);
-                setOpen(true);
-              }}
-              size="sm"
-              variant="outline"
-            >
-              Reintentar
+    <>
+      {accountingEvent && (
+        <AsientoModal
+          eventoPayload={accountingEvent}
+          mode="gate"
+          onCancel={() => setAccountingEvent(null)}
+          onConfirm={async (journalEntryId) => {
+            const result = await markPaymentAccountingJournalAction({
+              orgSlug,
+              type,
+              paymentId: accountingEvent.referenciaId,
+              journalEntryId,
+            });
+            if (!result.success) {
+              toast.error(result.error);
+            }
+            setAccountingEvent(null);
+            setPayments(null);
+          }}
+          open
+          persistAs="formal"
+        />
+      )}
+      <Dialog onOpenChange={setOpen} open={open && !accountingEvent}>
+        <DialogTrigger asChild>
+          {trigger ?? (
+            <Button size="sm" variant="outline">
+              Ver historial
             </Button>
+          )}
+        </DialogTrigger>
+        <DialogContent onCloseAutoFocus={reset}>
+          <DialogHeader>
+            <DialogTitle>Historial de transacciones</DialogTitle>
+            <DialogDescription>{counterpartyName}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 text-sm">
+            {dueDate ? (
+              <p>
+                Vence: <span className="font-medium">{dueDate}</span>
+              </p>
+            ) : null}
+            {pendingBalance !== undefined ? (
+              <p>
+                Saldo pendiente:{" "}
+                <span className="font-medium">
+                  {formatCurrency(pendingBalance, currency)}
+                </span>
+              </p>
+            ) : null}
           </div>
-        )}
-        {!(isPending || error) && empty && (
-          <div className="flex flex-col items-center gap-2 py-6 text-center text-muted-foreground">
-            <ClockClockwiseIcon className="h-5 w-5" weight="duotone" />
-            <p className="text-sm">Sin pagos registrados aún.</p>
-            <p className="text-xs">
-              Los pagos aparecerán aquí cuando los registres.
-            </p>
-          </div>
-        )}
-        {canShowList && (
-          <div className="space-y-3">
-            {payments?.map((payment) => (
-              <div
-                className="rounded-md border p-3 text-sm leading-relaxed"
-                key={payment.id}
+          <Separator />
+          {isPending && (
+            <div className="flex flex-col items-center gap-2 py-6 text-center text-muted-foreground">
+              <ClockClockwiseIcon
+                className="h-5 w-5 animate-spin"
+                weight="duotone"
+              />
+              <p className="text-sm">Cargando historial...</p>
+            </div>
+          )}
+          {!isPending && error && (
+            <div className="flex flex-col items-center gap-2 py-6 text-center text-destructive">
+              <p className="text-sm">No se pudo obtener el historial.</p>
+              <p className="text-xs">{error}</p>
+              <Button
+                onClick={() => {
+                  setError(null);
+                  setPayments(null);
+                  setOpen(true);
+                }}
+                size="sm"
+                variant="outline"
               >
-                <div className="flex items-center justify-between gap-4">
-                  <PaymentAmountLabel currency={currency} payment={payment} />
-                  <p className="text-muted-foreground text-xs">
-                    {formatDateOnly(payment.payment_date)}
-                  </p>
-                  <div className="flex items-center gap-2">
-                    {type === "receivable" ? (
-                      <Button
-                        className="px-4"
-                        disabled={downloadingReceiptId === payment.id}
-                        onClick={() => handleReceiptClick(payment)}
-                        size="sm"
-                        variant="outline"
-                      >
-                        {downloadingReceiptId === payment.id ? (
-                          <Spinner className="size-4" />
-                        ) : (
-                          <DownloadSimpleIcon className="h-4 w-4" />
-                        )}
-                        Recibo
-                      </Button>
-                    ) : null}
-                    {isCheckPaymentMethod(payment.payment_method) ? null : (
-                      <>
-                        <RegisterPaymentDialog
-                          accountId={accountId}
-                          counterpartyId={counterpartyId}
-                          counterpartyName={counterpartyName}
-                          currency={currency}
-                          dueDate={dueDate}
-                          existingPayment={payment}
-                          onCompleted={() => {
-                            setError(null);
-                            setPayments(null);
-                          }}
-                          orgId={orgId}
-                          orgSlug={orgSlug}
-                          pendingBalance={pendingBalance ?? 0}
-                          totalAmount={totalAmount}
-                          trigger={
-                            <Button
-                              className="px-4"
-                              size="sm"
-                              variant="outline"
-                            >
-                              Editar
-                            </Button>
-                          }
-                          type={type}
-                        />
+                Reintentar
+              </Button>
+            </div>
+          )}
+          {!(isPending || error) && empty && (
+            <div className="flex flex-col items-center gap-2 py-6 text-center text-muted-foreground">
+              <ClockClockwiseIcon className="h-5 w-5" weight="duotone" />
+              <p className="text-sm">Sin pagos registrados aún.</p>
+              <p className="text-xs">
+                Los pagos aparecerán aquí cuando los registres.
+              </p>
+            </div>
+          )}
+          {canShowList && (
+            <div className="space-y-3">
+              {payments?.map((payment) => (
+                <div
+                  className="rounded-md border p-3 text-sm leading-relaxed"
+                  key={payment.id}
+                >
+                  <div className="flex items-center justify-between gap-4">
+                    <PaymentAmountLabel currency={currency} payment={payment} />
+                    <p className="text-muted-foreground text-xs">
+                      {formatDateOnly(payment.payment_date)}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      {payment.accountingPending && (
                         <Button
-                          className="px-4"
-                          onClick={() => handleDeleteClick(payment)}
+                          disabled={loadingAccountingId === payment.id}
+                          onClick={() => reviewAccounting(payment)}
                           size="sm"
                           variant="outline"
                         >
-                          <TrashIcon className="h-4 w-4" />
+                          Contabilizar
                         </Button>
-                      </>
-                    )}
+                      )}
+                      {type === "receivable" ? (
+                        <Button
+                          className="px-4"
+                          disabled={downloadingReceiptId === payment.id}
+                          onClick={() => handleReceiptClick(payment)}
+                          size="sm"
+                          variant="outline"
+                        >
+                          {downloadingReceiptId === payment.id ? (
+                            <Spinner className="size-4" />
+                          ) : (
+                            <DownloadSimpleIcon className="h-4 w-4" />
+                          )}
+                          Recibo
+                        </Button>
+                      ) : null}
+                      {canModifyPayment(payment) ? (
+                        <>
+                          <RegisterPaymentDialog
+                            accountId={accountId}
+                            counterpartyId={counterpartyId}
+                            counterpartyName={counterpartyName}
+                            currency={currency}
+                            dueDate={dueDate}
+                            existingPayment={payment}
+                            onCompleted={() => {
+                              setError(null);
+                              setPayments(null);
+                            }}
+                            orgId={orgId}
+                            orgSlug={orgSlug}
+                            pendingBalance={pendingBalance ?? 0}
+                            totalAmount={totalAmount}
+                            trigger={
+                              <Button
+                                className="px-4"
+                                size="sm"
+                                variant="outline"
+                              >
+                                Editar
+                              </Button>
+                            }
+                            type={type}
+                          />
+                          <Button
+                            className="px-4"
+                            onClick={() => handleDeleteClick(payment)}
+                            size="sm"
+                            variant="outline"
+                          >
+                            <TrashIcon className="h-4 w-4" />
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="mt-1 text-muted-foreground text-xs">
+                    <PaymentMethodLabel payment={payment} />
+                    <PaymentWithholdingDetails
+                      currency={currency}
+                      onError={setError}
+                      orgSlug={orgSlug}
+                      payment={payment}
+                    />
+                    {payment.endorsedChecks?.map((check) => (
+                      <p key={check.id}>
+                        Cheque {check.numero_cheque} ·{" "}
+                        {check.origin_customer_name ??
+                          "Cliente sin identificar"}{" "}
+                        ·{" "}
+                        {formatCurrency(
+                          Number(
+                            check.endorsement_allocated_amount ?? check.importe
+                          ),
+                          "ARS"
+                        )}
+                        {check.endorsement_reversal_reason &&
+                          ` · ${check.endorsement_reversal_reason === "DEVUELTO" ? "Devuelto" : "Rechazado"}`}
+                      </p>
+                    ))}
+                    {payment.reference_number ? (
+                      <p>
+                        Referencia:{" "}
+                        <span className="font-medium">
+                          {payment.reference_number}
+                        </span>
+                      </p>
+                    ) : null}
+                    {payment.receipt_number ? (
+                      <p>
+                        Recibo:{" "}
+                        <span className="font-medium">
+                          {payment.receipt_number}
+                        </span>
+                      </p>
+                    ) : null}
+                    {payment.notes ? <p>Notas: {payment.notes}</p> : null}
                   </div>
                 </div>
-                <div className="mt-1 text-muted-foreground text-xs">
-                  <PaymentMethodLabel payment={payment} />
-                  <PaymentWithholdingDetails
-                    currency={currency}
-                    onError={setError}
-                    orgSlug={orgSlug}
-                    payment={payment}
-                  />
-                  {payment.endorsedChecks?.map((check) => (
-                    <p key={check.id}>
-                      Cheque {check.numero_cheque} ·{" "}
-                      {check.origin_customer_name ?? "Cliente sin identificar"}{" "}
-                      · {formatCurrency(Number(check.importe), "ARS")}
-                    </p>
-                  ))}
-                  {payment.reference_number ? (
-                    <p>
-                      Referencia:{" "}
-                      <span className="font-medium">
-                        {payment.reference_number}
-                      </span>
-                    </p>
-                  ) : null}
-                  {payment.receipt_number ? (
-                    <p>
-                      Recibo:{" "}
-                      <span className="font-medium">
-                        {payment.receipt_number}
-                      </span>
-                    </p>
-                  ) : null}
-                  {payment.notes ? <p>Notas: {payment.notes}</p> : null}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </DialogContent>
-      <AlertDialog onOpenChange={setDeleteDialogOpen} open={deleteDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>¿Eliminar pago?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Esta acción no se puede deshacer. El pago de{" "}
-              {paymentToDelete
-                ? formatCurrency(paymentToDelete.amount, currency)
-                : ""}{" "}
-              será eliminado y el saldo pendiente se actualizará
-              automáticamente.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isDeleting}>
-              Cancelar
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={isDeleting}
-              onClick={handleDeleteConfirm}
-            >
-              {isDeleting ? "Eliminando..." : "Eliminar"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </Dialog>
+              ))}
+            </div>
+          )}
+        </DialogContent>
+        <AlertDialog onOpenChange={setDeleteDialogOpen} open={deleteDialogOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>¿Eliminar pago?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Esta acción no se puede deshacer. El pago de{" "}
+                {paymentToDelete
+                  ? formatCurrency(paymentToDelete.amount, currency)
+                  : ""}{" "}
+                será eliminado y el saldo pendiente se actualizará
+                automáticamente.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={isDeleting}>
+                Cancelar
+              </AlertDialogCancel>
+              <AlertDialogAction
+                disabled={isDeleting}
+                onClick={handleDeleteConfirm}
+              >
+                {isDeleting ? "Eliminando..." : "Eliminar"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </Dialog>
+    </>
   );
 }

@@ -3,6 +3,8 @@ import { buildCobro } from "@/lib/accounting-client";
 import { generateReceiptHTML } from "../service/receipt-generator.service";
 import {
   allocateBulkWithholdings,
+  readWithholdings,
+  withholdingAmountForType,
   withholdingsSchema,
   withholdingTotal,
 } from "./withholdings";
@@ -66,6 +68,20 @@ describe("retenciones sufridas", () => {
     ).toBe(false);
   });
 
+  it("preserva los cuatro impuestos, varias jurisdicciones y el redondeo por tipo en USD", () => {
+    const values = withholdingsSchema.parse([
+      { type: "iibb", amount: 2.01, jurisdiction: "Buenos Aires" },
+      { type: "iibb", amount: 0.5, jurisdiction: "Córdoba" },
+      { type: "ganancias", amount: 1.15 },
+      { type: "iva", amount: 3.12 },
+      { type: "seguridad_social", amount: 0.05 },
+    ]);
+    expect(withholdingTotal(values)).toBe(6.83);
+    expect(withholdingAmountForType(values, "iibb", 1200.1234)).toBe(3012.3);
+    expect(
+      readWithholdings([{ type: "iibb", amount: 200, certificateNumber: 123 }])
+    ).toEqual([{ type: "iibb", amount: 200 }]);
+  });
   it("imprime el dinero recibido, los certificados y el total aplicado", () => {
     const html = generateReceiptHTML({
       receiptNumber: "1",

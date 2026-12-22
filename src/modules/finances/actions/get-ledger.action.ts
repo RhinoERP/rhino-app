@@ -59,6 +59,7 @@ export async function getLedgerAction(
           "id, payment_date, amount, amount_ars, currency, accounts_payable(suppliers(name))"
         )
         .eq("organization_id", orgId)
+        .is("cancelled_at", null)
         .gte("payment_date", from)
         .lte("payment_date", to),
 

@@ -481,6 +481,18 @@ export const DATASETS: Dataset[] = [
         agg: sum("cobrado"),
       },
       {
+        key: "retenido",
+        label: "Retenciones sufridas",
+        format: "money",
+        agg: sum("retenido"),
+      },
+      {
+        key: "total_cancelado",
+        label: "Total aplicado a la deuda",
+        format: "money",
+        agg: sum("total_cancelado"),
+      },
+      {
         key: "cobros",
         label: "Cantidad de cobros",
         format: "number",

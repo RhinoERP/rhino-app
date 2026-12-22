@@ -128,13 +128,37 @@ export const EndorseReceivedChecksForPayableSchema = z.object({
       message: "Los cheques seleccionados no pueden repetirse",
     }),
   creditAmount: montoStr.optional().default("0"),
+  accountingPending: z.boolean().optional(),
   paymentDate: fechaStr,
   referenceNumber: z.string().max(120).optional(),
   notes: z.string().max(500).optional(),
   creadoPor: uuidStr.optional(),
 });
 
+export const GroupEndorsementSchema = z.object({
+  orgId: uuidStr,
+  supplierId: uuidStr,
+  operationId: uuidStr,
+  receivedCheckIds: z
+    .array(uuidStr)
+    .min(1)
+    .max(100)
+    .refine((ids) => new Set(ids).size === ids.length),
+  paymentDate: fechaStr,
+  referenceNumber: z.string().max(120).optional(),
+  notes: z.string().max(500).optional(),
+  accountingEnabled: z.boolean(),
+  accounts: z
+    .array(z.object({ accountId: uuidStr, pendingBalance: montoStr }))
+    .min(1)
+    .max(100)
+    .refine(
+      (rows) => new Set(rows.map((row) => row.accountId)).size === rows.length
+    ),
+});
+
 export const RejectReceivedCheckSchema = z.object({
+  preserveWithholdings: z.boolean().optional().default(true),
   cuentaContrapartidaCode: z.string().min(1).optional(),
   creadoPor: uuidStr.optional(),
 });

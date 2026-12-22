@@ -6327,22 +6327,14 @@ async function fetchReceivableRecord(params: {
     return null;
   }
 
-  const { data: payments } = await params.supabase
-    .from("receivable_payments")
-    .select("amount")
-    .eq("account_receivable_id", data.id)
-    .eq("organization_id", params.orgId);
-
-  const paidAmount =
-    payments && payments.length > 0
-      ? truncateMoney(
-          payments.reduce(
-            (total, payment) =>
-              truncateMoney(total + Number(payment.amount ?? 0)),
-            0
-          )
-        )
-      : null;
+  // The debt balance includes all settlements, including withheld taxes and
+  // applied customer credits. Amount received alone omits those settlements.
+  const paidAmount = truncateMoney(
+    Math.max(
+      0,
+      Number(data.total_amount ?? 0) - Number(data.pending_balance ?? 0)
+    )
+  );
 
   return {
     id: data.id,
@@ -6448,14 +6440,19 @@ async function updateExistingReceivable(params: {
     updatePayload.customer_id = params.context.customerId;
   }
 
-  const { error } = await params.supabase
+  const { data: updated, error } = await params.supabase
     .from("accounts_receivable")
     .update(updatePayload)
-    .eq("id", params.receivable.id);
+    .eq("id", params.receivable.id)
+    .eq("organization_id", params.orgId)
+    .eq("pending_balance", previousPending)
+    .eq("total_amount", previousTotal)
+    .select("id")
+    .maybeSingle();
 
-  if (error) {
+  if (error || !updated) {
     throw new Error(
-      `No se pudo actualizar la cuenta por cobrar: ${error.message}`
+      `No se pudo actualizar la cuenta por cobrar: ${error?.message ?? "El saldo cambió mientras se editaba la venta. Volvé a intentar."}`
     );
   }
 

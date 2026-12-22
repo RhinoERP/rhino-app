@@ -280,6 +280,8 @@ export type NewReceivedCheck = Insertable<ReceivedChecksTable>;
 export type UpdateReceivedCheck = Updateable<ReceivedChecksTable>;
 
 export type ReceivedCheckEndorsementsTable = {
+  reversed_at: Generated<Date | null>;
+  reversal_reason: Generated<"RECHAZADO" | "DEVUELTO" | null>;
   id: Generated<string>;
   org_id: string;
   received_check_id: string;
@@ -298,6 +300,18 @@ export type ReceivedCheckEndorsement =
   Selectable<ReceivedCheckEndorsementsTable>;
 export type NewReceivedCheckEndorsement =
   Insertable<ReceivedCheckEndorsementsTable>;
+
+export type ReceivedCheckEndorsementAllocationsTable = {
+  endorsement_id: string;
+  id: Generated<string>;
+  org_id: string;
+  received_check_id: string;
+  payable_payment_id: string;
+  account_payable_id: string;
+  amount_ars: ColumnType<string, string, string>;
+  applied_amount: ColumnType<string, string, string>;
+  supplier_credit_id: string | null;
+};
 
 export type PublicAccountsPayableTable = {
   id: Generated<string>;
@@ -333,6 +347,16 @@ export type PublicAccountsReceivable =
   Selectable<PublicAccountsReceivableTable>;
 
 export type PublicReceivablePaymentsTable = {
+  withholdings: unknown;
+  accounting_pending: Generated<boolean>;
+  receipt_pdf_url: string | null;
+  payment_date: ColumnType<Date, string, string>;
+  cancelled_at: ColumnType<
+    Date | null,
+    string | null | undefined,
+    string | null
+  >;
+  status: string;
   withholding_total: Generated<string>;
   id: Generated<string>;
   organization_id: string;
@@ -369,6 +393,7 @@ export type PublicCommissionsTable = {
 };
 
 export type PublicPayablePaymentsTable = {
+  accounting_pending: Generated<boolean>;
   id: Generated<string>;
   organization_id: string;
   account_payable_id: string;
@@ -535,6 +560,7 @@ export type Database = {
   "accounting.treasury_movements": TreasuryMovementsTable;
   "accounting.received_checks": ReceivedChecksTable;
   "accounting.received_check_endorsements": ReceivedCheckEndorsementsTable;
+  "accounting.received_check_endorsement_allocations": ReceivedCheckEndorsementAllocationsTable;
   "accounting.issued_checks": IssuedChecksTable;
   "accounting.treasury_deposit_slips": TreasuryDepositSlipsTable;
   "accounting.treasury_deposit_slip_checks": TreasuryDepositSlipChecksTable;

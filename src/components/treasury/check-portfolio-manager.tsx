@@ -37,6 +37,7 @@ import type {
 import { formatCurrency } from "@/lib/format";
 import {
   debitarChequeEmitidoAction,
+  devolverChequeEndosadoAction,
   rechazarChequeEmitidoAction,
   rechazarChequeRecibidoAction,
 } from "@/modules/treasury/actions/checks.action";
@@ -217,28 +218,37 @@ function ReceivedChecksTab({
       ? cheques
       : cheques.filter((c) => c.estado === estadoFilter);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [preserveWithholdings, setPreserveWithholdings] = useState(true);
   const [rechazarState, setRechazarState] = useState<{
     id: string;
     reabreDeuda: boolean;
+    endosado: boolean;
+    returnToPortfolio?: boolean;
+    endorsementId?: string;
   } | null>(null);
   const [, startTransition] = useTransition();
 
-  function handleRechazar(id: string, reabreDeuda: boolean) {
-    setRechazarState({ id, reabreDeuda });
+  function handleRechazar(id: string, reabreDeuda: boolean, endosado: boolean) {
+    setPreserveWithholdings(true);
+    setRechazarState({ id, reabreDeuda, endosado });
   }
 
   function confirmRechazar() {
     if (!rechazarState) {
       return;
     }
-    const { id } = rechazarState;
+    const { id, returnToPortfolio, endorsementId } = rechazarState;
     setRechazarState(null);
     setPendingId(id);
     startTransition(async () => {
-      const result = await rechazarChequeRecibidoAction(orgSlug, id);
+      const result = returnToPortfolio
+        ? await devolverChequeEndosadoAction(orgSlug, id, endorsementId)
+        : await rechazarChequeRecibidoAction(orgSlug, id, preserveWithholdings);
       setPendingId(null);
       if (result.success) {
-        toast.success("Cheque rechazado");
+        toast.success(
+          returnToPortfolio ? "Cheque devuelto a cartera" : "Cheque rechazado"
+        );
         onSuccess();
       } else {
         toast.error(result.error);
@@ -326,6 +336,13 @@ function ReceivedChecksTab({
                 </TableCell>
                 <TableCell className="text-sm">
                   {c.endorsement_supplier_name ?? "—"}
+                  {c.endorsement_reversal_reason && (
+                    <span className="block text-muted-foreground text-xs">
+                      {c.endorsement_reversal_reason === "DEVUELTO"
+                        ? "Devuelto"
+                        : "Rechazado"}
+                    </span>
+                  )}
                 </TableCell>
                 <TableCell className="text-right font-mono text-sm">
                   {formatCurrency(Number(c.importe))}
@@ -349,12 +366,35 @@ function ReceivedChecksTab({
                   </span>
                 </TableCell>
                 <TableCell>
-                  {c.estado === "DEPOSITADO" && (
+                  {c.estado === "ENDOSADO" && (
                     <Button
                       className="h-7 text-xs"
                       disabled={pendingId === c.id}
                       onClick={() =>
-                        handleRechazar(c.id, Boolean(c.receivable_payment_id))
+                        setRechazarState({
+                          id: c.id,
+                          reabreDeuda: false,
+                          endosado: true,
+                          returnToPortfolio: true,
+                          endorsementId: c.endorsement_record_id ?? undefined,
+                        })
+                      }
+                      size="sm"
+                      variant="ghost"
+                    >
+                      Devolver a cartera
+                    </Button>
+                  )}
+                  {(c.estado === "DEPOSITADO" || c.estado === "ENDOSADO") && (
+                    <Button
+                      className="h-7 text-xs"
+                      disabled={pendingId === c.id}
+                      onClick={() =>
+                        handleRechazar(
+                          c.id,
+                          Boolean(c.receivable_payment_id),
+                          c.estado === "ENDOSADO"
+                        )
                       }
                       size="sm"
                       variant="ghost"
@@ -375,16 +415,34 @@ function ReceivedChecksTab({
       >
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Rechazar cheque recibido</DialogTitle>
+            <DialogTitle>
+              {rechazarState?.returnToPortfolio
+                ? "Devolver cheque a cartera"
+                : "Rechazar cheque recibido"}
+            </DialogTitle>
             <DialogDescription>
-              Se registrará el rechazo contra la cuenta bancaria donde se
-              depositó el cheque.
+              {rechazarState?.returnToPortfolio &&
+                "Se reabrirá la deuda del proveedor y el cheque quedará disponible en cartera."}
+              {!rechazarState?.returnToPortfolio &&
+                (rechazarState?.endosado
+                  ? "Se revertirá el importe aplicado a la deuda del proveedor."
+                  : "Se registrará el rechazo contra la cuenta bancaria donde se depositó el cheque.")}
             </DialogDescription>
           </DialogHeader>
           {rechazarState?.reabreDeuda && (
             <p className="rounded-md bg-amber-50 px-3 py-2 text-amber-900 text-sm">
-              Este cheque proviene de una cobranza. Al rechazarlo se revierte el
-              cobro y se reabre la deuda del cliente.
+              Este cheque proviene de una cobranza. Se reabrirá la deuda del
+              cliente.
+              <label className="mt-2 flex items-center gap-2">
+                <input
+                  checked={preserveWithholdings}
+                  onChange={(event) =>
+                    setPreserveWithholdings(event.target.checked)
+                  }
+                  type="checkbox"
+                />
+                Conservar las retenciones si sus certificados siguen vigentes
+              </label>
             </p>
           )}
           <DialogFooter>

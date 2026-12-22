@@ -210,6 +210,7 @@ export async function getSupplierPaymentsAction(
       )
       .eq("organization_id", org.id)
       .eq("accounts_payable.supplier_id", input.supplierId)
+      .is("cancelled_at", null)
       .order("payment_date", { ascending: false });
 
     if (error) {

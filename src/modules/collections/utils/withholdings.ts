@@ -49,8 +49,33 @@ export function withholdingTotal(withholdings: Withholding[] = []): number {
 }
 
 export function readWithholdings(value: unknown): Withholding[] {
-  const parsed = withholdingsSchema.safeParse(value ?? []);
-  return parsed.success ? parsed.data : [];
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  // Historical metadata can be incomplete. Preserve valid tax amounts even
+  // when an optional certificate field has an unexpected representation.
+  return value.flatMap((item) => {
+    const parsed = withholdingSchema.safeParse(item);
+    if (parsed.success) {
+      return [parsed.data];
+    }
+    const core = withholdingSchema
+      .pick({ type: true, amount: true })
+      .safeParse(item);
+    return core.success ? [core.data] : [];
+  });
+}
+
+export function withholdingAmountForType(
+  items: Withholding[],
+  type: Withholding["type"],
+  rate = 1
+): number {
+  return truncateMoney(
+    items
+      .filter((item) => item.type === type)
+      .reduce((sum, item) => sum + item.amount, 0) * rate
+  );
 }
 
 // Bulk collections distribute received money first and then retentions across

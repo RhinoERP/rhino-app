@@ -264,11 +264,29 @@ export function listReceivedChecks(
       join
         .onRef("endorsement.received_check_id", "=", "check_row.id")
         .onRef("endorsement.org_id", "=", "check_row.org_id")
+        .on(
+          sql<boolean>`${Boolean(payablePaymentIds?.length)} OR endorsement.id = (SELECT e.id FROM accounting.received_check_endorsements e WHERE e.org_id = check_row.org_id AND e.received_check_id = check_row.id ORDER BY (e.reversed_at IS NULL) DESC, e.created_at DESC, e.id DESC LIMIT 1)`
+        )
+    )
+    .leftJoin(
+      "accounting.received_check_endorsement_allocations as allocation",
+      (join) =>
+        join
+          .onRef("allocation.endorsement_id", "=", "endorsement.id")
+          .onRef("allocation.org_id", "=", "check_row.org_id")
+          .on(sql<boolean>`${Boolean(payablePaymentIds?.length)}`)
     )
     .selectAll("check_row")
     .select([
-      "endorsement.payable_payment_id as endorsement_payment_id",
+      sql<
+        string | null
+      >`coalesce(allocation.payable_payment_id, endorsement.payable_payment_id)`.as(
+        "endorsement_payment_id"
+      ),
+      "allocation.amount_ars as endorsement_allocated_amount",
       "endorsement.supplier_id as endorsement_supplier_id",
+      "endorsement.reversal_reason as endorsement_reversal_reason",
+      "endorsement.id as endorsement_record_id",
       sql<string | null>`(select c.business_name from public.customers c
         where c.id = check_row.librador_id and c.organization_id = check_row.org_id)`.as(
         "origin_customer_name"
@@ -285,7 +303,7 @@ export function listReceivedChecks(
   }
   if (payablePaymentIds?.length) {
     query = query.where(
-      "endorsement.payable_payment_id",
+      sql<string>`coalesce(allocation.payable_payment_id, endorsement.payable_payment_id)`,
       "in",
       payablePaymentIds
     );
@@ -405,6 +423,7 @@ export function listReceivedCheckEndorsementsByCheckIds(
     .selectAll()
     .where("org_id", "=", orgId)
     .where("received_check_id", "in", receivedCheckIds)
+    .where("reversed_at", "is", null)
     .execute();
 }
 
@@ -460,7 +479,7 @@ export function updatePayableAccountBalance(
     .updateTable("public.accounts_payable")
     .set({
       pending_balance: input.pendingBalance,
-      status: input.status,
+      status: input.status === "PARTIAL" ? "PARTIALLY_PAID" : input.status,
     })
     .where("id", "=", id)
     .where("organization_id", "=", orgId)

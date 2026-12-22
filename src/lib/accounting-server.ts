@@ -602,11 +602,23 @@ export function createChequeRecibidoServer(
 
 export function rechazarChequeRecibidoServer(
   id: string,
-  orgId: string
+  orgId: string,
+  preserveWithholdings = true
 ): Promise<ReceivedCheck> {
   return servicePut(
     `tesoreria/cheques/recibidos/${id}/rechazar?org_id=${encodeURIComponent(orgId)}`,
-    {}
+    { preserveWithholdings }
+  );
+}
+
+export function devolverChequeEndosadoServer(
+  id: string,
+  orgId: string,
+  endorsementId?: string
+): Promise<ReceivedCheck> {
+  return servicePut(
+    `tesoreria/cheques/recibidos/${id}/devolver-endoso?org_id=${encodeURIComponent(orgId)}`,
+    { endorsementId }
   );
 }
 
@@ -614,6 +626,24 @@ export function endorseReceivedChecksForPayableServer(
   input: EndorseReceivedChecksForPayableInput
 ): Promise<EndorseReceivedChecksForPayableResult> {
   return servicePost("tesoreria/cheques/recibidos/endosar-para-pago", input);
+}
+
+export function endorseReceivedChecksForGroupServer(input: {
+  orgId: string;
+  supplierId: string;
+  operationId: string;
+  receivedCheckIds: string[];
+  paymentDate: string;
+  referenceNumber?: string;
+  notes?: string;
+  accountingEnabled: boolean;
+  accounts: Array<{ accountId: string; pendingBalance: string }>;
+}): Promise<{
+  appliedAmount: number;
+  creditBalance: number;
+  affectedAccounts: number;
+}> {
+  return servicePost("tesoreria/cheques/recibidos/endosar-para-grupo", input);
 }
 
 // ── Cheques emitidos ──────────────────────────────────────────────────────────

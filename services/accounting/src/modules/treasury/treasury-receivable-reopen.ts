@@ -10,7 +10,7 @@ async function removeUnusedPaymentCredit(params: {
   trx: DbExecutor;
   orgId: string;
   paymentId: string;
-}): Promise<void> {
+}): Promise<Decimal> {
   const { trx, orgId, paymentId } = params;
   const customerCredit = await trx
     .selectFrom("public.customer_credits")
@@ -49,6 +49,7 @@ async function removeUnusedPaymentCredit(params: {
       .where("organization_id", "=", orgId)
       .execute();
   }
+  return new Decimal(customerCredit?.amount ?? 0);
 }
 
 async function reverseCobroAccounting(params: {
@@ -57,6 +58,7 @@ async function reverseCobroAccounting(params: {
   paymentId: string;
   checkId: string;
   creadoPor?: string;
+  cashOnlyAmountArs?: string;
 }): Promise<boolean> {
   const { trx, orgId, paymentId, checkId, creadoPor } = params;
   const journalEntry = await trx
@@ -71,6 +73,24 @@ async function reverseCobroAccounting(params: {
     .executeTakeFirst();
 
   if (journalEntry) {
+    if (params.cashOnlyAmountArs) {
+      // The cheque failed, but the tax certificates are still applied to the
+      // customer's debt. Reverse only the cash debit and receivable credit.
+      await sql`
+        SELECT accounting.create_journal_entry_transactional(
+          ${orgId}::uuid, 'COBRO_CHEQUE_RECHAZADO', ${paymentId}::uuid,
+          'receivable_payments', CURRENT_DATE, 'Rechazo de cheque con retenciones conservadas',
+          jsonb_build_array(
+            jsonb_build_object('cuenta_id', (SELECT id FROM accounting.chart_of_accounts WHERE org_id=${orgId}::uuid AND account_code='AR_DEUDORES_VENTAS' AND activa AND permite_movimientos),
+              'debe', ${params.cashOnlyAmountArs}::numeric, 'haber', 0),
+            jsonb_build_object('cuenta_id', (SELECT id FROM accounting.chart_of_accounts WHERE org_id=${orgId}::uuid AND account_code='VALORES_A_DEPOSITAR' AND activa AND permite_movimientos),
+              'debe', 0, 'haber', ${params.cashOnlyAmountArs}::numeric)
+          ),
+          ${`REJECTED_RECEIVED_CHECK_CASH_${checkId}`}, ${creadoPor ?? null}::uuid
+        )
+      `.execute(trx);
+      return true;
+    }
     await sql<{ create_contra_entry: string }>`
       SELECT accounting.create_contra_entry(
         ${journalEntry.id}::uuid,
@@ -121,6 +141,7 @@ export async function reopenReceivableForRejectedCheck(params: {
   receivablePaymentId: string | null;
   checkId: string;
   creadoPor?: string;
+  preserveWithholdings?: boolean;
 }): Promise<{
   reopened: boolean;
   accountingReversed: boolean;
@@ -140,11 +161,12 @@ export async function reopenReceivableForRejectedCheck(params: {
       "account_receivable_id",
       "amount",
       "currency",
+      "amount_ars",
+      "exchange_rate",
       "withholding_total",
     ])
     .where("id", "=", receivablePaymentId)
     .where("organization_id", "=", orgId)
-    .forUpdate()
     .executeTakeFirst();
 
   if (!payment) {
@@ -165,43 +187,95 @@ export async function reopenReceivableForRejectedCheck(params: {
     throw AppError.notFound("Cuenta por cobrar de la cobranza no encontrada");
   }
 
+  const lockedPayment = await trx
+    .selectFrom("public.receivable_payments")
+    .select([
+      "id",
+      "amount",
+      "amount_ars",
+      "currency",
+      "exchange_rate",
+      "withholding_total",
+    ])
+    .where("id", "=", payment.id)
+    .where("organization_id", "=", orgId)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!lockedPayment) {
+    throw AppError.conflict(
+      "La cobranza vinculada al cheque ya fue modificada"
+    );
+  }
+  const retained = new Decimal(lockedPayment.withholding_total ?? 0);
+  const keepWithholdings =
+    retained.gt(0) && params.preserveWithholdings !== false;
+  const excess = await removeUnusedPaymentCredit({
+    trx,
+    orgId,
+    paymentId: payment.id,
+  });
   const total = new Decimal(receivable.total_amount);
   const reopened = Decimal.min(
     total,
     new Decimal(receivable.pending_balance)
-      .plus(payment.amount)
-      .plus(payment.withholding_total ?? 0)
+      .plus(lockedPayment.amount)
+      .minus(excess)
+      .plus(keepWithholdings ? 0 : retained)
   );
-
-  await removeUnusedPaymentCredit({ trx, orgId, paymentId: payment.id });
   const accountingReversed = await reverseCobroAccounting({
     trx,
     orgId,
     paymentId: payment.id,
     checkId: params.checkId,
     creadoPor: params.creadoPor,
+    cashOnlyAmountArs: keepWithholdings
+      ? (lockedPayment.amount_ars ?? lockedPayment.amount)
+      : undefined,
   });
 
-  await trx
-    .deleteFrom("public.commissions")
-    .where("receivable_payment_id", "=", payment.id)
-    .where("organization_id", "=", orgId)
-    .execute();
-
-  if (new Decimal(payment.withholding_total ?? 0).gt(0)) {
+  if (keepWithholdings) {
+    const retainedArs = retained
+      .times(
+        lockedPayment.currency === "USD"
+          ? (lockedPayment.exchange_rate ?? "0")
+          : "1"
+      )
+      .toDecimalPlaces(2, Decimal.ROUND_DOWN)
+      .toFixed(2);
+    await sql`
+      UPDATE public.commissions commission
+      SET paid_amount = ${retainedArs}::numeric,
+        commission_amount = trunc(${retainedArs}::numeric *
+          CASE WHEN sale.sub_total > 0 AND sale.total_amount > 0 THEN sale.sub_total / sale.total_amount ELSE 1 END *
+          greatest(0, commission.base_commission_rate + commission.extra_commission_rate + commission.supplier_commission_rate) / 100, 2)
+      FROM public.sales_orders sale
+      WHERE commission.receivable_payment_id = ${payment.id}::uuid
+        AND commission.organization_id = ${orgId}::uuid AND sale.id = commission.sales_order_id
+    `.execute(trx);
+    await trx
+      .updateTable("public.receivable_payments")
+      .set({ amount: "0", amount_ars: "0", receipt_pdf_url: null })
+      .where("id", "=", payment.id)
+      .where("organization_id", "=", orgId)
+      .execute();
+  } else {
+    await trx
+      .deleteFrom("public.commissions")
+      .where("receivable_payment_id", "=", payment.id)
+      .where("organization_id", "=", orgId)
+      .execute();
     await trx
       .updateTable("public.customer_credit_applications")
       .set({ receivable_payment_id: null })
-      .where("organization_id", "=", orgId)
       .where("receivable_payment_id", "=", payment.id)
+      .where("organization_id", "=", orgId)
+      .execute();
+    await trx
+      .deleteFrom("public.receivable_payments")
+      .where("id", "=", payment.id)
+      .where("organization_id", "=", orgId)
       .execute();
   }
-
-  await trx
-    .deleteFrom("public.receivable_payments")
-    .where("id", "=", payment.id)
-    .where("organization_id", "=", orgId)
-    .execute();
 
   await trx
     .updateTable("public.accounts_receivable")
