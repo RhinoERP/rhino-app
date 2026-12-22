@@ -132,7 +132,12 @@ export function AppSidebar({
   const isAdmin = can("organization.admin");
   const canReadCosts =
     isAdmin || LOT_COST_READ_PERMISSIONS.some((permission) => can(permission));
-  const { data: settings } = useOrgSettings(orgSlug, canReadCosts);
+  const canReadKardex =
+    isAdmin || can("inventory.manage") || can("columns.view_cost");
+  const { data: settings } = useOrgSettings(
+    orgSlug,
+    canReadCosts || canReadKardex
+  );
   const currentOrganization = organizations.find((org) => org.slug === orgSlug);
 
   const navCategories: NavCategory[] = [
@@ -459,6 +464,20 @@ export function AppSidebar({
             "mercadolibre.access",
           ],
         },
+        ...(settings?.kardex_enabled && canReadKardex
+          ? [
+              {
+                title: "Kardex valorizado",
+                url: `/org/${orgSlug}/stock/kardex`,
+                icon: <ChartLineUpIcon weight="duotone" />,
+                requiredPermission: [
+                  "organization.admin",
+                  "inventory.manage",
+                  "columns.view_cost",
+                ],
+              },
+            ]
+          : []),
       ],
     },
     {

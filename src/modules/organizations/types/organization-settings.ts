@@ -42,6 +42,8 @@ export const organizationSettingsSchema = z.object({
   purchase_discounts_enabled: z.boolean().default(false),
   post_invoice_discounts_include_taxes: z.boolean().default(false),
   lot_cost_tracking_enabled: z.boolean().default(false),
+  kardex_enabled: z.boolean().default(false),
+  kardex_method: z.enum(["LOTE", "PPP", "PEPS"]).default("LOTE"),
   seller_reports_enabled: z.boolean().default(false),
   report_dashboard_hidden_widgets: z
     .array(z.enum(DASHBOARD_WIDGETS))
@@ -180,6 +182,8 @@ export const ORGANIZATION_SETTINGS_DEFAULTS: OrganizationSettingsData = {
   purchase_discounts_enabled: false,
   post_invoice_discounts_include_taxes: false,
   lot_cost_tracking_enabled: false,
+  kardex_enabled: false,
+  kardex_method: "LOTE",
   seller_reports_enabled: false,
   report_dashboard_hidden_widgets: [],
   report_excluded_seller_ids: [],

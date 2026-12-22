@@ -280,3 +280,25 @@ describe("organization lot cost tracking setting", () => {
     expect(updated.lot_cost_tracking_enabled).toBe(true);
   });
 });
+
+describe("organization Kardex settings", () => {
+  it("is opt-in and defaults to the lot-specific method", () => {
+    const settings = OrgSettingsSchema.parse({});
+    expect(settings.kardex_enabled).toBe(false);
+    expect(settings.kardex_method).toBe("LOTE");
+  });
+
+  it.each([
+    "LOTE",
+    "PPP",
+    "PEPS",
+  ] as const)("accepts %s as the organization's official valuation method", (method) => {
+    expect(
+      OrgSettingsSchema.parse({ kardex_enabled: true, kardex_method: method })
+    ).toMatchObject({ kardex_enabled: true, kardex_method: method });
+  });
+
+  it("rejects unknown valuation methods", () => {
+    expect(() => OrgSettingsSchema.parse({ kardex_method: "LIFO" })).toThrow();
+  });
+});
