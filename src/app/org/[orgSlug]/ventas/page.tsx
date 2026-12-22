@@ -71,6 +71,7 @@ type SalesPageProps = {
     fecha?: string;
     sellerId?: string;
     seller?: string;
+    supplier?: string;
     customer?: string;
     invoice_type?: string;
     sale_date?: string;
@@ -125,6 +126,10 @@ export default async function SalesPage({
 
   if (sp.seller) {
     paginationParams.sellerIds = sp.seller.split(",").filter(Boolean);
+  }
+
+  if (sp.supplier) {
+    paginationParams.supplierIds = sp.supplier.split(",").filter(Boolean);
   }
 
   if (

@@ -49,7 +49,6 @@ import {
 } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDataTable } from "@/hooks/use-data-table";
-import { useDebouncedCallback } from "@/hooks/use-debounced-callback";
 import { useIsMobile } from "@/hooks/use-mobile";
 import type { SalesOrderWithCustomer } from "@/modules/sales/service/sales.service";
 
@@ -368,22 +367,36 @@ export function SalesDataTable({
   });
 
   const [inputValue, setInputValue] = useState(search);
+  const searchDebounceTimer = useRef<number | null>(null);
 
   useEffect(() => {
     setInputValue(search);
   }, [search]);
 
-  const debouncedSetSearch = useDebouncedCallback((value: string) => {
-    setSearch(value || null);
-    table.setPageIndex(0);
-  }, 300);
+  useEffect(
+    () => () => {
+      if (searchDebounceTimer.current !== null) {
+        window.clearTimeout(searchDebounceTimer.current);
+      }
+    },
+    []
+  );
 
   const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const value = event.target.value;
     setInputValue(value);
+
+    if (searchDebounceTimer.current !== null) {
+      window.clearTimeout(searchDebounceTimer.current);
+      searchDebounceTimer.current = null;
+    }
+
     if (value.length >= 2) {
-      debouncedSetSearch(value);
-    } else {
+      searchDebounceTimer.current = window.setTimeout(() => {
+        setSearch(value);
+        table.setPageIndex(0);
+      }, 300);
+    } else if (value.length === 0) {
       setSearch(null);
       table.setPageIndex(0);
     }

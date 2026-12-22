@@ -75,7 +75,10 @@ import {
   getPreSaleReferencePrices,
 } from "./pre-sale-price-guard";
 import { getSaleStockOriginLedger } from "./sale-stock-origin.service";
-import { applySalesDateFilters } from "./sales-filters";
+import {
+  applySalesDateFilters,
+  applySalesSupplierFilter,
+} from "./sales-filters";
 import {
   getAuthorizedSaleFiscalUpdateFields,
   shouldUpdateSaleWarehouse,
@@ -2003,6 +2006,43 @@ function resolveCustomerIds(params: SalesPaginatedParams): string[] | null {
   return null;
 }
 
+async function resolveSaleIdsBySupplierIds(
+  supabase: SupabaseServerClient,
+  orgId: string,
+  supplierIds: string[]
+): Promise<string[]> {
+  if (supplierIds.length === 0) {
+    return [];
+  }
+
+  const saleIds = new Set<string>();
+  const pageSize = 1000;
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from("sales_order_items")
+      .select("sales_order_id")
+      .eq("organization_id", orgId)
+      .in("product_supplier_id_snapshot", supplierIds)
+      .range(from, from + pageSize - 1);
+
+    if (error) {
+      throw new Error(
+        `No se pudieron filtrar ventas por proveedor: ${error.message}`
+      );
+    }
+
+    const batch = data ?? [];
+    for (const item of batch) {
+      saleIds.add(item.sales_order_id);
+    }
+    if (batch.length < pageSize) {
+      break;
+    }
+  }
+
+  return [...saleIds];
+}
+
 function buildSearchOrFilter(
   search: string,
   opts: {
@@ -2106,6 +2146,7 @@ function buildSalesQuery(
     searchCustomerIds: string[];
     searchSaleIdsBySupplier: string[];
     searchSellerUserIds: string[];
+    supplierSaleIds: string[] | null;
     advanceSaleIds: string[];
   }
 ) {
@@ -2116,6 +2157,7 @@ function buildSalesQuery(
     searchCustomerIds,
     searchSaleIdsBySupplier,
     searchSellerUserIds,
+    supplierSaleIds,
     advanceSaleIds,
   } = opts;
 
@@ -2181,6 +2223,8 @@ function buildSalesQuery(
   }
 
   query = applyParamFilters(query, params) as typeof query;
+
+  query = applySalesSupplierFilter(query, supplierSaleIds) as typeof query;
 
   if (params.advance) {
     if (params.advance === "none") {
@@ -2374,6 +2418,9 @@ export async function getSalesPaginated(
   const advanceSaleIds = params.advance
     ? await resolveSalesAdvanceSaleIds(supabase, org.id, params.advance)
     : [];
+  const supplierSaleIds = params.supplierIds?.length
+    ? await resolveSaleIdsBySupplierIds(supabase, org.id, params.supplierIds)
+    : null;
 
   let query = buildSalesQuery(supabase, {
     orgId: org.id,
@@ -2382,6 +2429,7 @@ export async function getSalesPaginated(
     searchCustomerIds,
     searchSaleIdsBySupplier,
     searchSellerUserIds,
+    supplierSaleIds,
     advanceSaleIds,
   });
 
