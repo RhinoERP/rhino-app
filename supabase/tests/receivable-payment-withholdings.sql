@@ -43,14 +43,14 @@ CREATE TABLE public.accounts_payable (
   purchase_order_id uuid, supplier_invoice_id uuid, created_at timestamptz
 );
 CREATE TABLE public.payable_payments (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), organization_id uuid NOT NULL, account_payable_id uuid NOT NULL,
-  amount numeric NOT NULL CHECK(amount > 0), amount_ars numeric, currency text, exchange_rate numeric, payment_method text,
+  id uuid NOT NULL DEFAULT gen_random_uuid(), organization_id uuid NOT NULL, account_payable_id uuid NOT NULL,
+  amount numeric NOT NULL CHECK(amount > 0), amount_ars numeric, currency text, exchange_rate numeric, payment_method public.payment_method_type,
   payment_date date, reference_number text, notes text, status text, accounting_informal_entry_id uuid,
   accounting_journal_entry_id uuid, payment_group_id uuid, cancelled_at timestamptz, cancelled_by uuid, cancelled_reason text,
   created_at timestamptz DEFAULT now()
 );
 CREATE TABLE public.supplier_credits (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), organization_id uuid, supplier_id uuid, currency text, amount numeric,
+  id uuid NOT NULL DEFAULT gen_random_uuid(), organization_id uuid, supplier_id uuid, currency text, amount numeric,
   remaining_amount numeric, source_payment_id uuid, notes text, created_at timestamptz DEFAULT now(), updated_at timestamptz
 );
 CREATE TABLE public.supplier_credit_applications (

@@ -221,6 +221,12 @@ GRANT EXECUTE ON FUNCTION public.register_collection_received_check(uuid,uuid,js
 
 -- A physical cheque is endorsed once. Its value may settle multiple payables
 -- in a single supplier payment operation; each allocation remains traceable.
+-- Legacy installations have UUID identifiers without unique indexes. The
+-- allocation foreign keys require uniqueness; fail on duplicates rather than
+-- alter historical data.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payable_payments_id ON public.payable_payments(id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_supplier_credits_id ON public.supplier_credits(id);
+
 ALTER TABLE accounting.received_check_endorsements
   ADD COLUMN IF NOT EXISTS reversed_at timestamptz,
   ADD COLUMN IF NOT EXISTS reversal_reason text CHECK (reversal_reason IN ('RECHAZADO','DEVUELTO'));
