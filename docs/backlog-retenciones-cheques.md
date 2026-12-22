@@ -78,3 +78,10 @@ La implementación representa las retenciones en el recibo de cobranza. El ejemp
 - Suite específica final: 346 pruebas en 67 archivos, todas aprobadas. TypeScript de la aplicación y del servicio de contabilidad aprobado. Lint aprobado.
 - Suite completa (anterior al último ajuste de devolución): 2.355 pruebas aprobadas y 38 omitidas; tres fallos de Mercado Libre confirmados mediante la misma ejecución sobre `a83f49da` (un módulo `server-only` no resuelto, un test anidado y una aserción de preparación fiscal). Dos timeouts de Chromium de una ejecución concurrente pasaron al repetir las suites en serie. Las pruebas de cobranzas, Tesorería, contabilidad, compras, comisiones, finanzas y reportes se ejecutaron nuevamente tras los últimos cambios.
 - No se aplicaron migraciones a un ambiente real. Los ensayos de base usaron un esquema reducido y la configuración contable modelada para la prueba. Queda pendiente la validación del esquema completo y las políticas reales de Safe en un ambiente de ensayo.
+
+## Integración con main y aplicación de las migraciones
+
+- Se incorporó `origin/main` hasta `ea3ece74`, incluyendo el buscador de pagos masivos y los cambios de Reportes.
+- Se verificaron 354 pruebas específicas (353 aprobadas en la ejecución conjunta, el PDF aprobado al repetirlo en serie), TypeScript de ambos proyectos y lint.
+- Ejecutar las migraciones `supabase/migrations/20261221152539_receivable_payment_withholdings.sql` y `services/accounting/migrations/034_receivable_withholdings.sql` en ese orden en la misma base, o ejecutar el SQL unificado preparado a partir de ambas. La integración con PostgreSQL descartable se verificó también usando ese SQL en una única transacción.
+- Coordinar la ejecución con el despliegue de la aplicación y el servicio contable. Las protecciones de escritura de la migración requieren que las operaciones de cobranzas y pagos pasen por las funciones nuevas de esta rama.
