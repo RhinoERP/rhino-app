@@ -4,9 +4,9 @@ import { revalidatePath } from "next/cache";
 import { buildCobro, buildOrdenPago } from "@/lib/accounting-client";
 import {
   confirmAccountingEvent,
-  createChequeEmitidoServer,
-  createChequeRecibidoServer,
   endorseReceivedChecksForPayableServer,
+  fetchEndorsedChecksServer,
+  findJournalEntryIdByReferenceServer,
   previewAccountingEvent,
 } from "@/lib/accounting-server";
 import { truncateMoney } from "@/lib/decimal";
@@ -16,15 +16,12 @@ import { isAccountingIntegrationEnabled } from "@/modules/accounting/service/acc
 import type { AnyEvento } from "@/modules/accounting/types";
 import { deriveReceivableCreditSupplier } from "@/modules/collections/service/collections.service";
 import {
-  type AppliedCustomerCredit,
-  type AppliedSupplierCredit,
-  restoreCustomerCreditBalances,
-  restoreSupplierCreditBalances,
-  rollbackCustomerCreditApplications,
-} from "@/modules/collections/service/credit-restoration.service";
+  mutatePayableSettlement,
+  mutateReceivableSettlement,
+  PaymentSettlementError,
+} from "@/modules/collections/service/payment-settlement.service";
 import {
   assertPaymentExchangeRate,
-  type PaymentCurrencyFields,
   resolvePaymentCurrencyFields,
 } from "@/modules/collections/utils/payment-currency";
 import {
@@ -33,6 +30,11 @@ import {
   resolvePayableExchangeRate,
   resolveReceivableExchangeRate,
 } from "@/modules/collections/utils/payment-rate";
+import {
+  readWithholdings,
+  withholdingsSchema,
+  withholdingTotal,
+} from "@/modules/collections/utils/withholdings";
 import { generateCommissions } from "@/modules/commissions/service/commissions-generation.service";
 import { guardOrganizationPermissionAccess } from "@/modules/organizations/service/module-access.service";
 import { getOrgSettings } from "@/modules/organizations/service/org-settings.service";
@@ -59,20 +61,6 @@ type PayableAccountRow = {
 };
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
-
-type PaymentInsertRow = {
-  id: string;
-  organization_id: string;
-  account_receivable_id?: string | null;
-  account_payable_id?: string | null;
-  amount: number;
-  currency?: string;
-  exchange_rate?: number | null;
-  amount_ars?: number | null;
-  payment_method: string;
-  payment_date: string;
-  reference_number?: string | null;
-};
 
 type RegisterPaymentErrorCode = Extract<
   RegisterPaymentResult,
@@ -145,19 +133,6 @@ const toBuilderPaymentMethod = (method: string): PaymentMethod => {
       return "e-cheq";
     default:
       return "efectivo";
-  }
-};
-
-const toReceivableStatus = (
-  status: CollectionAccountStatus
-): Database["public"]["Enums"]["receivable_status"] => {
-  switch (status) {
-    case "PAID":
-      return "PAID";
-    case "PARTIAL":
-      return "PARTIALLY_PAID";
-    default:
-      return "PENDING";
   }
 };
 
@@ -251,7 +226,12 @@ async function persistPaymentAccounting(params: {
     try {
       const preview = await previewAccountingEvent(params.accountingEvent);
       if (preview.estadoImputacion === "COMPLETO") {
-        await confirmAccountingEvent(params.accountingEvent);
+        const journalId = await confirmAccountingEvent(params.accountingEvent);
+        await params.supabase
+          .from(params.paymentTable)
+          .update({ accounting_journal_entry_id: journalId })
+          .eq("id", params.paymentId)
+          .eq("organization_id", params.orgId);
         return { paymentId: params.paymentId };
       }
     } catch {
@@ -266,214 +246,6 @@ async function persistPaymentAccounting(params: {
     paymentId: params.paymentId,
   };
 }
-
-const sumRemainingAmounts = (credits: Array<{ remaining_amount: number }>) =>
-  credits.reduce(
-    (sum, credit) =>
-      truncateMoney(sum + truncateMoney(Number(credit.remaining_amount ?? 0))),
-    0
-  );
-
-function getSupplierCreditScopeError(
-  supplierDifferentiatedCredits: boolean | undefined,
-  supplierId: string | null | undefined
-) {
-  return supplierDifferentiatedCredits && !supplierId
-    ? "No se pudo determinar el proveedor asociado a esta venta. No se pueden aplicar créditos."
-    : null;
-}
-
-type ApplyCustomerCreditsResult =
-  | { success: true; applications: AppliedCustomerCredit[] }
-  | { success: false; error: string };
-
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: credit application validates availability, mutates balances and records applications.
-async function applyCustomerCredits({
-  supabase,
-  orgId,
-  customerId,
-  creditToApply,
-  accountReceivableId,
-  paymentDate,
-  referenceNumber,
-  notes,
-  supplierId,
-  supplierDifferentiatedCredits,
-  customerCreditId,
-  currency,
-}: {
-  supabase: SupabaseServerClient;
-  orgId: string;
-  customerId: string;
-  creditToApply: number;
-  accountReceivableId: string | null;
-  paymentDate: string;
-  referenceNumber: string | null;
-  notes: string | null;
-  supplierId?: string | null;
-  supplierDifferentiatedCredits?: boolean;
-  customerCreditId?: string | null;
-  currency: string;
-}): Promise<ApplyCustomerCreditsResult> {
-  if (creditToApply <= 0) {
-    return { success: true, applications: [] };
-  }
-
-  let query = supabase
-    .from("customer_credits")
-    .select("id, remaining_amount")
-    .eq("organization_id", orgId)
-    .eq("customer_id", customerId)
-    .eq("currency", currency)
-    .gt("remaining_amount", 0)
-    .order("created_at", { ascending: true });
-
-  if (customerCreditId) {
-    query = query.eq("id", customerCreditId);
-  }
-
-  const supplierScopeError = getSupplierCreditScopeError(
-    supplierDifferentiatedCredits,
-    supplierId
-  );
-  if (supplierScopeError) {
-    return { success: false, error: supplierScopeError };
-  }
-  if (supplierDifferentiatedCredits) {
-    query = query.eq("supplier_id", supplierId as string);
-  }
-
-  const { data: credits, error: creditsError } = await query;
-
-  if (creditsError || !credits) {
-    return {
-      success: false,
-      error: "No se pudo obtener los créditos disponibles",
-    };
-  }
-
-  const totalAvailable = sumRemainingAmounts(credits);
-
-  if (totalAvailable < creditToApply) {
-    return {
-      success: false,
-      error: `Crédito insuficiente. Disponible: $${truncateMoney(totalAvailable).toFixed(2)}`,
-    };
-  }
-
-  let remainingToApply = creditToApply;
-  const appliedCredits: Array<{ customerCreditId: string; amount: number }> =
-    [];
-
-  for (const credit of credits) {
-    if (remainingToApply <= 0) {
-      break;
-    }
-
-    const availableAmount = truncateMoney(Number(credit.remaining_amount ?? 0));
-    const amountToUse = truncateMoney(
-      Math.min(remainingToApply, availableAmount)
-    );
-    const newRemaining = truncateMoney(
-      Math.max(0, availableAmount - amountToUse)
-    );
-
-    const { error: updateCreditError } = await supabase
-      .from("customer_credits")
-      .update({
-        remaining_amount: truncateMoney(newRemaining),
-      })
-      .eq("id", credit.id)
-      .eq("organization_id", orgId);
-
-    if (updateCreditError) {
-      const rollbackError = await restoreCustomerCreditBalances({
-        supabase,
-        orgId,
-        credits: appliedCredits,
-      });
-      return {
-        success: false,
-        error: rollbackError
-          ? `Error al aplicar crédito: ${updateCreditError.message} ${rollbackError}`
-          : `Error al aplicar crédito: ${updateCreditError.message}`,
-      };
-    }
-
-    remainingToApply = truncateMoney(remainingToApply - amountToUse);
-    appliedCredits.push({
-      customerCreditId: credit.id,
-      amount: amountToUse,
-    });
-  }
-
-  const applicationRows = appliedCredits.map((application) => ({
-    id: crypto.randomUUID(),
-    organization_id: orgId,
-    customer_id: customerId,
-    customer_credit_id: application.customerCreditId,
-    account_receivable_id: accountReceivableId,
-    amount: application.amount,
-    payment_date: paymentDate,
-    reference_number: referenceNumber,
-    notes,
-  }));
-
-  const { error: insertError } = await supabase
-    .from("customer_credit_applications")
-    .insert(applicationRows);
-
-  if (insertError) {
-    const rollbackError = await restoreCustomerCreditBalances({
-      supabase,
-      orgId,
-      credits: appliedCredits,
-    });
-    return {
-      success: false,
-      error: rollbackError
-        ? `Error al registrar aplicacion de credito: ${insertError.message} ${rollbackError}`
-        : `Error al registrar aplicacion de credito: ${insertError.message}`,
-    };
-  }
-
-  return {
-    success: true,
-    applications: applicationRows.map((application) => ({
-      applicationId: application.id,
-      customerCreditId: application.customer_credit_id,
-      amount: application.amount,
-    })),
-  };
-}
-
-const createCustomerOverpaymentCredit = async (params: {
-  supabase: SupabaseServerClient;
-  orgId: string;
-  customerId: string;
-  supplierId: string | null;
-  paymentId?: string;
-  creditGenerated: number;
-  notes: string | null;
-  currency: string;
-}) => {
-  if (params.creditGenerated <= 0) {
-    return;
-  }
-
-  await params.supabase.from("customer_credits").insert({
-    organization_id: params.orgId,
-    customer_id: params.customerId,
-    supplier_id: params.supplierId,
-    amount: params.creditGenerated,
-    remaining_amount: params.creditGenerated,
-    currency: params.currency,
-    source_payment_id: params.paymentId ?? null,
-    notes: params.notes
-      ? `Saldo a favor por sobrepago — ${params.notes}`
-      : "Saldo a favor por sobrepago",
-  });
-};
 
 async function syncSalesAdvanceAfterReceivablePayment(params: {
   supabase: SupabaseServerClient;
@@ -520,494 +292,7 @@ async function syncSalesAdvanceAfterReceivablePayment(params: {
     .eq("status", "CREDIT_APPLIED");
 }
 
-const createSupplierOverpaymentCredit = async (params: {
-  supabase: SupabaseServerClient;
-  orgId: string;
-  supplierId: string;
-  creditGenerated: number;
-  notes: string | null;
-  currency: string;
-}) => {
-  if (params.creditGenerated <= 0) {
-    return;
-  }
-
-  await params.supabase.from("supplier_credits" as never).insert({
-    organization_id: params.orgId,
-    supplier_id: params.supplierId,
-    amount: params.creditGenerated,
-    remaining_amount: params.creditGenerated,
-    currency: params.currency === "USD" ? "USD" : "ARS",
-    source_payment_id: null,
-    notes: params.notes
-      ? `Saldo a favor por sobrepago — ${params.notes}`
-      : "Saldo a favor por sobrepago",
-  } as never);
-};
-
-type ApplySupplierCreditsResult =
-  | { success: true; applied: AppliedSupplierCredit[] }
-  | { success: false; error: string };
-
-const applySupplierCredits = async ({
-  supabase,
-  orgId,
-  supplierId,
-  creditToApply,
-  currency,
-}: {
-  supabase: SupabaseServerClient;
-  orgId: string;
-  supplierId: string;
-  creditToApply: number;
-  currency: string;
-}): Promise<ApplySupplierCreditsResult> => {
-  if (creditToApply <= 0) {
-    return { success: true, applied: [] };
-  }
-
-  const { data: credits, error: creditsError } = await supabase
-    .from("supplier_credits" as never)
-    .select("id, remaining_amount")
-    .eq("organization_id", orgId)
-    .eq("supplier_id", supplierId)
-    .eq("currency", currency)
-    .gt("remaining_amount", 0)
-    .order("created_at", { ascending: true });
-
-  if (creditsError || !credits) {
-    return {
-      success: false,
-      error: "No se pudo obtener los créditos disponibles",
-    };
-  }
-
-  const totalAvailable = sumRemainingAmounts(
-    credits as Array<{ remaining_amount: number }>
-  );
-
-  if (totalAvailable < creditToApply) {
-    return {
-      success: false,
-      error: `Crédito insuficiente. Disponible: $${truncateMoney(totalAvailable).toFixed(2)}`,
-    };
-  }
-
-  let remainingToApply = creditToApply;
-  const applied: AppliedSupplierCredit[] = [];
-
-  for (const credit of credits as Array<{
-    id: string;
-    remaining_amount: number;
-  }>) {
-    if (remainingToApply <= 0) {
-      break;
-    }
-
-    const availableAmount = truncateMoney(Number(credit.remaining_amount ?? 0));
-    const amountToUse = truncateMoney(
-      Math.min(remainingToApply, availableAmount)
-    );
-    const newRemaining = truncateMoney(
-      Math.max(0, availableAmount - amountToUse)
-    );
-
-    const { error: updateCreditError } = await supabase
-      .from("supplier_credits" as never)
-      .update({
-        remaining_amount: truncateMoney(newRemaining),
-      } as never)
-      .eq("id", credit.id)
-      .eq("organization_id", orgId);
-
-    if (updateCreditError) {
-      const rollbackError = await restoreSupplierCreditBalances({
-        supabase,
-        orgId,
-        credits: applied,
-      });
-      return {
-        success: false,
-        error: rollbackError
-          ? `Error al aplicar crédito: ${updateCreditError.message} ${rollbackError}`
-          : `Error al aplicar crédito: ${updateCreditError.message}`,
-      };
-    }
-
-    remainingToApply = truncateMoney(remainingToApply - amountToUse);
-    applied.push({
-      supplierCreditId: credit.id,
-      amount: amountToUse,
-    });
-  }
-
-  return { success: true, applied };
-};
-
-async function createReceivablePaymentWithAccounting(params: {
-  supabase: SupabaseServerClient;
-  orgId: string;
-  receivable: {
-    id: string;
-    customer_id: string;
-    sales_order_id?: string | null;
-  };
-  amount: number;
-  currencyFields: PaymentCurrencyFields;
-  paymentMethod: PaymentMethod;
-  paymentMethodValue: Database["public"]["Enums"]["payment_method_type"];
-  paymentDate: string;
-  referenceNumber: string | null;
-  notes: string | null;
-  receivedCheckData?: NonNullable<RegisterPaymentInput["receivedCheckData"]>;
-  accountingIntegrationEnabled: boolean;
-  automaticAccountingEnabled: boolean;
-  commissionsEnabled: boolean;
-}): Promise<
-  | {
-      success: true;
-      accountingEvent?: AnyEvento;
-      accountingInformalEntryId?: string;
-      paymentId: string;
-    }
-  | {
-      success: false;
-      error: string;
-      paymentRolledBack: boolean;
-    }
-> {
-  const { data: insertedPayment, error: insertError } = await params.supabase
-    .from("receivable_payments")
-    .insert({
-      organization_id: params.orgId,
-      account_receivable_id: params.receivable.id,
-      amount: truncateMoney(params.amount),
-      currency: params.currencyFields.currency,
-      exchange_rate: params.currencyFields.exchangeRate,
-      amount_ars: params.currencyFields.amountArs,
-      payment_method: params.paymentMethodValue,
-      payment_date: params.paymentDate,
-      reference_number: params.referenceNumber,
-      notes: params.notes,
-    })
-    .select(
-      "id, organization_id, account_receivable_id, amount, payment_method, payment_date, reference_number"
-    )
-    .single();
-
-  if (insertError) {
-    return {
-      success: false,
-      error: `No se pudo registrar el pago: ${insertError.message}`,
-      paymentRolledBack: true,
-    };
-  }
-
-  const payment = insertedPayment as PaymentInsertRow;
-
-  if (params.receivedCheckData) {
-    const receivedCheckResult = await persistReceivedCheckForPayment({
-      supabase: params.supabase,
-      orgId: params.orgId,
-      payment,
-      customerId: params.receivable.customer_id,
-      paymentMethod: params.paymentMethod,
-      faceAmountArs: params.currencyFields.amountArs,
-      receivedCheckData: params.receivedCheckData,
-    });
-    if (!receivedCheckResult.success) {
-      return receivedCheckResult;
-    }
-  }
-
-  if (params.commissionsEnabled && payment.account_receivable_id) {
-    await generateCommissions(params.supabase, params.orgId, [
-      {
-        id: payment.id,
-        account_receivable_id: payment.account_receivable_id,
-        amount: params.currencyFields.amountArs,
-      },
-    ]);
-  }
-
-  if (!params.accountingIntegrationEnabled) {
-    return {
-      success: true,
-      paymentId: payment.id,
-    };
-  }
-
-  const builtAccountingEvent = buildCobro(
-    {
-      ...payment,
-      amount: params.currencyFields.amountArs,
-      payment_method: toBuilderPaymentMethod(payment.payment_method),
-    },
-    {
-      customer_id: params.receivable.customer_id,
-      sales_order_id: params.receivable.sales_order_id ?? null,
-    },
-    params.currencyFields.currency === "USD"
-      ? {
-          moneda: "USD",
-          tipoCambio: params.currencyFields.exchangeRate,
-          montoUSD: truncateMoney(params.amount),
-        }
-      : undefined
-  );
-
-  const accountingPersistence = await persistPaymentAccounting({
-    supabase: params.supabase,
-    orgId: params.orgId,
-    paymentTable: "receivable_payments",
-    paymentId: payment.id,
-    accountingEvent: builtAccountingEvent,
-    sourceType: "COBRO",
-    accountingIntegrationEnabled: params.accountingIntegrationEnabled,
-    automaticAccountingEnabled: params.automaticAccountingEnabled,
-  });
-
-  return {
-    success: true,
-    accountingEvent: accountingPersistence.accountingEvent,
-    paymentId: accountingPersistence.paymentId ?? payment.id,
-  };
-}
-
-async function persistReceivedCheckForPayment(params: {
-  supabase: SupabaseServerClient;
-  orgId: string;
-  payment: PaymentInsertRow;
-  customerId: string;
-  paymentMethod: PaymentMethod;
-  faceAmountArs: number;
-  receivedCheckData: NonNullable<RegisterPaymentInput["receivedCheckData"]>;
-}): Promise<
-  | { success: true }
-  | { success: false; error: string; paymentRolledBack: boolean }
-> {
-  try {
-    await createChequeRecibidoServer({
-      orgId: params.orgId,
-      numeroCheque: params.receivedCheckData.numeroCheque,
-      bancoEmisor: params.receivedCheckData.bancoEmisor,
-      importe: truncateMoney(params.faceAmountArs).toFixed(4),
-      fechaEmision: params.receivedCheckData.fechaEmision,
-      fechaVencimiento: params.receivedCheckData.fechaVencimiento,
-      tipo: params.paymentMethod === "e-cheq" ? "ECH" : "CDF",
-      librador: sanitize(params.receivedCheckData.librador) ?? undefined,
-      libradorId: params.customerId,
-      notas: sanitize(params.receivedCheckData.notas) ?? undefined,
-      receivablePaymentId: params.payment.id,
-    });
-    return { success: true };
-  } catch (error) {
-    const { data: rolledBackPayment, error: rollbackError } =
-      await params.supabase
-        .from("receivable_payments")
-        .delete()
-        .eq("id", params.payment.id)
-        .eq("organization_id", params.orgId)
-        .select("id")
-        .maybeSingle();
-
-    if (rollbackError || !rolledBackPayment) {
-      return {
-        success: false,
-        error:
-          "El cheque no se registró y la cobranza requiere revisión manual. No vuelvas a intentarlo.",
-        paymentRolledBack: false,
-      };
-    }
-
-    return {
-      success: false,
-      error:
-        error instanceof Error
-          ? `No se pudo registrar el cheque recibido: ${error.message}`
-          : "No se pudo registrar el cheque recibido",
-      paymentRolledBack: true,
-    };
-  }
-}
-
-async function persistIssuedCheckForPayment(params: {
-  supabase: SupabaseServerClient;
-  orgId: string;
-  payment: PaymentInsertRow;
-  supplierId: string;
-  faceAmountArs: number;
-  paymentMethod: PaymentMethod;
-  issuedCheckData: NonNullable<RegisterPaymentInput["issuedCheckData"]>;
-}): Promise<
-  | { success: true }
-  | { success: false; error: string; paymentRolledBack: boolean }
-> {
-  try {
-    await createChequeEmitidoServer({
-      orgId: params.orgId,
-      cuentaBancariaId: params.issuedCheckData.cuentaBancariaId,
-      numeroCheque: params.issuedCheckData.numeroCheque,
-      importe: truncateMoney(params.faceAmountArs).toFixed(4),
-      fechaEmision: params.issuedCheckData.fechaEmision,
-      fechaDebito: params.issuedCheckData.fechaDebito,
-      beneficiario: params.issuedCheckData.beneficiario,
-      beneficiarioId: params.supplierId,
-      tipo: params.paymentMethod === "e-cheq" ? "ECH" : "CDF",
-      notas: params.issuedCheckData.notas,
-      referenciaPagoId: params.payment.id,
-      referenciaPagoTabla: "payable_payments",
-    });
-    return { success: true };
-  } catch (error) {
-    const { data: rolledBackPayment, error: rollbackError } =
-      await params.supabase
-        .from("payable_payments" as never)
-        .delete()
-        .eq("id", params.payment.id)
-        .eq("organization_id", params.orgId)
-        .select("id")
-        .maybeSingle();
-
-    if (rollbackError || !rolledBackPayment) {
-      return {
-        success: false,
-        error:
-          "El cheque no se registró y el pago requiere revisión manual. No vuelvas a intentarlo.",
-        paymentRolledBack: false,
-      };
-    }
-
-    return {
-      success: false,
-      error:
-        error instanceof Error
-          ? `No se pudo registrar el cheque propio: ${error.message}`
-          : "No se pudo registrar el cheque propio",
-      paymentRolledBack: true,
-    };
-  }
-}
-
-async function createPayablePaymentWithAccounting(params: {
-  supabase: SupabaseServerClient;
-  orgId: string;
-  payableAccount: {
-    id: string;
-    supplier_id: string;
-    purchase_order_id?: string | null;
-  };
-  amount: number;
-  currencyFields: PaymentCurrencyFields;
-  paymentMethod: PaymentMethod;
-  paymentMethodValue: Database["public"]["Enums"]["payment_method_type"];
-  paymentDate: string;
-  referenceNumber: string | null;
-  notes: string | null;
-  issuedCheckData?: NonNullable<RegisterPaymentInput["issuedCheckData"]>;
-  accountingIntegrationEnabled: boolean;
-  automaticAccountingEnabled: boolean;
-}): Promise<
-  | {
-      success: true;
-      accountingEvent?: AnyEvento;
-      paymentId: string;
-    }
-  | {
-      success: false;
-      error: string;
-      paymentRolledBack: boolean;
-    }
-> {
-  const { data: insertedPayment, error: insertError } = await params.supabase
-    .from("payable_payments" as never)
-    .insert({
-      organization_id: params.orgId,
-      account_payable_id: params.payableAccount.id,
-      amount: truncateMoney(params.amount),
-      currency: params.currencyFields.currency,
-      exchange_rate: params.currencyFields.exchangeRate,
-      amount_ars: params.currencyFields.amountArs,
-      payment_method: params.paymentMethodValue,
-      payment_date: params.paymentDate,
-      reference_number: params.referenceNumber,
-      notes: params.notes,
-    } as never)
-    .select(
-      "id, organization_id, account_payable_id, amount, payment_method, payment_date, reference_number"
-    )
-    .single();
-
-  if (insertError) {
-    return {
-      success: false,
-      error: `No se pudo registrar el pago: ${insertError.message}`,
-      paymentRolledBack: true,
-    };
-  }
-
-  const payment = insertedPayment as PaymentInsertRow;
-
-  if (params.issuedCheckData) {
-    const issuedCheckResult = await persistIssuedCheckForPayment({
-      supabase: params.supabase,
-      orgId: params.orgId,
-      payment,
-      supplierId: params.payableAccount.supplier_id,
-      faceAmountArs: params.currencyFields.amountArs,
-      paymentMethod: params.paymentMethod,
-      issuedCheckData: params.issuedCheckData,
-    });
-    if (!issuedCheckResult.success) {
-      return issuedCheckResult;
-    }
-  }
-
-  if (!params.accountingIntegrationEnabled) {
-    return {
-      success: true,
-      paymentId: payment.id,
-    };
-  }
-
-  const builtAccountingEvent = buildOrdenPago(
-    {
-      ...payment,
-      amount: params.currencyFields.amountArs,
-      payment_method: toBuilderPaymentMethod(payment.payment_method),
-    },
-    {
-      supplier_id: params.payableAccount.supplier_id,
-      purchase_order_id: params.payableAccount.purchase_order_id ?? null,
-    },
-    params.currencyFields.currency === "USD"
-      ? {
-          moneda: "USD",
-          tipoCambio: params.currencyFields.exchangeRate,
-          montoUSD: truncateMoney(params.amount),
-        }
-      : undefined
-  );
-
-  const accountingPersistence = await persistPaymentAccounting({
-    supabase: params.supabase,
-    orgId: params.orgId,
-    paymentTable: "payable_payments",
-    paymentId: payment.id,
-    accountingEvent: builtAccountingEvent,
-    sourceType: "ORDEN_PAGO",
-    accountingIntegrationEnabled: params.accountingIntegrationEnabled,
-    automaticAccountingEnabled: params.automaticAccountingEnabled,
-  });
-
-  return {
-    success: true,
-    accountingEvent: accountingPersistence.accountingEvent,
-    paymentId: accountingPersistence.paymentId ?? payment.id,
-  };
-}
-
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: receivable payment applies credits, reconciles balance and validates currency fields.
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: compose an atomic collection with its balance, commission and accounting event.
 async function applyReceivablePayment({
   supabase,
   orgId,
@@ -1063,184 +348,163 @@ async function applyReceivablePayment({
 
   const pendingBalance = truncateMoney(Number(receivable.pending_balance ?? 0));
   const totalAmount = truncateMoney(Number(receivable.total_amount ?? 0));
+  const withheld = withholdingTotal(input.withholdings);
+  if (
+    withheld > 0 &&
+    truncateMoney(amount + creditAmount + withheld) > pendingBalance
+  ) {
+    return {
+      success: false,
+      error: "La cobranza y las retenciones superan el saldo pendiente",
+      code: "amount_exceeds_pending",
+    };
+  }
   const totals = computePaymentTotals({
     pendingBalance,
     totalAmount,
-    amount,
+    amount: truncateMoney(amount + withheld),
     creditAmount,
   });
-
   if (!totals.success) {
+    return { success: false, error: totals.error, code: totals.code };
+  }
+
+  const supplierId = supplierDifferentiatedCredits
+    ? await deriveReceivableCreditSupplier(input.orgSlug, receivable.id)
+    : null;
+  const effectiveExchangeRate =
+    amount + withheld > 0
+      ? await resolveReceivableExchangeRate({ supabase, orgId, receivable })
+      : null;
+  const rateError = assertPaymentExchangeRate(
+    receivable.currency,
+    amount + withheld,
+    effectiveExchangeRate
+  );
+  if (rateError) {
     return {
       success: false,
-      error: totals.error,
-      code: totals.code,
-    };
-  }
-
-  const { creditToApply, newPendingBalance, newStatus, creditGenerated } =
-    totals;
-
-  let accountingEvent: AnyEvento | undefined;
-  let paymentId: string | undefined;
-
-  let creditSupplierId: string | null = null;
-  if (supplierDifferentiatedCredits) {
-    creditSupplierId = await deriveReceivableCreditSupplier(
-      input.orgSlug,
-      receivable.id
-    );
-  }
-
-  const creditResult = await applyCustomerCredits({
-    supabase,
-    orgId,
-    customerId: receivable.customer_id,
-    creditToApply,
-    accountReceivableId: receivable.id,
-    paymentDate,
-    referenceNumber,
-    notes,
-    supplierId: creditSupplierId,
-    supplierDifferentiatedCredits,
-    customerCreditId: input.customerCreditId,
-    currency: receivable.currency ?? "ARS",
-  });
-
-  if (!creditResult.success) {
-    return {
-      success: false,
-      error: creditResult.error,
-    };
-  }
-
-  if (amount > 0) {
-    const effectiveExchangeRate = await resolveReceivableExchangeRate({
-      supabase,
-      orgId,
-      receivable,
-    });
-    const exchangeRateError = assertPaymentExchangeRate(
-      receivable.currency,
-      amount,
-      effectiveExchangeRate
-    );
-    if (exchangeRateError) {
-      const exchangeRateFailureMessage =
-        (receivable.currency ?? "ARS") === "USD"
+      error:
+        receivable.currency === "USD"
           ? NO_RECEIVABLE_INVOICE_RATE_MESSAGE
-          : exchangeRateError;
-      const rollbackError = await rollbackCustomerCreditApplications({
+          : rateError,
+      code: "exchange_rate_required",
+    };
+  }
+  const currencyFields = resolvePaymentCurrencyFields(
+    receivable.currency,
+    amount,
+    effectiveExchangeRate
+  );
+  const operationId = input.operationId ?? crypto.randomUUID();
+  let settlement: Awaited<ReturnType<typeof mutateReceivableSettlement>>;
+  try {
+    settlement = await mutateReceivableSettlement(supabase, {
+      orgId,
+      accountId: receivable.id,
+      paymentId: operationId,
+      action: "create",
+      expectedPending: Number(receivable.pending_balance ?? 0),
+      payment: {
+        amount,
+        amount_ars: currencyFields.amountArs,
+        currency: currencyFields.currency,
+        exchange_rate: currencyFields.exchangeRate,
+        payment_method: paymentMethodValue,
+        payment_date: paymentDate,
+        reference_number: referenceNumber,
+        notes,
+        withholdings: input.withholdings ?? [],
+        credit_amount: totals.creditToApply,
+        credit_supplier_id: supplierId,
+        selected_credit_id: input.customerCreditId ?? null,
+        accounting_pending: accountingIntegrationEnabled,
+        ...(input.receivedCheckData
+          ? { received_check: input.receivedCheckData }
+          : {}),
+      },
+    });
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof PaymentSettlementError && error.definitive
+          ? error.message
+          : "No se pudo confirmar el estado de la cobranza. Revisá el historial antes de reintentar.",
+    };
+  }
+
+  const payment = settlement.payment;
+  let accountingEvent: AnyEvento | undefined;
+  if (payment) {
+    const storedRate = payment.exchange_rate ?? currencyFields.exchangeRate;
+    if (commissionsEnabled) {
+      try {
+        await generateCommissions(supabase, orgId, [
+          {
+            id: payment.id,
+            account_receivable_id: receivable.id,
+            amount: resolvePaymentCurrencyFields(
+              currencyFields.currency,
+              amount + withheld,
+              storedRate
+            ).amountArs,
+          },
+        ]);
+      } catch (error) {
+        console.error("No se pudo generar la comisión de la cobranza", error);
+      }
+    }
+    if (accountingIntegrationEnabled) {
+      const event = buildCobro(
+        {
+          ...payment,
+          amount: Number(payment.amount_ars ?? currencyFields.amountArs),
+          payment_method: toBuilderPaymentMethod(payment.payment_method),
+        },
+        {
+          customer_id: receivable.customer_id,
+          sales_order_id: receivable.sales_order_id,
+        },
+        {
+          ...(currencyFields.currency === "USD"
+            ? {
+                moneda: "USD" as const,
+                tipoCambio: storedRate,
+                montoUSD: truncateMoney(amount + withheld),
+              }
+            : {}),
+          withholdings: input.withholdings,
+        }
+      );
+      const persisted = await persistPaymentAccounting({
         supabase,
         orgId,
-        applications: creditResult.applications,
+        paymentTable: "receivable_payments",
+        paymentId: payment.id,
+        accountingEvent: event,
+        sourceType: "COBRO",
+        accountingIntegrationEnabled,
+        automaticAccountingEnabled,
       });
-      return {
-        success: false,
-        error: rollbackError
-          ? `${exchangeRateFailureMessage} ${rollbackError}`
-          : exchangeRateFailureMessage,
-        code: "exchange_rate_required",
-      };
+      accountingEvent = persisted.accountingEvent;
     }
-
-    const currencyFields = resolvePaymentCurrencyFields(
-      receivable.currency,
-      amount,
-      effectiveExchangeRate
-    );
-    const paymentPersistence = await createReceivablePaymentWithAccounting({
-      supabase,
-      orgId,
-      receivable,
-      amount,
-      currencyFields,
-      paymentMethod: input.paymentMethod,
-      paymentMethodValue,
-      paymentDate,
-      referenceNumber,
-      notes,
-      receivedCheckData:
-        input.paymentMethod === "cheque" || input.paymentMethod === "e-cheq"
-          ? input.receivedCheckData
-          : undefined,
-      accountingIntegrationEnabled,
-      automaticAccountingEnabled,
-      commissionsEnabled,
-    });
-
-    if (!paymentPersistence.success) {
-      if (paymentPersistence.paymentRolledBack) {
-        const rollbackError = await rollbackCustomerCreditApplications({
-          supabase,
-          orgId,
-          applications: creditResult.applications,
-        });
-        if (rollbackError) {
-          return {
-            success: false,
-            error: `${paymentPersistence.error} ${rollbackError}`,
-          };
-        }
-      }
-
-      return {
-        success: false,
-        error: paymentPersistence.error,
-      };
-    }
-
-    accountingEvent = paymentPersistence.accountingEvent;
-    paymentId = paymentPersistence.paymentId;
   }
-
-  const { error: updateError } = await supabase
-    .from("accounts_receivable")
-    .update({
-      pending_balance: truncateMoney(newPendingBalance),
-      status: toReceivableStatus(newStatus),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", receivable.id)
-    .eq("organization_id", orgId);
-
-  if (updateError) {
-    return {
-      success: false,
-      error: `No se pudo actualizar el saldo: ${updateError.message}`,
-    };
-  }
-
-  await createCustomerOverpaymentCredit({
-    supabase,
-    orgId,
-    customerId: receivable.customer_id,
-    supplierId: creditSupplierId,
-    paymentId,
-    creditGenerated,
-    notes,
-    currency: receivable.currency ?? "ARS",
-  });
-
   await syncSalesAdvanceAfterReceivablePayment({
     supabase,
     orgId,
     saleId: receivable.sales_order_id,
-    nextStatus: newStatus,
-    paymentId,
+    nextStatus: settlement.status,
+    paymentId: payment?.id,
   });
-
-  if (!accountingEvent) {
-    revalidatePath(`/org/${input.orgSlug}/cobranzas`);
-  }
-
+  revalidatePath(`/org/${input.orgSlug}/cobranzas`);
   return {
     success: true,
-    newPendingBalance,
-    newStatus,
-    creditGenerated: creditGenerated > 0 ? creditGenerated : undefined,
+    newPendingBalance: settlement.pendingBalance,
+    newStatus: settlement.status,
+    creditGenerated: settlement.creditGenerated || undefined,
     accountingEvent,
-    paymentId,
+    paymentId: payment?.id,
   };
 }
 
@@ -1316,142 +580,108 @@ async function applyStandardPayablePayment(params: {
     };
   }
 
-  const { creditToApply, newPendingBalance, newStatus, creditGenerated } =
-    totals;
-  const creditResult = await applySupplierCredits({
-    supabase: params.supabase,
-    orgId: params.orgId,
-    supplierId: params.payableAccount.supplier_id,
-    creditToApply,
-    currency: params.payableAccount.currency ?? "ARS",
-  });
-
-  if (!creditResult.success) {
+  const effectiveExchangeRate =
+    params.amount > 0
+      ? await resolvePayableExchangeRate({
+          supabase: params.supabase,
+          orgId: params.orgId,
+          payable: params.payableAccount,
+        })
+      : null;
+  const rateError = assertPaymentExchangeRate(
+    params.payableAccount.currency,
+    params.amount,
+    effectiveExchangeRate
+  );
+  if (rateError) {
     return {
       success: false,
-      error: creditResult.error,
+      error:
+        params.payableAccount.currency === "USD"
+          ? NO_PAYABLE_INVOICE_RATE_MESSAGE
+          : rateError,
+      code: "exchange_rate_required",
     };
   }
-
-  let accountingEvent: AnyEvento | undefined;
-  let paymentId: string | undefined;
-
-  if (params.amount > 0) {
-    const effectiveExchangeRate = await resolvePayableExchangeRate({
-      supabase: params.supabase,
+  const currencyFields = resolvePaymentCurrencyFields(
+    params.payableAccount.currency,
+    params.amount,
+    effectiveExchangeRate
+  );
+  let settlement: Awaited<ReturnType<typeof mutatePayableSettlement>>;
+  try {
+    settlement = await mutatePayableSettlement(params.supabase, {
       orgId: params.orgId,
-      payable: params.payableAccount,
+      accountId: params.payableAccount.id,
+      paymentId: params.input.operationId ?? crypto.randomUUID(),
+      action: "create",
+      expectedPending: Number(params.payableAccount.pending_balance),
+      payment: {
+        amount: params.amount,
+        currency: currencyFields.currency,
+        amount_ars: currencyFields.amountArs,
+        exchange_rate: currencyFields.exchangeRate,
+        credit_amount: totals.creditToApply,
+        payment_method: params.paymentMethodValue,
+        payment_date: params.paymentDate,
+        reference_number: params.referenceNumber,
+        notes: params.notes,
+        accounting_pending: params.accountingIntegrationEnabled,
+        ...(params.input.issuedCheckData
+          ? { issued_check: params.input.issuedCheckData }
+          : {}),
+      },
     });
-    const exchangeRateError = assertPaymentExchangeRate(
-      params.payableAccount.currency,
-      params.amount,
-      effectiveExchangeRate
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof PaymentSettlementError && error.definitive
+          ? error.message
+          : "No se pudo confirmar el estado del pago. Revisá el historial antes de reintentar.",
+    };
+  }
+  const payment = settlement.payment;
+  let accountingEvent: AnyEvento | undefined;
+  if (payment && params.accountingIntegrationEnabled) {
+    const event = buildOrdenPago(
+      {
+        ...payment,
+        amount: Number(payment.amount_ars ?? currencyFields.amountArs),
+        payment_method: toBuilderPaymentMethod(payment.payment_method),
+      },
+      {
+        supplier_id: params.payableAccount.supplier_id,
+        purchase_order_id: params.payableAccount.purchase_order_id ?? null,
+      },
+      currencyFields.currency === "USD"
+        ? {
+            moneda: "USD",
+            tipoCambio: payment.exchange_rate ?? currencyFields.exchangeRate,
+            montoUSD: params.amount,
+          }
+        : undefined
     );
-    if (exchangeRateError) {
-      const exchangeRateFailureMessage =
-        (params.payableAccount.currency ?? "ARS") === "USD"
-          ? NO_PAYABLE_INVOICE_RATE_MESSAGE
-          : exchangeRateError;
-      const rollbackError = await restoreSupplierCreditBalances({
-        supabase: params.supabase,
-        orgId: params.orgId,
-        credits: creditResult.applied,
-      });
-      return {
-        success: false,
-        error: rollbackError
-          ? `${exchangeRateFailureMessage} ${rollbackError}`
-          : exchangeRateFailureMessage,
-        code: "exchange_rate_required",
-      };
-    }
-
-    const currencyFields = resolvePaymentCurrencyFields(
-      params.payableAccount.currency,
-      params.amount,
-      effectiveExchangeRate
-    );
-    const paymentPersistence = await createPayablePaymentWithAccounting({
+    const result = await persistPaymentAccounting({
       supabase: params.supabase,
       orgId: params.orgId,
-      payableAccount: params.payableAccount,
-      amount: params.amount,
-      currencyFields,
-      paymentMethod: params.input.paymentMethod,
-      paymentMethodValue: params.paymentMethodValue,
-      paymentDate: params.paymentDate,
-      referenceNumber: params.referenceNumber,
-      notes: params.notes,
-      issuedCheckData:
-        params.input.paymentMethod === "cheque" ||
-        params.input.paymentMethod === "e-cheq"
-          ? params.input.issuedCheckData
-          : undefined,
+      paymentTable: "payable_payments",
+      paymentId: payment.id,
+      accountingEvent: event,
+      sourceType: "ORDEN_PAGO",
       accountingIntegrationEnabled: params.accountingIntegrationEnabled,
       automaticAccountingEnabled: params.automaticAccountingEnabled,
     });
-
-    if (!paymentPersistence.success) {
-      if (paymentPersistence.paymentRolledBack) {
-        const rollbackError = await restoreSupplierCreditBalances({
-          supabase: params.supabase,
-          orgId: params.orgId,
-          credits: creditResult.applied,
-        });
-        if (rollbackError) {
-          return {
-            success: false,
-            error: `${paymentPersistence.error} ${rollbackError}`,
-          };
-        }
-      }
-
-      return {
-        success: false,
-        error: paymentPersistence.error,
-      };
-    }
-
-    accountingEvent = paymentPersistence.accountingEvent;
-    paymentId = paymentPersistence.paymentId;
+    accountingEvent = result.accountingEvent;
   }
-
-  const { error: updateError } = await params.supabase
-    .from("accounts_payable" as never)
-    .update({
-      pending_balance: truncateMoney(newPendingBalance),
-      status: newStatus,
-    } as never)
-    .eq("id", params.payableAccount.id)
-    .eq("organization_id", params.orgId);
-
-  if (updateError) {
-    return {
-      success: false,
-      error: `No se pudo actualizar el saldo: ${updateError.message}`,
-    };
-  }
-
-  if (!accountingEvent) {
-    revalidatePath(`/org/${params.input.orgSlug}/cobranzas`);
-  }
-
-  await createSupplierOverpaymentCredit({
-    supabase: params.supabase,
-    orgId: params.orgId,
-    supplierId: params.payableAccount.supplier_id,
-    creditGenerated,
-    notes: params.notes,
-    currency: params.payableAccount.currency ?? "ARS",
-  });
-
+  revalidatePath(`/org/${params.input.orgSlug}/cobranzas`);
   return {
     success: true,
-    newPendingBalance,
-    newStatus,
-    creditGenerated: creditGenerated > 0 ? creditGenerated : undefined,
+    newPendingBalance: settlement.pendingBalance,
+    newStatus: settlement.status,
+    creditGenerated: settlement.creditGenerated || undefined,
     accountingEvent,
-    paymentId,
+    paymentId: payment?.id,
   };
 }
 
@@ -1536,6 +766,193 @@ async function applyPayablePayment({
   });
 }
 
+async function preparePayableAccounting(
+  supabase: SupabaseServerClient,
+  orgId: string,
+  input: { orgSlug: string; paymentId: string }
+): Promise<
+  { success: true; event?: AnyEvento } | { success: false; error: string }
+> {
+  const { data: payment, error } = await supabase
+    .from("payable_payments")
+    .select(
+      "id, organization_id, account_payable_id, amount, amount_ars, currency, exchange_rate, payment_method, payment_date, reference_number, accounting_pending, accounting_journal_entry_id, cancelled_at"
+    )
+    .eq("id", input.paymentId)
+    .eq("organization_id", orgId)
+    .maybeSingle();
+  if (
+    error ||
+    !payment ||
+    payment.cancelled_at ||
+    !payment.accounting_pending
+  ) {
+    return {
+      success: false,
+      error:
+        error?.message ?? "No hay una contabilización pendiente para este pago",
+    };
+  }
+  if (payment.accounting_journal_entry_id) {
+    return { success: true };
+  }
+  const existing = await findJournalEntryIdByReferenceServer({
+    orgId,
+    referenciaId: payment.id,
+    referenciaTabla: "payable_payments",
+    tipoEvento: "ORDEN_PAGO",
+  });
+  if (existing) {
+    return markPaymentAccountingJournalAction({
+      orgSlug: input.orgSlug,
+      type: "payable",
+      paymentId: payment.id,
+      journalEntryId: existing,
+    });
+  }
+  const { data: account } = await supabase
+    .from("accounts_payable")
+    .select("supplier_id, purchase_order_id")
+    .eq("id", payment.account_payable_id)
+    .eq("organization_id", orgId)
+    .maybeSingle();
+  if (!account) {
+    return {
+      success: false,
+      error: "No se encontró la deuda del proveedor",
+    };
+  }
+  const endorsed =
+    payment.payment_method === "cheque"
+      ? await fetchEndorsedChecksServer(orgId, [payment.id])
+      : [];
+  return {
+    success: true,
+    event: buildOrdenPago(
+      {
+        ...payment,
+        amount: Number(payment.amount_ars ?? payment.amount),
+        payment_method: toBuilderPaymentMethod(payment.payment_method),
+      },
+      account,
+      {
+        ...(endorsed.length ? { bancoAccountCode: "VALORES_A_DEPOSITAR" } : {}),
+        ...(payment.currency === "USD"
+          ? {
+              moneda: "USD" as const,
+              tipoCambio: payment.exchange_rate,
+              montoUSD: Number(payment.amount),
+            }
+          : {}),
+      }
+    ),
+  };
+}
+
+export async function preparePaymentAccountingAction(input: {
+  orgSlug: string;
+  paymentId: string;
+  type: "receivable" | "payable";
+}): Promise<
+  { success: true; event?: AnyEvento } | { success: false; error: string }
+> {
+  try {
+    await guardOrganizationPermissionAccess(
+      input.orgSlug,
+      "collections.manage"
+    );
+    const org = await getOrganizationBySlug(input.orgSlug);
+    if (!org?.id) {
+      return { success: false, error: "Organización no encontrada" };
+    }
+    const supabase = await createClient();
+    if (input.type === "payable") {
+      return await preparePayableAccounting(supabase, org.id, input);
+    }
+    const { data: payment, error } = await supabase
+      .from("receivable_payments")
+      .select(
+        "id, organization_id, account_receivable_id, amount, amount_ars, currency, exchange_rate, payment_method, payment_date, reference_number, withholdings, accounting_pending, accounting_journal_entry_id, cancelled_at"
+      )
+      .eq("id", input.paymentId)
+      .eq("organization_id", org.id)
+      .maybeSingle();
+    if (
+      error ||
+      !payment ||
+      payment.cancelled_at ||
+      !payment.accounting_pending
+    ) {
+      return {
+        success: false,
+        error:
+          error?.message ??
+          "No hay una contabilización pendiente para este cobro",
+      };
+    }
+    if (payment.accounting_journal_entry_id) {
+      return { success: true };
+    }
+    const existing = await findJournalEntryIdByReferenceServer({
+      orgId: org.id,
+      referenciaId: payment.id,
+      referenciaTabla: "receivable_payments",
+      tipoEvento: "COBRO",
+    });
+    if (existing) {
+      const link = await markPaymentAccountingJournalAction({
+        orgSlug: input.orgSlug,
+        type: "receivable",
+        paymentId: payment.id,
+        journalEntryId: existing,
+      });
+      return link;
+    }
+    const { data: account, error: accountError } = await supabase
+      .from("accounts_receivable")
+      .select("customer_id, sales_order_id")
+      .eq("id", payment.account_receivable_id)
+      .eq("organization_id", org.id)
+      .maybeSingle();
+    if (accountError || !account) {
+      return {
+        success: false,
+        error: "No se encontró la cuenta de la cobranza",
+      };
+    }
+    const withholdings = readWithholdings(payment.withholdings);
+    const event = buildCobro(
+      {
+        ...payment,
+        amount: Number(payment.amount_ars ?? payment.amount),
+        payment_method: toBuilderPaymentMethod(payment.payment_method),
+      },
+      account,
+      {
+        ...(payment.currency === "USD"
+          ? {
+              moneda: "USD" as const,
+              tipoCambio: payment.exchange_rate,
+              montoUSD: truncateMoney(
+                Number(payment.amount) + withholdingTotal(withholdings)
+              ),
+            }
+          : {}),
+        withholdings,
+      }
+    );
+    return { success: true, event };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "No se pudo recuperar la contabilización",
+    };
+  }
+}
+
 export async function markPaymentAccountingJournalAction(input: {
   orgSlug: string;
   type: RegisterPaymentInput["type"];
@@ -1544,6 +961,10 @@ export async function markPaymentAccountingJournalAction(input: {
 }): Promise<{ success: true } | { success: false; error: string }> {
   try {
     await requireAuth();
+    await guardOrganizationPermissionAccess(
+      input.orgSlug,
+      "collections.manage"
+    );
     const org = await getOrganizationBySlug(input.orgSlug);
 
     if (!org?.id) {
@@ -1557,6 +978,15 @@ export async function markPaymentAccountingJournalAction(input: {
     const table =
       input.type === "receivable" ? "receivable_payments" : "payable_payments";
 
+    const journalId = await findJournalEntryIdByReferenceServer({
+      orgId: org.id,
+      referenciaId: input.paymentId,
+      referenciaTabla: table,
+      tipoEvento: input.type === "receivable" ? "COBRO" : "ORDEN_PAGO",
+    });
+    if (journalId !== input.journalEntryId) {
+      return { success: false, error: "El asiento no corresponde al pago" };
+    }
     const { error } = await supabase
       .from(table as never)
       .update({ accounting_journal_entry_id: input.journalEntryId } as never)
@@ -1771,6 +1201,7 @@ async function createEndorsedCheckPayablePaymentWithAccounting(params: {
       supplierId: params.payableAccount.supplier_id,
       receivedCheckIds: params.input.receivedCheckIds ?? [],
       creditAmount: truncateMoney(params.creditAmount).toFixed(4),
+      accountingPending: params.accountingIntegrationEnabled,
       paymentDate: params.paymentDate,
       referenceNumber: params.referenceNumber ?? undefined,
       notes: params.notes ?? undefined,
@@ -1853,19 +1284,23 @@ function requiresTreasuryChecksPermission(
   return input.paymentMethod === "cheque" || input.paymentMethod === "e-cheq";
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: validates payment methods and dispatches the collection or payable workflow.
 export async function registerPaymentAction(
-  input: RegisterPaymentInput
+  rawInput: RegisterPaymentInput
 ): Promise<RegisterPaymentResult> {
-  await guardOrganizationPermissionAccess(input.orgSlug, "collections.manage");
+  await guardOrganizationPermissionAccess(
+    rawInput.orgSlug,
+    "collections.manage"
+  );
 
-  if (requiresTreasuryChecksPermission(input)) {
+  if (requiresTreasuryChecksPermission(rawInput)) {
     await guardOrganizationPermissionAccess(
-      input.orgSlug,
+      rawInput.orgSlug,
       "treasury.checks.manage"
     );
   }
 
-  const org = await getOrganizationBySlug(input.orgSlug);
+  const org = await getOrganizationBySlug(rawInput.orgSlug);
 
   if (!org?.id) {
     return {
@@ -1875,10 +1310,45 @@ export async function registerPaymentAction(
     };
   }
 
-  const amount = truncateMoney(Number(input.amount));
-  const creditAmount = truncateMoney(Number(input.creditAmount ?? 0));
+  const amount = truncateMoney(Number(rawInput.amount));
+  const creditAmount = truncateMoney(Number(rawInput.creditAmount ?? 0));
 
-  const amountError = validatePaymentAmounts(amount, creditAmount);
+  const parsedWithholdings = withholdingsSchema.safeParse(
+    rawInput.withholdings ?? []
+  );
+  if (
+    !parsedWithholdings.success ||
+    (rawInput.type !== "receivable" && parsedWithholdings.data.length > 0)
+  ) {
+    return {
+      success: false,
+      error: "Retenciones inválidas",
+      code: "invalid_amount",
+    };
+  }
+  const input = { ...rawInput, withholdings: parsedWithholdings.data };
+  const withheld = withholdingTotal(input.withholdings);
+  if (
+    withheld > 0 &&
+    amount <= 0 &&
+    (input.paymentMethod === "cheque" || input.paymentMethod === "e-cheq")
+  ) {
+    return {
+      success: false,
+      error: "El cheque recibido debe tener un importe mayor a cero",
+      code: "invalid_amount",
+    };
+  }
+  const amountError =
+    Number(input.creditAmount ?? 0) < 0 ||
+    !Number.isFinite(Number(input.creditAmount ?? 0)) ||
+    !Number.isFinite(Number(input.amount))
+      ? {
+          success: false as const,
+          error: "El crédito debe ser mayor o igual a cero",
+          code: "invalid_amount" as const,
+        }
+      : validatePaymentAmounts(amount, creditAmount + withheld);
   if (amountError) {
     return amountError;
   }

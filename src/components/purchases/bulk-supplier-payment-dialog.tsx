@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -40,8 +41,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { useCuentasBancarias } from "@/modules/treasury/queries/queries.client";
+import { useTreasuryOperationId } from "@/modules/treasury/hooks/use-treasury-operation-id";
+import {
+  useChequesRecibidos,
+  useCuentasBancarias,
+} from "@/modules/treasury/queries/queries.client";
+import { treasuryQueryKeys } from "@/modules/treasury/queries/query-keys";
 import { BulkSupplierPaymentPreview } from "./bulk-supplier-payment-preview";
 
 type BulkSupplierPaymentDistribution = {
@@ -66,6 +73,7 @@ const formSchema = z.object({
     "efectivo",
     "transferencia",
     "cheque",
+    "cheque_endosado",
     "e-cheq",
     "tarjeta_de_credito",
     "tarjeta_de_debito",
@@ -101,6 +109,9 @@ export function BulkSupplierPaymentDialog({
   preselectedSupplierId,
 }: BulkSupplierPaymentDialogProps) {
   const [showPreview, setShowPreview] = useState(false);
+  const [selectedChecks, setSelectedChecks] = useState<string[]>([]);
+  const { getOperationId, resetOperationId } = useTreasuryOperationId();
+
   const queryClient = useQueryClient();
 
   const today = new Date().toISOString().split("T")[0] ?? "";
@@ -135,6 +146,29 @@ export function BulkSupplierPaymentDialog({
   const currency = form.watch("currency");
   const showChequeFields =
     paymentMethod === "cheque" || paymentMethod === "e-cheq";
+
+  const isEndorsement = paymentMethod === "cheque_endosado";
+  const { data: receivedChecks = [] } = useChequesRecibidos(
+    orgId ?? "",
+    "EN_CARTERA",
+    {
+      enabled: open && isEndorsement && !!orgId,
+    }
+  );
+  const selectCheck = (id: string, selected: boolean) => {
+    const next = selected
+      ? [...selectedChecks, id]
+      : selectedChecks.filter((checkId) => checkId !== id);
+    setSelectedChecks(next);
+    form.setValue(
+      "totalAmount",
+      receivedChecks
+        .filter((check) => next.includes(check.id))
+        .reduce((sum, check) => sum + Number(check.importe), 0),
+      { shouldValidate: true }
+    );
+    resetOperationId();
+  };
 
   const selectedSupplierName =
     suppliers.find((s) => s.id === supplierId)?.name ?? "";
@@ -243,6 +277,16 @@ export function BulkSupplierPaymentDialog({
         paymentDate: format(values.paymentDate, "yyyy-MM-dd"),
         referenceNumber: values.referenceNumber,
         notes: values.notes,
+        operationId: getOperationId(),
+        ...(isEndorsement
+          ? {
+              receivedCheckIds: selectedChecks,
+              accounts: (preview ?? []).map((entry) => ({
+                accountId: entry.accountId,
+                pendingBalance: entry.pendingBalance.toFixed(4),
+              })),
+            }
+          : {}),
       };
 
       const response = await fetch("/api/purchases/bulk-payment", {
@@ -277,6 +321,13 @@ export function BulkSupplierPaymentDialog({
       onOpenChange(false);
       form.reset();
       setShowPreview(false);
+      setSelectedChecks([]);
+      resetOperationId();
+      queryClient.invalidateQueries({
+        queryKey: treasuryQueryKeys
+          .chequesRecibidos(orgId ?? "", "EN_CARTERA")
+          .slice(0, 3),
+      });
     },
     onError: (error) => {
       toast.error(
@@ -393,6 +444,7 @@ export function BulkSupplierPaymentDialog({
                     <FormItem>
                       <FormLabel>Moneda</FormLabel>
                       <Select
+                        disabled={isEndorsement}
                         onValueChange={field.onChange}
                         value={field.value}
                       >
@@ -455,6 +507,7 @@ export function BulkSupplierPaymentDialog({
                       <FormControl>
                         <Input
                           placeholder="0.00"
+                          readOnly={isEndorsement}
                           step="0.01"
                           type="number"
                           {...field}
@@ -483,7 +536,15 @@ export function BulkSupplierPaymentDialog({
                     <FormItem>
                       <FormLabel>Método de Pago</FormLabel>
                       <Select
-                        onValueChange={field.onChange}
+                        onValueChange={(method) => {
+                          field.onChange(method);
+                          setSelectedChecks([]);
+                          resetOperationId();
+                          if (method === "cheque_endosado") {
+                            form.setValue("currency", "ARS");
+                            form.setValue("totalAmount", 0);
+                          }
+                        }}
                         value={field.value}
                       >
                         <FormControl>
@@ -502,6 +563,9 @@ export function BulkSupplierPaymentDialog({
                           <SelectItem disabled value="e-cheq">
                             E-Cheq (usar pago individual)
                           </SelectItem>
+                          <SelectItem value="cheque_endosado">
+                            Cheque endosado
+                          </SelectItem>
                           <SelectItem value="tarjeta_de_credito">
                             Tarjeta de Crédito
                           </SelectItem>
@@ -514,6 +578,49 @@ export function BulkSupplierPaymentDialog({
                     </FormItem>
                   )}
                 />
+
+                {isEndorsement && (
+                  <div className="space-y-2 rounded-md border p-3">
+                    <p className="font-medium text-sm">Cheques en cartera</p>
+                    <p className="text-muted-foreground text-xs">
+                      Seleccioná los cheques que se entregarán al proveedor. Su
+                      importe se distribuye entre facturas en pesos.
+                    </p>
+                    {receivedChecks.length === 0 && (
+                      <p className="text-muted-foreground text-sm">
+                        No hay cheques disponibles.
+                      </p>
+                    )}
+                    <div className="max-h-56 space-y-2 overflow-y-auto">
+                      {receivedChecks.map((check) => (
+                        <label
+                          className="flex cursor-pointer items-center gap-3 rounded-md border p-2 text-sm"
+                          htmlFor={`endorsement-check-${check.id}`}
+                          key={check.id}
+                        >
+                          <Checkbox
+                            checked={selectedChecks.includes(check.id)}
+                            id={`endorsement-check-${check.id}`}
+                            onCheckedChange={(checked) =>
+                              selectCheck(check.id, checked === true)
+                            }
+                          />
+                          <span className="flex-1">
+                            Cheque {check.numero_cheque} · {check.banco_emisor}
+                            <span className="block text-muted-foreground text-xs">
+                              {check.origin_customer_name ??
+                                "Cliente sin identificar"}{" "}
+                              · {check.librador ?? "Librador sin identificar"}
+                            </span>
+                          </span>
+                          <span className="font-medium">
+                            {formatCurrency(Number(check.importe), "ARS")}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Datos del cheque propio — solo para cheque/e-cheq */}
                 {showChequeFields && (
@@ -703,6 +810,8 @@ export function BulkSupplierPaymentDialog({
                 onClick={() => {
                   onOpenChange(false);
                   form.reset();
+                  setSelectedChecks([]);
+                  resetOperationId();
                   setShowPreview(false);
                 }}
                 type="button"

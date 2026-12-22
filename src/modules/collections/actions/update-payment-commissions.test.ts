@@ -73,7 +73,20 @@ function setupClient(currency: string, accountError = false) {
     };
     return query;
   });
-  const client = { from };
+  const rpc = vi.fn(async () => ({
+    data: accountError
+      ? null
+      : {
+          payment: { id: "payment-1" },
+          pendingBalance: 100,
+          status: "PARTIAL",
+          creditGenerated: 0,
+        },
+    error: accountError
+      ? { code: "P0001", message: "Account update failed" }
+      : null,
+  }));
+  const client = { from, rpc };
   createClient.mockResolvedValue(client);
   return client;
 }

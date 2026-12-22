@@ -9,6 +9,7 @@ import {
   createChequeEmitidoServer,
   createChequeRecibidoServer,
   debitarChequeEmitidoServer,
+  devolverChequeEndosadoServer,
   rechazarChequeEmitidoServer,
   rechazarChequeRecibidoServer,
 } from "@/lib/accounting-server";
@@ -52,7 +53,8 @@ export async function createChequeRecibidoAction(
 
 export async function rechazarChequeRecibidoAction(
   orgSlug: string,
-  chequeId: string
+  chequeId: string,
+  preserveWithholdings = true
 ): Promise<ActionResult<{ id: string }>> {
   await ensure("treasury.checks.manage", orgSlug);
   const org = await getOrganizationBySlug(orgSlug);
@@ -61,13 +63,48 @@ export async function rechazarChequeRecibidoAction(
   }
 
   try {
-    const cheque = await rechazarChequeRecibidoServer(chequeId, org.id);
+    const cheque = await rechazarChequeRecibidoServer(
+      chequeId,
+      org.id,
+      preserveWithholdings
+    );
     revalidatePath(`/org/${orgSlug}/tesoreria`);
+    revalidatePath(`/org/${orgSlug}/cobranzas`);
     return { success: true, data: { id: cheque.id } };
   } catch (err) {
     return {
       success: false,
       error: err instanceof Error ? err.message : "Error al rechazar cheque",
+    };
+  }
+}
+
+export async function devolverChequeEndosadoAction(
+  orgSlug: string,
+  chequeId: string,
+  endorsementId?: string
+): Promise<ActionResult<{ id: string }>> {
+  await ensure("treasury.checks.manage", orgSlug);
+  const org = await getOrganizationBySlug(orgSlug);
+  if (!org?.id) {
+    return { success: false, error: "Organización no encontrada" };
+  }
+  try {
+    const cheque = await devolverChequeEndosadoServer(
+      chequeId,
+      org.id,
+      endorsementId
+    );
+    revalidatePath(`/org/${orgSlug}/tesoreria`);
+    revalidatePath(`/org/${orgSlug}/cobranzas`);
+    return { success: true, data: { id: cheque.id } };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "No se pudo devolver el cheque",
     };
   }
 }

@@ -7615,6 +7615,7 @@ export type Database = {
             payable_payments: {
                 Row: {
                     account_payable_id: string;
+                    accounting_pending: boolean;
                     accounting_informal_entry_id: string | null;
                     accounting_journal_entry_id: string | null;
                     amount: number;
@@ -7639,6 +7640,7 @@ export type Database = {
                 ComputedFields: never;
                 Insert: {
                     account_payable_id: string;
+                    accounting_pending?: boolean;
                     accounting_informal_entry_id?: string | null;
                     accounting_journal_entry_id?: string | null;
                     amount: number;
@@ -7662,6 +7664,7 @@ export type Database = {
                 };
                 Update: {
                     account_payable_id?: string;
+                    accounting_pending?: boolean;
                     accounting_informal_entry_id?: string | null;
                     accounting_journal_entry_id?: string | null;
                     amount?: number;
@@ -11335,6 +11338,7 @@ export type Database = {
             receivable_payments: {
                 Row: {
                     account_receivable_id: string;
+                    accounting_pending: boolean;
                     accounting_informal_entry_id: string | null;
                     accounting_journal_entry_id: string | null;
                     amount: number;
@@ -11356,10 +11360,13 @@ export type Database = {
                     receipt_pdf_url: string | null;
                     reference_number: string | null;
                     status: string;
+                    withholdings: Json;
+                    withholding_total: number;
                 };
                 ComputedFields: never;
                 Insert: {
                     account_receivable_id: string;
+                    accounting_pending?: boolean;
                     accounting_informal_entry_id?: string | null;
                     accounting_journal_entry_id?: string | null;
                     amount: number;
@@ -11381,9 +11388,12 @@ export type Database = {
                     receipt_pdf_url?: string | null;
                     reference_number?: string | null;
                     status?: string;
+                    withholdings?: Json;
+                    withholding_total?: number;
                 };
                 Update: {
                     account_receivable_id?: string;
+                    accounting_pending?: boolean;
                     accounting_informal_entry_id?: string | null;
                     accounting_journal_entry_id?: string | null;
                     amount?: number;
@@ -11405,6 +11415,8 @@ export type Database = {
                     receipt_pdf_url?: string | null;
                     reference_number?: string | null;
                     status?: string;
+                    withholdings?: Json;
+                    withholding_total?: number;
                 };
                 Relationships: [
                     {
@@ -17151,6 +17163,37 @@ export type Database = {
             };
         };
         Functions: {
+            register_bulk_withholding_payments: {
+                Args: {
+                    p_org_id: string;
+                    p_customer_id: string;
+                    p_group_id: string;
+                    p_payments: Json;
+                    p_excess_amount?: number;
+                    p_notes?: string | null;
+                };
+                Returns: Json;
+            };
+            mutate_payable_settlement: {
+                Args: { p_org_id: string; p_account_id: string; p_payment_id: string; p_action: string; p_payment?: Json; p_expected_pending?: number | null };
+                Returns: Json;
+            };
+            register_bulk_payable_settlements: {
+                Args: { p_org_id: string; p_supplier_id: string; p_group_id: string; p_payments: Json; p_excess_amount?: number };
+                Returns: Json;
+            };
+            mutate_receivable_withholding_payment: {
+                Args: {
+                    p_org_id: string;
+                    p_account_id: string;
+                    p_payment_id: string;
+                    p_action: string;
+                    p_payment?: Json;
+                    p_credit_ids?: string[];
+                    p_expected_pending?: number | null;
+                };
+                Returns: Json;
+            };
             accept_organization_invitation: {
                 Args: {
                     lookup_invitation_token: string;

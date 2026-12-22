@@ -1,6 +1,11 @@
 import { truncateMoney } from "@/lib/decimal";
 import { formatCurrency, formatDateOnly } from "@/lib/format";
 import { formatAmountInWords } from "@/lib/number-to-words";
+import {
+  type Withholding,
+  withholdingLabel,
+  withholdingTotal,
+} from "@/modules/collections/utils/withholdings";
 
 export type ReceiptDocumentData = {
   receiptNumber: string;
@@ -24,6 +29,10 @@ export type ReceiptDocumentData = {
     appliedAmount: number;
   }>;
   totalAmount: number;
+  receivedAmount?: number;
+  creditApplied?: number;
+  withholdings?: Withholding[];
+  currency?: string;
 };
 
 const escapeHtml = (value: string | null | undefined): string => {
@@ -51,9 +60,9 @@ export function generateReceiptHTML(data: ReceiptDocumentData): string {
     <tr>
       <td>${formatDateOnly(doc.date)}</td>
       <td>${displayValue(doc.documentLabel)}</td>
-      <td class="c-right">${formatCurrency(doc.originBalance)}</td>
-      <td class="c-right">${formatCurrency(doc.appliedAmount)}</td>
-      <td class="c-right">${formatCurrency(doc.appliedAmount)}</td>
+      <td class="c-right">${formatCurrency(doc.originBalance, data.currency)}</td>
+      <td class="c-right">${formatCurrency(doc.appliedAmount, data.currency)}</td>
+      <td class="c-right">${formatCurrency(doc.appliedAmount, data.currency)}</td>
     </tr>`
     )
     .join("");
@@ -99,7 +108,7 @@ export function generateReceiptHTML(data: ReceiptDocumentData): string {
     </div>
     <div class="info-row">
       <div class="info-cell"><span class="lbl">Moneda origen:</span> ${displayValue(data.currencyLabel)}</div>
-      <div class="info-cell"><span class="lbl">Total importe:</span> <span class="val-bold">${formatCurrency(data.totalAmount)}</span></div>
+      <div class="info-cell"><span class="lbl">Total importe:</span> <span class="val-bold">${formatCurrency(data.totalAmount, data.currency)}</span></div>
       <div class="info-cell"><span class="lbl">Cotización:</span> —</div>
     </div>
   </div>
@@ -120,12 +129,25 @@ export function generateReceiptHTML(data: ReceiptDocumentData): string {
     </table>
     <div class="total-row">
       <div class="total-label">Total comprobantes aplicados</div>
-      <div class="total-amount">${formatCurrency(data.totalAmount)}</div>
+      <div class="total-amount">${formatCurrency(data.totalAmount, data.currency)}</div>
     </div>
   </div>
 
+  ${
+    data.withholdings?.length
+      ? `
+  <div class="section-title">Detalle de la cobranza</div>
+  <div class="table-wrap"><table><thead><tr><th>Concepto</th><th>Certificado</th><th class="c-right">Importe</th></tr></thead><tbody>
+    <tr><td>Importe recibido</td><td>—</td><td class="c-right">${formatCurrency(data.receivedAmount ?? 0, data.currency)}</td></tr>
+    ${data.withholdings.map((retention) => `<tr><td>Retención ${escapeHtml(withholdingLabel(retention.type))}</td><td>${displayValue(retention.certificateNumber)}</td><td class="c-right">${formatCurrency(retention.amount, data.currency)}</td></tr>`).join("")}
+    ${(data.creditApplied ?? 0) > 0 ? `<tr><td>Crédito aplicado</td><td>—</td><td class="c-right">${formatCurrency(data.creditApplied ?? 0, data.currency)}</td></tr>` : ""}
+    <tr><td><b>Total retenido</b></td><td></td><td class="c-right"><b>${formatCurrency(withholdingTotal(data.withholdings), data.currency)}</b></td></tr>
+  </tbody></table><div class="total-row"><div class="total-label">Total aplicado a la deuda</div><div class="total-amount">${formatCurrency(data.totalAmount, data.currency)}</div></div></div>`
+      : ""
+  }
+
   <div class="words-block">
-    <span class="lbl">PESOS:</span> <em>${words}</em>
+    <span class="lbl">${data.currency === "USD" ? "DÓLARES" : "PESOS"}:</span> <em>${words}</em>
   </div>
 
   <div class="sig-wrap">

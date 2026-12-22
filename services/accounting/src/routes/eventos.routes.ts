@@ -5,6 +5,7 @@ import { resolveAccountCode } from "../modules/accounts/accounts.queries";
 import { resolveEvent } from "../modules/chart/rules.engine";
 import type { ResolvedLine } from "../modules/chart/rules.types";
 import { callCreateJournalEntry } from "../modules/journal/journal.service";
+import { createValidatedPaymentJournal } from "../modules/journal/payment-journal.service";
 import { AnyEventoSchema } from "../schemas/eventos.schema";
 import { AppError } from "../utils/errors";
 
@@ -196,7 +197,7 @@ router.post(
 
       const datos = (event as { datos: Record<string, unknown> }).datos;
 
-      const asientoId = await callCreateJournalEntry({
+      const journalInput = {
         orgId: event.orgId,
         tipoEvento: event.tipoEvento,
         referenciaId: event.referenciaId,
@@ -206,7 +207,11 @@ router.post(
         idempotencyKey: event.idempotencyKey,
         creadoPor: (datos.usuarioId as string | undefined) ?? undefined,
         lineas,
-      });
+      };
+      const asientoId =
+        event.tipoEvento === "COBRO" || event.tipoEvento === "ORDEN_PAGO"
+          ? await createValidatedPaymentJournal(event, journalInput)
+          : await callCreateJournalEntry(journalInput);
 
       res.status(201).json({ ok: true, data: { asientoId } });
     } catch (err) {

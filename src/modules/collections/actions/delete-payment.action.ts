@@ -1,23 +1,18 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
+import {
+  mutatePayableSettlement,
+  mutateReceivableSettlement,
+} from "@/modules/collections/service/payment-settlement.service";
 import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-method";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
-import type { Database } from "@/types/supabase";
 import type { CollectionAccountStatus } from "../types";
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
 
-type PayableAccountRow = {
-  id: string;
-  organization_id: string;
-  total_amount: number;
-  pending_balance: number;
-  status?: string | null;
-};
 type PayablePaymentRow = {
   id: string;
   amount: number | null;
@@ -48,34 +43,6 @@ export type DeletePaymentResult =
         | "account_not_found";
     };
 
-const deriveStatus = (
-  totalAmount: number,
-  pendingBalance: number
-): CollectionAccountStatus => {
-  if (pendingBalance <= 0) {
-    return "PAID";
-  }
-
-  if (pendingBalance < totalAmount) {
-    return "PARTIAL";
-  }
-
-  return "PENDING";
-};
-
-const toReceivableStatus = (
-  status: CollectionAccountStatus
-): Database["public"]["Enums"]["receivable_status"] => {
-  switch (status) {
-    case "PAID":
-      return "PAID";
-    case "PARTIAL":
-      return "PARTIALLY_PAID";
-    default:
-      return "PENDING";
-  }
-};
-
 async function deleteReceivablePayment({
   supabase,
   orgId,
@@ -90,7 +57,9 @@ async function deleteReceivablePayment({
   // Get the payment to retrieve its amount
   const { data: payment, error: paymentError } = await supabase
     .from("receivable_payments")
-    .select("id, amount, account_receivable_id, payment_method")
+    .select(
+      "id, amount, account_receivable_id, payment_method, withholding_total, accounting_journal_entry_id"
+    )
     .eq("id", paymentId)
     .eq("organization_id", orgId)
     .eq("account_receivable_id", accountId)
@@ -119,77 +88,16 @@ async function deleteReceivablePayment({
     };
   }
 
-  const paymentAmount = truncateMoney(Number(payment.amount ?? 0));
-
-  // Get the receivable account
-  const { data: receivable, error: receivableError } = await supabase
-    .from("accounts_receivable")
-    .select("id, organization_id, total_amount, pending_balance, status")
-    .eq("id", accountId)
-    .eq("organization_id", orgId)
-    .maybeSingle();
-
-  if (receivableError) {
-    return {
-      success: false,
-      error: `No se pudo obtener la cuenta por cobrar: ${receivableError.message}`,
-    };
-  }
-
-  if (!receivable) {
-    return {
-      success: false,
-      error: "Cuenta por cobrar no encontrada",
-      code: "account_not_found",
-    };
-  }
-
-  // Calculate new pending balance (add back the payment amount)
-  const currentPendingBalance = truncateMoney(
-    Number(receivable.pending_balance ?? 0)
-  );
-  const totalAmount = truncateMoney(Number(receivable.total_amount ?? 0));
-  const newPendingBalance = truncateMoney(
-    Math.min(totalAmount, currentPendingBalance + paymentAmount)
-  );
-  const newStatus = deriveStatus(totalAmount, newPendingBalance);
-
-  // Delete the payment
-  const { error: deleteError } = await supabase
-    .from("receivable_payments")
-    .delete()
-    .eq("id", paymentId)
-    .eq("organization_id", orgId);
-
-  if (deleteError) {
-    return {
-      success: false,
-      error: `No se pudo eliminar el pago: ${deleteError.message}`,
-    };
-  }
-
-  // Update the receivable account balance and status
-  const { error: updateError } = await supabase
-    .from("accounts_receivable")
-    .update({
-      pending_balance: truncateMoney(newPendingBalance),
-      status: toReceivableStatus(newStatus),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", accountId)
-    .eq("organization_id", orgId);
-
-  if (updateError) {
-    return {
-      success: false,
-      error: `No se pudo actualizar el saldo: ${updateError.message}`,
-    };
-  }
-
+  const result = await mutateReceivableSettlement(supabase, {
+    orgId,
+    accountId,
+    paymentId,
+    action: "delete",
+  });
   return {
     success: true,
-    newPendingBalance,
-    newStatus,
+    newPendingBalance: result.pendingBalance,
+    newStatus: result.status,
   };
 }
 
@@ -235,83 +143,20 @@ async function deletePayablePayment({
   ) {
     return {
       success: false,
-      error:
-        "Los pagos con cheque propio no se pueden eliminar. Gestiona el cheque desde Tesorería.",
+      error: "Los pagos con cheque se gestionan desde Tesorería.",
     };
   }
 
-  const paymentAmount = truncateMoney(Number(payment.amount ?? 0));
-
-  // Get the payable account
-  const { data: payable, error: payableError } = await supabase
-    .from("accounts_payable" as never)
-    .select("id, organization_id, total_amount, pending_balance, status")
-    .eq("id", accountId)
-    .eq("organization_id", orgId)
-    .maybeSingle();
-
-  if (payableError) {
-    return {
-      success: false,
-      error: `No se pudo obtener la cuenta por pagar: ${payableError.message}`,
-    };
-  }
-
-  if (!payable) {
-    return {
-      success: false,
-      error: "Cuenta por pagar no encontrada",
-      code: "account_not_found",
-    };
-  }
-
-  const payableAccount = payable as PayableAccountRow;
-
-  // Calculate new pending balance (add back the payment amount)
-  const currentPendingBalance = truncateMoney(
-    Number(payableAccount.pending_balance ?? 0)
-  );
-  const totalAmount = truncateMoney(Number(payableAccount.total_amount ?? 0));
-  const newPendingBalance = truncateMoney(
-    Math.min(totalAmount, currentPendingBalance + paymentAmount)
-  );
-  const newStatus = deriveStatus(totalAmount, newPendingBalance);
-
-  // Delete the payment
-  const { error: deleteError } = await supabase
-    .from("payable_payments" as never)
-    .delete()
-    .eq("id", paymentId)
-    .eq("organization_id", orgId);
-
-  if (deleteError) {
-    return {
-      success: false,
-      error: `No se pudo eliminar el pago: ${deleteError.message}`,
-    };
-  }
-
-  // Update the payable account balance and status
-  const { error: updateError } = await supabase
-    .from("accounts_payable" as never)
-    .update({
-      pending_balance: truncateMoney(newPendingBalance),
-      status: newStatus,
-    } as never)
-    .eq("id", accountId)
-    .eq("organization_id", orgId);
-
-  if (updateError) {
-    return {
-      success: false,
-      error: `No se pudo actualizar el saldo: ${updateError.message}`,
-    };
-  }
-
+  const result = await mutatePayableSettlement(supabase, {
+    orgId,
+    accountId,
+    paymentId,
+    action: "delete",
+  });
   return {
     success: true,
-    newPendingBalance,
-    newStatus,
+    newPendingBalance: result.pendingBalance,
+    newStatus: result.status,
   };
 }
 

@@ -18,6 +18,7 @@ import {
   getPaymentsReportAction,
   type PaymentReportEntry,
 } from "@/modules/collections/actions/get-payments-report.action";
+import { withholdingLabel } from "@/modules/collections/utils/withholdings";
 
 type CustomerOption = {
   value: string;
@@ -39,6 +40,9 @@ const FIXED_KEYS = [
   "amountArs",
   "sellerName",
   "supplierName",
+  "withheldAmount",
+  "appliedAmount",
+  "withholdings",
 ] as const;
 
 const FIXED_HEADERS = [
@@ -51,6 +55,9 @@ const FIXED_HEADERS = [
   "Equivalente ARS",
   "Vendedor",
   "Proveedor",
+  "Retenciones",
+  "Total aplicado",
+  "Detalle de retenciones",
 ];
 
 const MONTO_IDX = 4;
@@ -76,6 +83,17 @@ function getCellValue(entry: PaymentReportEntry, key: string): string | number {
       return entry.currency;
     case "amountArs":
       return entry.amountArs;
+    case "withheldAmount":
+      return entry.withheldAmount;
+    case "appliedAmount":
+      return entry.appliedAmount;
+    case "withholdings":
+      return entry.withholdings
+        .map(
+          (item) =>
+            `${withholdingLabel(item.type)}: ${item.amount}${item.certificateNumber ? ` (cert. ${item.certificateNumber})` : ""}`
+        )
+        .join(" | ");
     case "sellerName":
       return entry.sellerName ?? "—";
     case "customerName":
@@ -126,7 +144,7 @@ async function downloadFile(
   ws["!cols"] = wscols;
 
   for (let r = 1; r <= rows.length; r++) {
-    for (const colIdx of [MONTO_IDX, EQUIVALENTE_IDX]) {
+    for (const colIdx of [MONTO_IDX, EQUIVALENTE_IDX, 9, 10]) {
       const addr = String.fromCharCode(65 + colIdx) + (r + 1);
       const cell = ws[addr];
       if (cell && typeof (cell as Record<string, unknown>).v === "number") {

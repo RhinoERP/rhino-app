@@ -59,12 +59,18 @@ import type {
   PaymentMethod,
 } from "@/modules/collections/types";
 import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-method";
+import {
+  type Withholding,
+  withholdingsSchema,
+  withholdingTotal,
+} from "@/modules/collections/utils/withholdings";
 import { useTreasuryOperationId } from "@/modules/treasury/hooks/use-treasury-operation-id";
 import {
   useChequesRecibidos,
   useCuentasBancarias,
 } from "@/modules/treasury/queries/queries.client";
 import type { Database } from "@/types/supabase";
+import { WithholdingsSection } from "./withholdings-section";
 
 type RegisterPaymentDialogProps = {
   orgSlug: string;
@@ -88,6 +94,7 @@ type RegisterPaymentDialogProps = {
     payment_date?: string | null;
     reference_number?: string | null;
     notes?: string | null;
+    withholdings?: Withholding[];
   };
   onCompleted?: () => void;
 };
@@ -235,6 +242,7 @@ function EndorsedChecksSection({
     numero_cheque: string;
     banco_emisor: string;
     librador: string | null;
+    origin_customer_name?: string | null;
     importe: string;
     fecha_vencimiento: string;
     tipo: string;
@@ -283,6 +291,7 @@ function EndorsedChecksSection({
                 <TableHead>Tipo</TableHead>
                 <TableHead>Banco emisor</TableHead>
                 <TableHead>Librador</TableHead>
+                <TableHead>Cliente de origen</TableHead>
                 <TableHead>Vencimiento</TableHead>
                 <TableHead className="text-right">Importe</TableHead>
               </TableRow>
@@ -312,6 +321,9 @@ function EndorsedChecksSection({
                   </TableCell>
                   <TableCell className="text-sm">
                     {check.librador ?? "—"}
+                  </TableCell>
+                  <TableCell className="text-sm tabular-nums">
+                    {check.origin_customer_name ?? "—"}
                   </TableCell>
                   <TableCell className="text-sm tabular-nums">
                     {check.fecha_vencimiento.slice(0, 10)}
@@ -517,6 +529,11 @@ export function RegisterPaymentDialog({
     formatMoneyInput(pendingBalance)
   );
   const [creditAmount, setCreditAmount] = useState<string>("0");
+  const [withholdings, setWithholdings] = useState<Withholding[]>(
+    existingPayment?.withholdings ?? []
+  );
+  const retained = withholdingTotal(withholdings);
+  const [uploadingCertificate, setUploadingCertificate] = useState(false);
   const [exchangeRate, setExchangeRate] = useState<string>("");
   const [paymentDate, setPaymentDate] = useState<string>(
     () => new Date().toISOString().split("T")[0]
@@ -756,6 +773,7 @@ export function RegisterPaymentDialog({
   ]);
 
   const resetForm = () => {
+    setWithholdings(existingPayment?.withholdings ?? []);
     if (existingPayment) {
       setPaymentMethod(normalizePaymentMethod(existingPayment.payment_method));
       setAmount(formatMoneyInput(existingPayment.amount ?? pendingBalance));
@@ -798,6 +816,7 @@ export function RegisterPaymentDialog({
     setUncontrolledOpen(false);
     onOpenChange?.(false);
     onCompleted?.();
+    queryClient.invalidateQueries({ queryKey: ["treasury"] });
     queryClient.invalidateQueries({ queryKey: ["customer-credit"] });
     queryClient.invalidateQueries({ queryKey: ["supplier-credit"] });
     queryClient.invalidateQueries({ queryKey: ["credit-notes", orgSlug] });
@@ -884,9 +903,11 @@ export function RegisterPaymentDialog({
     parsedCredit: number;
   }) => {
     if (isEditMode) {
-      return parsedAmount <= 0 ? "Ingresa un monto mayor a cero." : null;
+      return parsedAmount + retained <= 0
+        ? "Ingresa un monto mayor a cero."
+        : null;
     }
-    return parsedAmount <= 0 && parsedCredit <= 0
+    return parsedAmount <= 0 && parsedCredit <= 0 && retained <= 0
       ? "Ingresa un monto mayor a cero o utiliza crédito."
       : null;
   };
@@ -903,9 +924,13 @@ export function RegisterPaymentDialog({
     parsedAmount: number;
     parsedCredit: number;
   }) =>
-    isEditMode &&
-    truncateMoney(parsedAmount + parsedCredit) >
-      truncateMoney(pendingBalance + (existingPayment?.amount ?? 0))
+    (isEditMode || retained > 0) &&
+    truncateMoney(parsedAmount + parsedCredit + retained) >
+      truncateMoney(
+        pendingBalance +
+          (existingPayment?.amount ?? 0) +
+          withholdingTotal(existingPayment?.withholdings)
+      )
       ? "El monto excede el saldo pendiente."
       : null;
 
@@ -927,12 +952,12 @@ export function RegisterPaymentDialog({
       return;
     }
 
-    if (truncateMoney(parsedAmount + nextCredit) <= pendingBalance) {
+    if (truncateMoney(parsedAmount + nextCredit + retained) <= pendingBalance) {
       return;
     }
 
     const adjustedAmount = truncateMoney(
-      Math.max(0, pendingBalance - nextCredit)
+      Math.max(0, pendingBalance - nextCredit - retained)
     );
     setAmount(formatMoneyInput(adjustedAmount));
   };
@@ -1035,6 +1060,16 @@ export function RegisterPaymentDialog({
     return null;
   };
 
+  const validateWithholdings = (parsedAmount: number) => {
+    if (!withholdingsSchema.safeParse(withholdings).success) {
+      return "Completá los importes de las retenciones.";
+    }
+    if (isCheckMethod && parsedAmount <= 0) {
+      return "Ingresa el importe del cheque.";
+    }
+    return null;
+  };
+
   const getValidationError = ({
     parsedAmount,
     parsedCredit,
@@ -1044,6 +1079,7 @@ export function RegisterPaymentDialog({
   }) => {
     const errors = [
       validateAmountValue(parsedAmount),
+      validateWithholdings(parsedAmount),
       isEditMode ? null : validateCreditValue(parsedCredit),
       validateMinimums({ parsedAmount, parsedCredit }),
       isEditMode ? null : validateCreditLimit(parsedCredit),
@@ -1076,6 +1112,7 @@ export function RegisterPaymentDialog({
         paymentDate,
         referenceNumber,
         notes,
+        withholdings: type === "receivable" ? withholdings : undefined,
       });
     }
 
@@ -1107,6 +1144,7 @@ export function RegisterPaymentDialog({
       type,
       amount: params.parsedAmount,
       creditAmount: params.parsedCredit,
+      withholdings: type === "receivable" ? withholdings : undefined,
       paymentMethod,
       operationId: getOperationId(),
       paymentDate,
@@ -1133,6 +1171,7 @@ export function RegisterPaymentDialog({
   const resetFormAfterPayment = (newPendingBalance: number) => {
     setAmount(formatMoneyInput(newPendingBalance));
     setCreditAmount("0");
+    setWithholdings([]);
     setReferenceNumber("");
     setNotes("");
     setSelectedReceivedCheckIds([]);
@@ -1708,6 +1747,33 @@ export function RegisterPaymentDialog({
                   />
                 ) : null}
 
+                {type === "receivable" && (
+                  <WithholdingsSection
+                    credit={Number(creditAmount) || 0}
+                    currency={currency}
+                    items={withholdings}
+                    onChange={(items) => {
+                      if (!isEditMode) {
+                        const current = Number(amount) || 0;
+                        const maxNet = Math.max(
+                          0,
+                          pendingBalance -
+                            (Number(creditAmount) || 0) -
+                            withholdingTotal(items)
+                        );
+                        if (current > maxNet) {
+                          setAmount(formatMoneyInput(maxNet));
+                        }
+                      }
+                      setWithholdings(items);
+                      resetOperationId();
+                    }}
+                    onUploadingChange={setUploadingCertificate}
+                    orgSlug={orgSlug}
+                    received={Number(amount) || 0}
+                  />
+                )}
+
                 {!isEditMode && type === "payable" && isEndorsedCheckMethod ? (
                   <EndorsedChecksSection
                     appliedAmount={endorsementAmount}
@@ -1981,7 +2047,9 @@ export function RegisterPaymentDialog({
                     Cancelar
                   </Button>
                   <Button
-                    disabled={isPending || missingInvoice}
+                    disabled={
+                      isPending || missingInvoice || uploadingCertificate
+                    }
                     onClick={handleSubmit}
                     type="button"
                   >

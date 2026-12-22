@@ -4,6 +4,10 @@ import { revalidatePath } from "next/cache";
 import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
 import { deriveReceivableCreditSupplier } from "@/modules/collections/service/collections.service";
+import {
+  mutatePayableSettlement,
+  mutateReceivableSettlement,
+} from "@/modules/collections/service/payment-settlement.service";
 import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-method";
 import {
   assertPaymentExchangeRate,
@@ -13,6 +17,12 @@ import {
   resolvePayableExchangeRate,
   resolveReceivableExchangeRate,
 } from "@/modules/collections/utils/payment-rate";
+import {
+  readWithholdings,
+  type Withholding,
+  withholdingsSchema,
+  withholdingTotal,
+} from "@/modules/collections/utils/withholdings";
 import { recalculateCommissionsForPayment } from "@/modules/commissions/service/commissions-generation.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
@@ -48,6 +58,7 @@ export type UpdatePaymentInput = {
   paymentDate?: string;
   referenceNumber?: string;
   notes?: string;
+  withholdings?: Withholding[];
 };
 
 export type UpdatePaymentResult =
@@ -95,32 +106,6 @@ const toDateOnly = (value?: string | null) => {
   return value;
 };
 
-const deriveStatus = (
-  totalAmount: number,
-  pendingBalance: number
-): CollectionAccountStatus => {
-  if (pendingBalance <= 0) {
-    return "PAID";
-  }
-  if (pendingBalance < totalAmount) {
-    return "PARTIAL";
-  }
-  return "PENDING";
-};
-
-const toReceivableStatus = (
-  status: CollectionAccountStatus
-): Database["public"]["Enums"]["receivable_status"] => {
-  switch (status) {
-    case "PAID":
-      return "PAID";
-    case "PARTIAL":
-      return "PARTIALLY_PAID";
-    default:
-      return "PENDING";
-  }
-};
-
 const sanitize = (value?: string | null) => {
   const trimmed = value?.trim();
   return trimmed ? trimmed : null;
@@ -134,7 +119,7 @@ async function fetchReceivablePayment(
   return await supabase
     .from("receivable_payments")
     .select(
-      "id, amount, currency, exchange_rate, created_at, account_receivable_id, organization_id, payment_method"
+      "id, amount, currency, exchange_rate, created_at, account_receivable_id, organization_id, payment_method, withholdings, withholding_total, accounting_journal_entry_id"
     )
     .eq("id", paymentId)
     .eq("organization_id", orgId)
@@ -178,72 +163,7 @@ type UpdatePaymentContext = {
   notes: string | null;
   paymentMethodValue: Database["public"]["Enums"]["payment_method_type"];
   paymentMethod: PaymentMethod;
-};
-
-const insertReceivableCredit = async ({
-  supabase,
-  orgId,
-  orgSlug,
-  customerId,
-  accountId,
-  creditGenerated,
-  notes,
-  currency,
-}: {
-  supabase: SupabaseServerClient;
-  orgId: string;
-  orgSlug: string;
-  customerId: string;
-  accountId: string;
-  creditGenerated: number;
-  notes: string | null;
-  currency: string;
-}) => {
-  const creditSupplierId = await deriveReceivableCreditSupplier(
-    orgSlug,
-    accountId
-  );
-
-  await supabase.from("customer_credits").insert({
-    organization_id: orgId,
-    customer_id: customerId,
-    supplier_id: creditSupplierId,
-    amount: creditGenerated,
-    remaining_amount: creditGenerated,
-    currency,
-    source_payment_id: null,
-    notes: notes
-      ? `Saldo a favor por sobrepago (edición) — ${notes}`
-      : "Saldo a favor por sobrepago (edición)",
-  });
-};
-
-const insertPayableCredit = async ({
-  supabase,
-  orgId,
-  supplierId,
-  creditGenerated,
-  notes,
-  currency,
-}: {
-  supabase: SupabaseServerClient;
-  orgId: string;
-  supplierId: string;
-  creditGenerated: number;
-  notes: string | null;
-  currency: string;
-}) => {
-  await supabase.from("supplier_credits" as never).insert({
-    organization_id: orgId,
-    supplier_id: supplierId,
-    amount: creditGenerated,
-    remaining_amount: creditGenerated,
-    currency: currency === "USD" ? "USD" : "ARS",
-    source_payment_id: null,
-    notes: notes
-      ? `Saldo a favor por sobrepago (edición) — ${notes}`
-      : "Saldo a favor por sobrepago (edición)",
-  } as never);
+  withholdings?: Withholding[];
 };
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: payment update reconciles balance, currency fields and method normalization.
@@ -260,7 +180,6 @@ async function handleReceivablePayment(
     referenceNumber,
     notes,
     paymentMethodValue,
-    paymentMethod,
   } = ctx;
 
   const { data: payment, error: paymentError } = await fetchReceivablePayment(
@@ -292,8 +211,6 @@ async function handleReceivablePayment(
     };
   }
 
-  const oldAmount = truncateMoney(Number(payment.amount ?? 0));
-
   const { data: account, error: accountError } = await supabase
     .from("accounts_receivable")
     .select(
@@ -311,18 +228,6 @@ async function handleReceivablePayment(
         "Cuenta por cobrar no encontrada para este pago",
     };
   }
-
-  const pendingBefore = truncateMoney(Number(account.pending_balance ?? 0));
-  const maxAllowed = truncateMoney(pendingBefore + oldAmount);
-  const creditGenerated = truncateMoney(Math.max(0, amount - maxAllowed));
-
-  const newPendingBalance = truncateMoney(
-    Math.max(0, pendingBefore + oldAmount - amount)
-  );
-  const newStatus = deriveStatus(
-    truncateMoney(Number(account.total_amount ?? 0)),
-    newPendingBalance
-  );
 
   const effectiveExchangeRate = await resolveReceivableExchangeRate({
     supabase,
@@ -349,76 +254,52 @@ async function handleReceivablePayment(
     effectiveExchangeRate
   );
 
-  const updatePayment = async (
-    method: Database["public"]["Enums"]["payment_method_type"]
-  ) =>
-    supabase
-      .from("receivable_payments")
-      .update({
-        amount: truncateMoney(amount),
+  const withholdings =
+    ctx.withholdings ?? readWithholdings(payment.withholdings);
+  const retained = withholdingTotal(withholdings);
+  const oldApplied =
+    Number(payment.amount ?? 0) + Number(payment.withholding_total ?? 0);
+  const supplierId =
+    amount + retained > Number(account.pending_balance ?? 0) + oldApplied
+      ? await deriveReceivableCreditSupplier(orgSlug, account.id)
+      : null;
+  let result: Awaited<ReturnType<typeof mutateReceivableSettlement>>;
+  try {
+    result = await mutateReceivableSettlement(supabase, {
+      orgId,
+      accountId: payment.account_receivable_id,
+      paymentId,
+      action: "update",
+      expectedPending: Number(account.pending_balance),
+      payment: {
+        amount,
         currency: currencyFields.currency,
-        exchange_rate: currencyFields.exchangeRate,
         amount_ars: currencyFields.amountArs,
-        payment_method: method,
+        exchange_rate: currencyFields.exchangeRate,
+        payment_method: paymentMethodValue,
         payment_date: paymentDate,
         reference_number: referenceNumber,
         notes,
-      })
-      .eq("id", payment.id)
-      .eq("organization_id", orgId);
-
-  let updatePaymentError = (await updatePayment(paymentMethodValue)).error;
-
-  if (updatePaymentError) {
-    const normalizedMethod = resolvePaymentMethod(paymentMethod);
-    if (normalizedMethod !== paymentMethodValue) {
-      updatePaymentError = (await updatePayment(normalizedMethod)).error;
-    }
-  }
-
-  if (updatePaymentError) {
-    return {
-      success: false,
-      error: `No se pudo actualizar el pago: ${updatePaymentError.message}`,
-    };
-  }
-
-  const { error: updateAccountError } = await supabase
-    .from("accounts_receivable")
-    .update({
-      pending_balance: truncateMoney(newPendingBalance),
-      status: toReceivableStatus(newStatus),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", account.id)
-    .eq("organization_id", orgId);
-
-  if (updateAccountError) {
-    return {
-      success: false,
-      error: `No se pudo actualizar la cuenta: ${updateAccountError.message}`,
-    };
-  }
-
-  if (creditGenerated > 0) {
-    await insertReceivableCredit({
-      supabase,
-      orgId,
-      orgSlug,
-      customerId: account.customer_id,
-      accountId: account.id,
-      creditGenerated,
-      notes,
-      currency: account.currency ?? "ARS",
+        withholdings,
+        credit_supplier_id: supplierId,
+      },
     });
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
   }
-
   try {
     await recalculateCommissionsForPayment(
       supabase,
       orgId,
       payment.id,
-      currencyFields.amountArs
+      resolvePaymentCurrencyFields(
+        account.currency,
+        amount + retained,
+        effectiveExchangeRate
+      ).amountArs
     );
   } catch (error) {
     revalidatePath(`/org/${orgSlug}/cobranzas`);
@@ -428,18 +309,15 @@ async function handleReceivablePayment(
       error: `El pago y el saldo se actualizaron, pero no se pudo recalcular la comisión. Volvé a guardar el pago para reintentar. ${error instanceof Error ? error.message : ""}`,
     };
   }
-
   revalidatePath(`/org/${orgSlug}/comisiones`);
-
   return {
     success: true,
-    newPendingBalance,
-    newStatus,
-    creditGenerated: creditGenerated > 0 ? creditGenerated : undefined,
+    newPendingBalance: result.pendingBalance,
+    newStatus: result.status,
+    creditGenerated: result.creditGenerated || undefined,
   };
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: payment update reconciles balance, currency fields and method normalization.
 async function handlePayablePayment(
   ctx: UpdatePaymentContext,
   paymentId: string
@@ -452,7 +330,6 @@ async function handlePayablePayment(
     referenceNumber,
     notes,
     paymentMethodValue,
-    paymentMethod,
   } = ctx;
 
   const { data: paymentData, error: paymentError } = await fetchPayablePayment(
@@ -477,8 +354,6 @@ async function handlePayablePayment(
       code: "payment_not_found",
     };
   }
-
-  const oldAmount = truncateMoney(Number(payment.amount ?? 0));
 
   const { data: accountData, error: accountError } = await supabase
     .from("accounts_payable" as never)
@@ -506,18 +381,6 @@ async function handlePayablePayment(
     };
   }
 
-  const pendingBefore = truncateMoney(Number(account.pending_balance ?? 0));
-  const maxAllowed = truncateMoney(pendingBefore + oldAmount);
-  const creditGenerated = truncateMoney(Math.max(0, amount - maxAllowed));
-
-  const newPendingBalance = truncateMoney(
-    Math.max(0, pendingBefore + oldAmount - amount)
-  );
-  const newStatus = deriveStatus(
-    truncateMoney(Number(account.total_amount ?? 0)),
-    newPendingBalance
-  );
-
   const effectiveExchangeRate = await resolvePayableExchangeRate({
     supabase,
     orgId,
@@ -542,75 +405,32 @@ async function handlePayablePayment(
     effectiveExchangeRate
   );
 
-  const updatePayment = async (
-    method: Database["public"]["Enums"]["payment_method_type"]
-  ) =>
-    supabase
-      .from("payable_payments" as never)
-      .update({
-        amount: truncateMoney(amount),
-        currency: currencyFields.currency,
-        exchange_rate: currencyFields.exchangeRate,
-        amount_ars: currencyFields.amountArs,
-        payment_method: method,
-        payment_date: paymentDate,
-        reference_number: referenceNumber,
-        notes,
-      } as never)
-      .eq("id", payment.id)
-      .eq("organization_id", orgId);
-
-  let updatePaymentError = (await updatePayment(paymentMethodValue)).error;
-
-  if (updatePaymentError) {
-    const normalizedMethod = resolvePaymentMethod(paymentMethod);
-    if (normalizedMethod !== paymentMethodValue) {
-      updatePaymentError = (await updatePayment(normalizedMethod)).error;
-    }
-  }
-
-  if (updatePaymentError) {
-    return {
-      success: false,
-      error: `No se pudo actualizar el pago: ${updatePaymentError.message}`,
-    };
-  }
-
-  const { error: updateAccountError } = await supabase
-    .from("accounts_payable" as never)
-    .update({
-      pending_balance: truncateMoney(newPendingBalance),
-      status: newStatus,
-    } as never)
-    .eq("id", account.id)
-    .eq("organization_id", orgId);
-
-  if (updateAccountError) {
-    return {
-      success: false,
-      error: `No se pudo actualizar la cuenta: ${updateAccountError.message}`,
-    };
-  }
-
-  if (creditGenerated > 0) {
-    await insertPayableCredit({
-      supabase,
-      orgId,
-      supplierId: account.supplier_id,
-      creditGenerated,
+  const result = await mutatePayableSettlement(supabase, {
+    orgId,
+    accountId: account.id,
+    paymentId,
+    action: "update",
+    expectedPending: Number(account.pending_balance),
+    payment: {
+      amount,
+      currency: currencyFields.currency,
+      amount_ars: currencyFields.amountArs,
+      exchange_rate: currencyFields.exchangeRate,
+      payment_method: paymentMethodValue,
+      payment_date: paymentDate,
+      reference_number: referenceNumber,
       notes,
-      currency: account.currency ?? "ARS",
-    });
-  }
-
+    },
+  });
   return {
     success: true,
-    newPendingBalance,
-    newStatus,
-    creditGenerated: creditGenerated > 0 ? creditGenerated : undefined,
+    newPendingBalance: result.pendingBalance,
+    newStatus: result.status,
+    creditGenerated: result.creditGenerated || undefined,
   };
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: validates legacy and retained payments before dispatching the update.
 export async function updatePaymentAction(
   input: UpdatePaymentInput
 ): Promise<UpdatePaymentResult> {
@@ -634,7 +454,23 @@ export async function updatePaymentAction(
   }
 
   const amount = truncateMoney(Number(input.amount));
-  if (!Number.isFinite(amount) || amount <= 0) {
+  const parsed = withholdingsSchema.safeParse(input.withholdings ?? []);
+  if (
+    !parsed.success ||
+    (input.type !== "receivable" && parsed.data.length > 0)
+  ) {
+    return {
+      success: false,
+      error: "Retenciones inválidas",
+      code: "invalid_amount",
+    };
+  }
+  if (
+    !Number.isFinite(amount) ||
+    amount < 0 ||
+    (amount + withholdingTotal(parsed.data) <= 0 &&
+      (input.type === "payable" || input.withholdings !== undefined))
+  ) {
     return {
       success: false,
       error: "El monto debe ser mayor a cero",
@@ -659,6 +495,7 @@ export async function updatePaymentAction(
       notes,
       paymentMethodValue,
       paymentMethod: input.paymentMethod,
+      withholdings: input.withholdings === undefined ? undefined : parsed.data,
     };
 
     const result =
