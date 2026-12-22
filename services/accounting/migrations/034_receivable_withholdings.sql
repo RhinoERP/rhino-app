@@ -241,6 +241,7 @@ CREATE TABLE IF NOT EXISTS accounting.received_check_endorsement_allocations (
 );
 CREATE INDEX IF NOT EXISTS idx_received_check_allocation_payment
   ON accounting.received_check_endorsement_allocations(payable_payment_id);
+ALTER TABLE accounting.received_check_endorsement_allocations ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON accounting.received_check_endorsement_allocations FROM PUBLIC, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.register_settlement_issued_check(p_org_id uuid,p_payment_id uuid,p_check jsonb)

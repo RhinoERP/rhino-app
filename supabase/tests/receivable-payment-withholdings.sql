@@ -136,6 +136,16 @@ FROM generate_series(1, 8) n;
 \ir ../migrations/20261221152539_receivable_payment_withholdings.sql
 \ir ../../services/accounting/migrations/034_receivable_withholdings.sql
 
+DO $$
+BEGIN
+  IF NOT (SELECT relrowsecurity FROM pg_class
+      WHERE oid = 'accounting.received_check_endorsement_allocations'::regclass)
+    OR has_table_privilege('anon', 'accounting.received_check_endorsement_allocations', 'SELECT,INSERT,UPDATE,DELETE')
+    OR has_table_privilege('authenticated', 'accounting.received_check_endorsement_allocations', 'SELECT,INSERT,UPDATE,DELETE') THEN
+    RAISE EXCEPTION 'Endorsement allocations must be private to the accounting service';
+  END IF;
+END $$;
+
 CREATE FUNCTION public.fixture_settle(account_no int, payment_name text, cash numeric, retained numeric, expected numeric, extra jsonb DEFAULT '{}'::jsonb)
 RETURNS jsonb LANGUAGE sql AS $$
   SELECT public.mutate_receivable_withholding_payment(md5('org')::uuid, md5('account-'||account_no)::uuid,
