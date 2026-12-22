@@ -179,6 +179,34 @@ describe("acceso configurable a reportes", () => {
     await expect(resolveReportAccess("demo")).rejects.toThrow("rol");
   });
 
+  it("usa despacho en ventas y conserva la fecha de las cobranzas", async () => {
+    setup(["organization.admin"], false);
+    const admin = await resolveReportAccess("demo");
+    const access = {
+      ...admin,
+      reportSettings: {
+        seller_reports_enabled: false,
+        report_sales_by_dispatch: true,
+        report_excluded_customer_ids: [],
+        report_excluded_seller_ids: [],
+      },
+    };
+    for (const dataset of ["ventas", "ventas_productos", "cobranzas"]) {
+      const result = await runReport(
+        access,
+        { dataset, compare: true, period: "este_mes" },
+        { withoutSession: true }
+      );
+      expect(result.periodLabel).toContain(
+        dataset === "cobranzas" ? "Fecha de cobro:" : "Fecha de despacho:"
+      );
+      expect(result.previousRange).not.toBeNull();
+      expect(mocks.readerFactory).toHaveBeenLastCalledWith(
+        expect.objectContaining({ salesByDispatch: true })
+      );
+    }
+  });
+
   it("revalida fuente y acota al vendedor incluso si compara períodos", async () => {
     setup(["sales.read.all", "reports.manage"], true);
     const seller = await resolveReportAccess("demo");
@@ -195,6 +223,7 @@ describe("acceso configurable a reportes", () => {
       })
     );
     expect(report.previousRange).not.toBeNull();
+    expect(report.periodLabel).toContain("Fecha de venta: Este mes");
     expect(report.notes).toContain("Ves solo los datos de tu cartera.");
   });
 
@@ -236,6 +265,7 @@ describe("acceso configurable a reportes", () => {
       { withoutSession: true }
     );
     expect(read).toHaveBeenCalledTimes(2);
+    expect(report.periodLabel).toContain("Fecha de venta: ");
     expect(read.mock.calls.map((call) => call[2])).toEqual([
       ["facturacion", "ventas", "ticket", "unidades", "kilos"],
       ["facturacion", "ventas", "ticket", "unidades", "kilos"],
