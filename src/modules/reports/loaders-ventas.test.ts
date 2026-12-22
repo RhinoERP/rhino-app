@@ -1,8 +1,75 @@
+import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
 import { createDatasetReader } from "./loaders";
+
+describe("Período comercial", () => {
+  it.each([
+    ["ventas", "sales_orders", ""],
+    ["ventas_productos", "sales_order_items", "sales_orders."],
+  ])("filtra y agrupa %s por despacho en Argentina", async (dataset, table, prefix) => {
+    const requests = new Map<string, URLSearchParams>();
+    const sale = {
+      id: "sale-1",
+      sale_date: "2026-11-30",
+      dispatched_at: "2027-01-01T02:59:59.999999Z",
+      status: "DELIVERED",
+      currency: "ARS",
+      total_amount: 100,
+    };
+    const responses: Record<string, unknown[]> = {
+      sales_orders: [sale],
+      sales_order_items: [
+        { sales_order_id: sale.id, sales_orders: sale, subtotal: 100 },
+      ],
+      get_organization_members_with_users: [{ user_id: "seller-1" }],
+    };
+    const db = createClient("https://example.invalid", "test", {
+      global: {
+        fetch: (url) => {
+          const request = new URL(String(url));
+          const name = request.pathname.split("/").at(-1) ?? "";
+          requests.set(name, request.searchParams);
+          return Promise.resolve(Response.json(responses[name] ?? []));
+        },
+      },
+    });
+    const ctx = {
+      db,
+      userDb: db,
+      organizationId: "org-1",
+      orgSlug: "demo",
+      restrictToUserId: "seller-1",
+      today: "2026-12-31",
+    };
+    const range = { from: "2026-12-01", to: "2026-12-31" };
+    const read = createDatasetReader({ ...ctx, salesByDispatch: true });
+    const result = await read(dataset, range, ["facturacion"]);
+    expect(result.rows[0].fecha).toBe("2026-12-31");
+    const query = requests.get(table);
+    expect(query?.getAll(`${prefix}dispatched_at`)).toEqual([
+      "gte.2026-12-01T00:00:00-03:00",
+      "lt.2027-01-01T00:00:00-03:00",
+    ]);
+    expect(query?.has(`${prefix}sale_date`)).toBe(false);
+    expect(query?.get(`${prefix}status`)).toBe("in.(DISPATCH,DELIVERED)");
+    expect(query?.get(`${prefix}user_id`)).toBe("eq.seller-1");
+    expect(query?.get("organization_id")).toBe("eq.org-1");
+
+    const original = await createDatasetReader(ctx)(
+      dataset,
+      { from: "2026-11-01", to: "2026-11-30" },
+      ["facturacion"]
+    );
+    expect(original.rows[0].fecha).toBe("2026-11-30");
+    expect(requests.get(table)?.getAll(`${prefix}sale_date`)).toEqual([
+      "gte.2026-11-01",
+      "lt.2026-12-01",
+    ]);
+  });
+});
 
 describe("Ventas: unidades y kilos por cliente", () => {
   it("carga las líneas del vendedor sin duplicar comprobantes ni leer líneas ajenas", async () => {
@@ -90,7 +157,7 @@ describe("Ventas: unidades y kilos por cliente", () => {
             return query;
           },
           gte: () => query,
-          lte: () => query,
+          lt: () => query,
           order: () => query,
           range: async () => ({
             data: (rows[table] ?? []).filter((row) => {

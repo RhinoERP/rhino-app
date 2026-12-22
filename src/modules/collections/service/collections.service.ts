@@ -2007,6 +2007,113 @@ export async function calculateBulkPaymentDistribution(
   return { distributions, excludedUsdCount, usdOnly };
 }
 
+export type BulkPaymentCustomerOption = {
+  id: string;
+  name: string;
+};
+
+export async function searchBulkPaymentCustomers(
+  orgSlug: string,
+  search: string,
+  selectedCustomerId?: string
+): Promise<BulkPaymentCustomerOption[]> {
+  const org = await getOrganizationBySlug(orgSlug);
+  if (!org?.id) {
+    throw new Error("Organización no encontrada");
+  }
+
+  const supabase = await createClient();
+  const term = search.trim().slice(0, 80);
+  const safeTerm = term
+    .replaceAll("%", "\\%")
+    .replaceAll("_", "\\_")
+    .replace(/[(),]/g, " ");
+
+  let customerQuery = supabase
+    .from("customers")
+    .select("id, business_name, fantasy_name")
+    .eq("organization_id", org.id)
+    .order("business_name", { ascending: true })
+    .limit(50);
+
+  if (safeTerm) {
+    customerQuery = customerQuery.or(
+      `business_name.ilike.%${safeTerm}%,fantasy_name.ilike.%${safeTerm}%`
+    );
+  }
+
+  const { data: matchingCustomers, error: customersError } =
+    await customerQuery;
+  if (customersError) {
+    throw new Error(`Error buscando clientes: ${customersError.message}`);
+  }
+
+  const customersById = new Map(
+    (matchingCustomers ?? []).map((customer) => [customer.id, customer])
+  );
+
+  if (selectedCustomerId && !customersById.has(selectedCustomerId)) {
+    const { data: selectedCustomer, error: selectedCustomerError } =
+      await supabase
+        .from("customers")
+        .select("id, business_name, fantasy_name")
+        .eq("organization_id", org.id)
+        .eq("id", selectedCustomerId)
+        .maybeSingle();
+    if (selectedCustomerError) {
+      throw new Error(
+        `Error buscando cliente seleccionado: ${selectedCustomerError.message}`
+      );
+    }
+    if (selectedCustomer) {
+      customersById.set(selectedCustomer.id, selectedCustomer);
+    }
+  }
+
+  const customerIds = [...customersById.keys()];
+  if (customerIds.length === 0) {
+    return [];
+  }
+
+  const { data: receivables, error: receivablesError } = await supabase
+    .from("accounts_receivable")
+    .select("customer_id, sale:sales_orders(status)")
+    .eq("organization_id", org.id)
+    .eq("is_collection_deferred" as never, false)
+    .in("status", ["PENDING", "PARTIALLY_PAID"])
+    .gt("pending_balance", 0)
+    .in("customer_id", customerIds);
+
+  if (receivablesError) {
+    throw new Error(
+      `Error buscando cuentas pendientes: ${receivablesError.message}`
+    );
+  }
+
+  const eligibleCustomerIds = new Set(
+    (receivables ?? [])
+      .filter(
+        (account) =>
+          !isCancelledSale(account.sale as ReceivableWithRelations["sale"])
+      )
+      .map((account) => account.customer_id)
+  );
+
+  return [...customersById.values()]
+    .filter((customer) => eligibleCustomerIds.has(customer.id))
+    .map((customer) => {
+      const fantasy = customer.fantasy_name?.trim();
+      const business = customer.business_name?.trim();
+      return {
+        id: customer.id,
+        name:
+          fantasy && business && fantasy !== business
+            ? `${fantasy} (${business})`
+            : fantasy || business || "Cliente sin nombre",
+      };
+    });
+}
+
 /**
  * Get customer credit balance
  */

@@ -46,6 +46,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/lib/utils";
 import { completeDelegatedArcaOnboardingAction } from "@/modules/arca/actions/complete-delegated-arca-onboarding.action";
 import { saveArcaSettingsAction } from "@/modules/arca/actions/save-arca-settings.action";
+import { saveFceSettingsAction } from "@/modules/arca/actions/save-fce-settings.action";
 import { testArcaConnectionAction } from "@/modules/arca/actions/test-arca-connection.action";
 import type {
   ArcaConnectionStatus,
@@ -1795,6 +1796,12 @@ export function ArcaSettingsForm({
   const [isSavingManual, setIsSavingManual] = useState(false);
   const [isDelegating, setIsDelegating] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
+  const [fceEnabled, setFceEnabled] = useState(initialSummary.fceEnabled);
+  const [fceCbu, setFceCbu] = useState(initialSummary.fceCbu ?? "");
+  const [fceTransferOption, setFceTransferOption] = useState<
+    "SCA" | "ADC" | ""
+  >(initialSummary.fceTransferOption ?? "");
+  const [isSavingFce, setIsSavingFce] = useState(false);
   const certFileInputRef = useRef<HTMLInputElement | null>(null);
   const keyFileInputRef = useRef<HTMLInputElement | null>(null);
   const logoFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1977,6 +1984,30 @@ export function ArcaSettingsForm({
       setIsTesting(false);
     }
   };
+  const saveFce = async () => {
+    setIsSavingFce(true);
+    try {
+      const result = await saveFceSettingsAction({
+        orgSlug,
+        enabled: fceEnabled,
+        cbu: fceCbu.trim() || null,
+        transferOption: fceTransferOption || null,
+      });
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      setSummary((current) => ({
+        ...current,
+        fceEnabled,
+        fceCbu: fceCbu.trim() || null,
+        fceTransferOption: fceTransferOption || null,
+      }));
+      toast.success("Configuración FCE MiPyME guardada.");
+    } finally {
+      setIsSavingFce(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -2125,6 +2156,68 @@ export function ArcaSettingsForm({
         </Card>
 
         <div className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Factura de Crédito MiPyME</CardTitle>
+              <CardDescription>
+                Emisión A/B. Las notas FCE se gestionan en ARCA por ahora. La
+                CBU debe estar registrada a nombre del emisor.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  checked={fceEnabled}
+                  onChange={(event) => setFceEnabled(event.target.checked)}
+                  type="checkbox"
+                />
+                Habilitar FCE MiPyME
+              </label>
+              <div className="space-y-2">
+                <label className="text-sm" htmlFor="fce-cbu">
+                  CBU del emisor
+                </label>
+                <Input
+                  id="fce-cbu"
+                  inputMode="numeric"
+                  maxLength={22}
+                  onChange={(event) => setFceCbu(event.target.value)}
+                  placeholder="22 dígitos"
+                  value={fceCbu}
+                />
+              </div>
+              <div className="space-y-2">
+                <label className="text-sm" htmlFor="fce-option">
+                  Opción de circulación
+                </label>
+                <Select
+                  onValueChange={(value) =>
+                    setFceTransferOption(value as "SCA" | "ADC")
+                  }
+                  value={fceTransferOption}
+                >
+                  <SelectTrigger id="fce-option">
+                    <SelectValue placeholder="Seleccioná SCA o ADC" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="SCA">
+                      Sistema de Circulación Abierta
+                    </SelectItem>
+                    <SelectItem value="ADC">
+                      Agente de Depósito Colectivo
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button
+                disabled={isSavingFce || !summary.isConfigured}
+                onClick={saveFce}
+                type="button"
+              >
+                Guardar configuración MiPyME
+              </Button>
+            </CardContent>
+          </Card>
           <ArcaSummaryCard
             summary={{
               ...summary,

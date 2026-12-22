@@ -14,6 +14,7 @@ import {
   getOrganizationBySlug,
   getOrganizationLayoutData,
 } from "@/modules/organizations/service/organizations.service";
+import { isFceInvoiceType } from "@/modules/sales/invoice-type-utils";
 import type { Database, Json } from "@/types/supabase";
 import {
   type ArcaCreditNoteLoadedSale,
@@ -36,6 +37,7 @@ import {
   isArcaCertificateExpired,
   resolveArcaOrganizationCredentials,
 } from "./client-factory";
+import { resolveFceNoteMode } from "./fce-note-state.service";
 import { toArcaStatus } from "./settings.service";
 
 type InvoiceType = Database["public"]["Enums"]["invoice_type"];
@@ -205,7 +207,7 @@ async function loadContext(orgSlug: string, debitNoteId: string) {
   const { data: rawSale, error: saleError } = await client
     .from("sales_orders")
     .select(`
-    id, status, sale_date, invoice_type, total_amount, currency, exchange_rate, arca_status, arca_cae, arca_point_of_sale, arca_voucher_number, arca_voucher_type_code, arca_request_json,
+    id, status, sale_date, invoice_type, total_amount, is_vat_exempt, currency, exchange_rate, arca_status, arca_cae, arca_point_of_sale, arca_voucher_number, arca_voucher_type_code, arca_request_json,
     customer:customers(cuit, tax_condition), taxes:sales_order_taxes(id, tax_id, name, rate, base_amount, tax_amount, tax_code_snapshot, tax:taxes(code))
   `)
     .eq("organization_id", organization.id)
@@ -235,6 +237,7 @@ async function loadContext(orgSlug: string, debitNoteId: string) {
     saleDate: rawSale.sale_date,
     invoiceType: rawSale.invoice_type,
     totalAmount: truncateMoney(Number(rawSale.total_amount)),
+    isVatExempt: Boolean(rawSale.is_vat_exempt),
     arcaStatus: rawSale.arca_status ?? "not_requested",
     arcaCae: rawSale.arca_cae ?? null,
     arcaPointOfSale: rawSale.arca_point_of_sale,
@@ -593,7 +596,7 @@ export async function emitDebitNote(params: {
       "La Nota de Débito C no puede incluir IVA ni tributos."
     );
   }
-  if (note.invoiceType !== "FACTURA_C" && !hasIva) {
+  if (note.invoiceType !== "FACTURA_C" && !sale.isVatExempt && !hasIva) {
     throw new ArcaValidationError(
       "La Nota de Débito debe incluir al menos un IVA con código ARCA válido."
     );
@@ -614,8 +617,18 @@ export async function emitDebitNote(params: {
   if (isArcaCertificateExpired(credentials.certExpiresAt)) {
     throw new ArcaValidationError("El certificado ARCA está vencido.");
   }
+  const issuerCuit = validateOrganizationCuit(organization.cuit);
+  const fceMode = isFceInvoiceType(note.invoiceType)
+    ? await resolveFceNoteMode({
+        sale,
+        kind: "debit",
+        amount: note.amount,
+        issuerCuit,
+        credentials,
+      })
+    : undefined;
   const arca = createArcaClientFromCredentials({
-    cuit: validateOrganizationCuit(organization.cuit),
+    cuit: issuerCuit,
     cert: credentials.cert,
     key: credentials.key,
     environment: credentials.environment,
@@ -643,6 +656,8 @@ export async function emitDebitNote(params: {
       },
       sale,
       pointOfSale: credentials.pointOfSale,
+      issuerCuit,
+      fceMode,
     }),
     CbteDesde: voucherNumber,
     CbteHasta: voucherNumber,
@@ -651,6 +666,7 @@ export async function emitDebitNote(params: {
     debitNoteId: note.id,
     saleId: sale.id,
     wsfeRequest: request,
+    fceMode,
   });
   const { data: locked, error: lockError } = await db(client)
     .from("debit_notes")

@@ -417,6 +417,11 @@ export function DashboardView({ orgSlug }: { orgSlug: string }) {
             Día hábil {calendar.worked} de {calendar.total} · quedan{" "}
             {calendar.remaining}
           </p>
+          <p className="text-muted-foreground text-xs">
+            {data.salesByDispatch
+              ? "El mes se determina por la fecha de despacho. Solo se incluyen ventas despachadas o entregadas con fecha de despacho."
+              : "El mes se determina por la fecha de venta. El despacho y el cobro pueden corresponder a otro mes."}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Filters

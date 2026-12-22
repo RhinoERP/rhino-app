@@ -8,7 +8,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { agingBucket, type FactRow } from "./aggregate";
 import { salesLineMeasures } from "./dashboard-measures";
-import type { DateRange } from "./periods";
+import { addDays, type DateRange } from "./periods";
 import { saleQuantitiesByOrder } from "./sales-quantities";
 
 /**
@@ -26,6 +26,7 @@ export type LoaderContext = {
   organizationId: string;
   orgSlug: string;
   today: string;
+  salesByDispatch?: boolean;
   /** Lecturas acotadas al usuario según el permiso del módulo. */
   restrictToUserId: string | null;
 };
@@ -39,6 +40,32 @@ export type LoadResult = {
 const PAGE_SIZE = 1000;
 export const MAX_ROWS = 60_000;
 const SOLD_STATUSES = ["CONFIRMED", "DISPATCH", "DELIVERED", "INCOMPLETE"];
+const DISPATCHED_STATUSES = ["DISPATCH", "DELIVERED"];
+const argentinaDay = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Argentina/Buenos_Aires",
+});
+
+// El límite superior exclusivo incluye también los últimos microsegundos del día.
+function salesPeriod(range: DateRange, byDispatch = false) {
+  const until = addDays(range.to, 1);
+  return byDispatch
+    ? {
+        field: "dispatched_at",
+        from: `${range.from}T00:00:00-03:00`,
+        until: `${until}T00:00:00-03:00`,
+        statuses: DISPATCHED_STATUSES,
+        day: (order: Record<string, unknown>) =>
+          argentinaDay.format(new Date(String(order.dispatched_at))),
+      }
+    : {
+        field: "sale_date",
+        from: range.from,
+        until,
+        statuses: SOLD_STATUSES,
+        day: (order: Record<string, unknown>) =>
+          String(order.sale_date).slice(0, DAY),
+      };
+}
 const PURCHASE_STATUSES = [
   "ORDERED",
   "IN_TRANSIT",
@@ -435,17 +462,18 @@ async function saleQuantities(
 }
 
 const loadVentas: Loader = async (ctx, lookups, range, measures) => {
+  const period = salesPeriod(range, ctx.salesByDispatch);
   const [orders, customers, members, warehouses] = await Promise.all([
     fetchAll<Record<string, unknown>>((from, to) => {
       let query = ctx.db
         .from("sales_orders")
         .select(
-          "id, customer_id, user_id, sale_date, status, currency, exchange_rate, total_amount, sub_total, total_tax_amount, global_discount_amount, invoice_type, warehouse_id"
+          "id, customer_id, user_id, sale_date, dispatched_at, status, currency, exchange_rate, total_amount, sub_total, total_tax_amount, global_discount_amount, invoice_type, warehouse_id"
         )
         .eq("organization_id", ctx.organizationId)
-        .in("status", SOLD_STATUSES)
-        .gte("sale_date", range.from)
-        .lte("sale_date", `${range.to}T23:59:59`);
+        .in("status", period.statuses)
+        .gte(period.field, period.from)
+        .lt(period.field, period.until);
       if (ctx.restrictToUserId) {
         query = query.eq("user_id", ctx.restrictToUserId);
       }
@@ -469,7 +497,7 @@ const loadVentas: Loader = async (ctx, lookups, range, measures) => {
     const currency = o.currency as string;
     const rate = o.exchange_rate;
     rows.push({
-      fecha: String(o.sale_date).slice(0, DAY),
+      fecha: period.day(o),
       ...customerFields(customer, members, o.customer_id as string),
       condicion_iva: customer?.taxCondition ?? null,
       comprobante:
@@ -489,6 +517,7 @@ const loadVentas: Loader = async (ctx, lookups, range, measures) => {
 
 function saleProductRow(
   item: Record<string, unknown>,
+  period: ReturnType<typeof salesPeriod>,
   lookups: {
     customers: Map<string, CustomerInfo>;
     products: Map<string, ProductInfo>;
@@ -511,7 +540,7 @@ function saleProductRow(
   });
   const currency = order.currency as string;
   return {
-    fecha: String(order.sale_date).slice(0, DAY),
+    fecha: period.day(order),
     venta_id: item.sales_order_id as string,
     ...productFields(product, item.product_id as string),
     ...customerFields(customer, members, order.customer_id as string),
@@ -528,17 +557,19 @@ function saleProductRow(
 }
 
 const loadVentasProductos: Loader = async (ctx, lookups, range) => {
+  const period = salesPeriod(range, ctx.salesByDispatch);
+  const dateField = `sales_orders.${period.field}`;
   const [items, customers, products, members, warehouses] = await Promise.all([
     fetchAll<Record<string, unknown>>((from, to) => {
       let query = ctx.db
         .from("sales_order_items")
         .select(
-          "id, sales_order_id, product_id, quantity, unit_quantity, subtotal, discount_amount, is_adjustment, sales_orders!inner(sale_date, customer_id, user_id, status, currency, exchange_rate, warehouse_id)"
+          "id, sales_order_id, product_id, quantity, unit_quantity, subtotal, discount_amount, is_adjustment, sales_orders!inner(sale_date, dispatched_at, customer_id, user_id, status, currency, exchange_rate, warehouse_id)"
         )
         .eq("organization_id", ctx.organizationId)
-        .in("sales_orders.status", SOLD_STATUSES)
-        .gte("sales_orders.sale_date", range.from)
-        .lte("sales_orders.sale_date", `${range.to}T23:59:59`);
+        .in("sales_orders.status", period.statuses)
+        .gte(dateField, period.from)
+        .lt(dateField, period.until);
       if (ctx.restrictToUserId) {
         query = query.eq("sales_orders.user_id", ctx.restrictToUserId);
       }
@@ -552,7 +583,7 @@ const loadVentasProductos: Loader = async (ctx, lookups, range) => {
   const rows = items.rows
     .filter((item) => !item.is_adjustment)
     .map((item) =>
-      saleProductRow(item, { customers, products, members, warehouses })
+      saleProductRow(item, period, { customers, products, members, warehouses })
     );
   return { rows, truncated: items.truncated, notes: [] };
 };

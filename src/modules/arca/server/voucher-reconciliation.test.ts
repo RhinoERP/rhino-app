@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   claimNextFiscalVoucher,
   FiscalReservationConflictError,
+  verifyReservedFiscalVoucher,
 } from "./voucher-reconciliation";
 
 vi.mock("server-only", () => ({}));
@@ -67,5 +68,65 @@ describe("reserving ARCA voucher numbers", () => {
       )
     ).rejects.toThrow("último número");
     expect(claim).not.toHaveBeenCalled();
+  });
+});
+
+describe("reconciling FCE MiPyME", () => {
+  const request = {
+    Concepto: 1,
+    DocTipo: 80,
+    DocNro: 30_123_456_789,
+    CondicionIVAReceptorId: 1,
+    CbteFch: 20_261_221,
+    PtoVta: 1,
+    CbteTipo: 201,
+    CbteDesde: 15,
+    CbteHasta: 15,
+    ImpTotal: 121,
+    ImpNeto: 100,
+    ImpIVA: 21,
+    ImpTrib: 0,
+    ImpOpEx: 0,
+    ImpTotConc: 0,
+    MonId: "PES",
+    MonCotiz: 1,
+    FchVtoPago: 20_270_115,
+    Opcionales: [
+      { Id: 2101, Valor: "1234567890123456789012" },
+      { Id: 27, Valor: "SCA" },
+    ],
+  };
+  const info = {
+    ...request,
+    Opcionales: { Opcional: request.Opcionales },
+    Resultado: "A",
+    CodAutorizacion: "12345678901234",
+    FchVto: 20_270_101,
+  };
+  const client = (voucherInfo: unknown) => ({
+    ElectronicBilling: {
+      getLastVoucher: vi.fn(),
+      getVoucherInfo: vi.fn().mockResolvedValue(voucherInfo),
+    },
+  });
+
+  it("accepts matching due date and optional fields", async () => {
+    const verified = await verifyReservedFiscalVoucher(client(info), {
+      wsfeRequest: request,
+    });
+    expect(verified.voucherNumber).toBe(15);
+  });
+
+  it("fails closed if FCE extras are missing or changed", async () => {
+    await expect(
+      verifyReservedFiscalVoucher(client({ ...info, Opcionales: undefined }), {
+        wsfeRequest: request,
+      })
+    ).rejects.toThrow("no coincide");
+    await expect(
+      verifyReservedFiscalVoucher(client({ ...info, FchVtoPago: 20_270_116 }), {
+        wsfeRequest: request,
+      })
+    ).rejects.toThrow("no coincide");
   });
 });

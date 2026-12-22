@@ -66,6 +66,8 @@ import { useTreasuryOperationId } from "@/modules/treasury/hooks/use-treasury-op
 import { BulkPaymentPreview } from "./bulk-payment-preview";
 import { WithholdingsSection } from "./withholdings-section";
 
+type BulkPaymentCustomerOption = { id: string; name: string };
+
 const formSchema = z.object({
   customerId: z.string().min(1, "Selecciona un cliente"),
   totalAmount: z.number().nonnegative("El monto debe ser mayor o igual a cero"),
@@ -87,7 +89,6 @@ type BulkPaymentDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   orgSlug: string;
-  customers: Array<{ id: string; name: string }>;
   preselectedCustomerId?: string;
 };
 
@@ -95,7 +96,6 @@ export function BulkPaymentDialog({
   open,
   onOpenChange,
   orgSlug,
-  customers,
   preselectedCustomerId,
 }: BulkPaymentDialogProps) {
   const [showPreview, setShowPreview] = useState(false);
@@ -104,6 +104,8 @@ export function BulkPaymentDialog({
   const [withholdings, setWithholdings] = useState<Withholding[]>([]);
   const { getOperationId, resetOperationId } = useTreasuryOperationId();
   const [customerOpen, setCustomerOpen] = useState(false);
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [debouncedCustomerSearch, setDebouncedCustomerSearch] = useState("");
 
   const queryClient = useQueryClient();
 
@@ -123,12 +125,48 @@ export function BulkPaymentDialog({
   const totalAmount = form.watch("totalAmount");
   const appliedTotal = totalAmount + withholdingTotal(withholdings);
 
+  useEffect(() => {
+    const timeout = setTimeout(() => {
+      setDebouncedCustomerSearch(customerSearch.trim());
+    }, 250);
+    return () => clearTimeout(timeout);
+  }, [customerSearch]);
+
   // Reset preselected customer when dialog opens
   useEffect(() => {
     if (open && preselectedCustomerId) {
       form.setValue("customerId", preselectedCustomerId);
     }
   }, [open, preselectedCustomerId, form]);
+
+  const { data: customers = [], isFetching: isFetchingCustomers } = useQuery<
+    BulkPaymentCustomerOption[]
+  >({
+    queryKey: [
+      "bulk-payment-customers",
+      orgSlug,
+      debouncedCustomerSearch,
+      customerId,
+    ],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        orgSlug,
+        search: debouncedCustomerSearch,
+      });
+      if (customerId) {
+        params.set("selectedCustomerId", customerId);
+      }
+      const response = await fetch(
+        `/api/collections/bulk-payment-customers?${params}`
+      );
+      if (!response.ok) {
+        throw new Error("Error buscando clientes");
+      }
+      return response.json();
+    },
+    enabled: open,
+    staleTime: 30_000,
+  });
 
   // Fetch distribution preview
   const { data: previewData, isLoading: isLoadingPreview } =
@@ -362,18 +400,27 @@ export function BulkPaymentDialog({
                           align="start"
                           className="w-[--radix-popover-trigger-width] p-0"
                         >
-                          <Command>
-                            <CommandInput placeholder="Buscar cliente..." />
+                          <Command shouldFilter={false}>
+                            <CommandInput
+                              onValueChange={setCustomerSearch}
+                              placeholder="Buscar por razón social o fantasía..."
+                              value={customerSearch}
+                            />
                             <CommandList>
-                              <CommandEmpty>
-                                No se encontraron clientes.
-                              </CommandEmpty>
+                              {!isFetchingCustomers &&
+                                customers.length === 0 && (
+                                  <CommandEmpty>
+                                    No se encontraron clientes con cuentas
+                                    pendientes.
+                                  </CommandEmpty>
+                                )}
                               <CommandGroup>
                                 {customers.map((customer) => (
                                   <CommandItem
                                     key={customer.id}
                                     onSelect={() => {
                                       field.onChange(customer.id);
+                                      setCustomerSearch("");
                                       setCustomerOpen(false);
                                     }}
                                     value={customer.name}
@@ -390,6 +437,11 @@ export function BulkPaymentDialog({
                                   </CommandItem>
                                 ))}
                               </CommandGroup>
+                              {isFetchingCustomers && (
+                                <div className="py-3 text-center text-muted-foreground text-sm">
+                                  Buscando clientes...
+                                </div>
+                              )}
                             </CommandList>
                           </Command>
                         </PopoverContent>

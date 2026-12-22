@@ -3,7 +3,6 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin-client";
 import { createClient } from "@/lib/supabase/server";
-import { organizationSettingsSchema } from "@/modules/organizations/types/organization-settings";
 import type { FactRow } from "./aggregate";
 import {
   buildDashboard,
@@ -18,6 +17,7 @@ import {
 } from "./dashboard";
 import { excludeReportRows } from "./exclusions";
 import { createDatasetReader, MAX_ROWS } from "./loaders";
+import { readReportSettings } from "./report-settings";
 import {
   availableDatasets,
   type ReportAccess,
@@ -45,6 +45,7 @@ export type DashboardOptions = {
 };
 
 export type DashboardData = DashboardResult & {
+  salesByDispatch: boolean;
   isManager: boolean;
   sellerId: string | null;
   /** Hay algún objetivo cargado este mes para lo que se ve. */
@@ -241,7 +242,11 @@ export async function loadDashboard(
   const today = todayInArgentina();
   const isManager = access.isManager && !access.isSeller;
   const admin = createAdminClient() as unknown as SupabaseClient;
+  const exclusions =
+    access.reportSettings ?? (await readReportSettings(access.organizationId));
+  const salesByDispatch = exclusions.report_sales_by_dispatch;
   const read = createDatasetReader({
+    salesByDispatch,
     db: admin,
     userDb: (options.withoutSession
       ? createAdminClient()
@@ -251,28 +256,16 @@ export async function loadDashboard(
     today,
     restrictToUserId: isManager ? null : access.userId,
   });
-  const [loaded, { goals, revenue }, flagsResult, members, settingsResult] =
-    await Promise.all([
-      read(DATASET, { from: dashboardFrom(today), to: today }),
-      loadKpiGoals(admin, access.organizationId, monthStart(today)),
-      admin
-        .from("report_dashboard_customer_flags" as never)
-        .select("customer_id")
-        .eq("organization_id", access.organizationId)
-        .eq("volumetric", true),
-      isManager ? activeSellers(admin, access.organizationId) : [],
-      admin
-        .from("organization_settings")
-        .select("settings")
-        .eq("organization_id", access.organizationId)
-        .maybeSingle(),
-    ]);
-  if (settingsResult.error) {
-    throw new ReportError("No se pudieron leer las exclusiones de reportes.");
-  }
-  const exclusions = organizationSettingsSchema.parse(
-    settingsResult.data?.settings ?? {}
-  );
+  const [loaded, { goals, revenue }, flagsResult, members] = await Promise.all([
+    read(DATASET, { from: dashboardFrom(today), to: today }),
+    loadKpiGoals(admin, access.organizationId, monthStart(today)),
+    admin
+      .from("report_dashboard_customer_flags" as never)
+      .select("customer_id")
+      .eq("organization_id", access.organizationId)
+      .eq("volumetric", true),
+    isManager ? activeSellers(admin, access.organizationId) : [],
+  ]);
   const excludedSellers = new Set(exclusions.report_excluded_seller_ids);
   const visibleGoals = goals.filter(
     (goal) => !(goal.sellerId && excludedSellers.has(goal.sellerId))
@@ -335,6 +328,7 @@ export async function loadDashboard(
   }
   return {
     ...dashboard,
+    salesByDispatch,
     isManager,
     sellerId,
     hasGoals:

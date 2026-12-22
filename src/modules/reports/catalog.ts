@@ -45,6 +45,13 @@ export type DatasetGroup =
   | "Finanzas"
   | "Stock";
 
+export function withSalesDate(dataset: Dataset, byDispatch: boolean): Dataset {
+  return byDispatch &&
+    (dataset.id === "ventas" || dataset.id === "ventas_productos")
+    ? { ...dataset, dateLabel: "Fecha de despacho" }
+    : dataset;
+}
+
 export type Dataset = {
   id: string;
   label: string;

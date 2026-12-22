@@ -1,6 +1,8 @@
 import { truncateMoney } from "@/lib/decimal";
+import { isFceInvoiceType } from "@/modules/sales/invoice-type-utils";
 import type { Database } from "@/types/supabase";
 import { ArcaValidationError } from "./errors";
+import type { FceNoteMode } from "./fce-note-policy";
 import { readAuthorizedFiscalCurrency } from "./fiscal-currency";
 import { buildArcaReceiverDocument } from "./receiver-document";
 import { mapCustomerTaxConditionToArcaReceiverVatConditionId } from "./receiver-tax-conditions";
@@ -16,7 +18,9 @@ export type ArcaCreditNoteInvoiceType =
   | "FACTURA_A"
   | "FACTURA_A_RETENCION"
   | "FACTURA_B"
-  | "FACTURA_C";
+  | "FACTURA_C"
+  | "FACTURA_CREDITO_MIPYME_A"
+  | "FACTURA_CREDITO_MIPYME_B";
 
 export type ArcaCreditNoteLoadedTax = {
   id: string;
@@ -77,6 +81,8 @@ export type ArcaCreditNoteVoucherRequestContext = {
   pointOfSale: number;
   cbteFch?: number;
   associatedVoucherDate?: number;
+  issuerCuit?: string;
+  fceMode?: FceNoteMode;
 };
 
 export type ArcaCreditNoteVoucherRequest = {
@@ -103,7 +109,9 @@ export type ArcaCreditNoteVoucherRequest = {
     PtoVta: number;
     Nro: number;
     CbteFch: number;
+    Cuit?: number;
   }>;
+  Opcionales?: Array<{ Id: number; Valor: "S" | "N" }>;
   Iva?: Array<{
     Id: number;
     BaseImp: number;
@@ -134,6 +142,8 @@ const ARCA_CREDIT_NOTE_VOUCHER_TYPE_MAP: Record<
   FACTURA_A_RETENCION: 53,
   FACTURA_B: 8,
   FACTURA_C: 13,
+  FACTURA_CREDITO_MIPYME_A: 203,
+  FACTURA_CREDITO_MIPYME_B: 208,
 };
 const ARCA_DEBIT_NOTE_VOUCHER_TYPE_MAP: Record<
   ArcaCreditNoteInvoiceType,
@@ -143,9 +153,12 @@ const ARCA_DEBIT_NOTE_VOUCHER_TYPE_MAP: Record<
   FACTURA_A_RETENCION: 52,
   FACTURA_B: 7,
   FACTURA_C: 12,
+  FACTURA_CREDITO_MIPYME_A: 202,
+  FACTURA_CREDITO_MIPYME_B: 207,
 };
 const ARCA_COMPACT_DATE_REGEX = /^\d{8}$/;
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const CUIT_REGEX = /^\d{11}$/;
 
 function getCurrentArcaDateNumber(): number {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -180,7 +193,9 @@ export function mapInvoiceTypeToArcaCreditNoteVoucherType(
     invoiceType === "FACTURA_A" ||
     invoiceType === "FACTURA_A_RETENCION" ||
     invoiceType === "FACTURA_B" ||
-    invoiceType === "FACTURA_C"
+    invoiceType === "FACTURA_C" ||
+    invoiceType === "FACTURA_CREDITO_MIPYME_A" ||
+    invoiceType === "FACTURA_CREDITO_MIPYME_B"
   ) {
     return ARCA_CREDIT_NOTE_VOUCHER_TYPE_MAP[invoiceType];
   }
@@ -197,7 +212,9 @@ export function mapInvoiceTypeToArcaDebitNoteVoucherType(
     invoiceType === "FACTURA_A" ||
     invoiceType === "FACTURA_A_RETENCION" ||
     invoiceType === "FACTURA_B" ||
-    invoiceType === "FACTURA_C"
+    invoiceType === "FACTURA_C" ||
+    invoiceType === "FACTURA_CREDITO_MIPYME_A" ||
+    invoiceType === "FACTURA_CREDITO_MIPYME_B"
   ) {
     return ARCA_DEBIT_NOTE_VOUCHER_TYPE_MAP[invoiceType];
   }
@@ -485,9 +502,60 @@ function buildCreditNoteAmounts(params: {
   };
 }
 
+function validateFceNoteContext(
+  context: ArcaCreditNoteVoucherRequestContext
+): string {
+  if (
+    context.creditNote.invoiceType !== context.sale.invoiceType ||
+    !context.fceMode
+  ) {
+    throw new ArcaValidationError(
+      "La nota FCE necesita una factura de origen coincidente y un estado verificado en el Registro."
+    );
+  }
+  if ((context.creditNote.sourceDocuments?.length ?? 0) > 1) {
+    throw new ArcaValidationError(
+      "Cada nota FCE debe asociarse a una única factura de crédito electrónica."
+    );
+  }
+  if (
+    context.creditNote.sourceDocuments?.some(
+      (source) =>
+        source.salesOrderId !== context.sale.id ||
+        source.arcaVoucherTypeCode !== context.sale.arcaVoucherTypeCode ||
+        source.arcaPointOfSale !== context.sale.arcaPointOfSale ||
+        source.arcaVoucherNumber !== context.sale.arcaVoucherNumber ||
+        (source.invoiceType !== null &&
+          source.invoiceType !== context.sale.invoiceType)
+    )
+  ) {
+    throw new ArcaValidationError(
+      "La factura asociada a la nota FCE no coincide con su venta de origen."
+    );
+  }
+  const issuerCuit = context.issuerCuit?.replace(/\D/g, "");
+  if (!CUIT_REGEX.test(issuerCuit ?? "")) {
+    throw new ArcaValidationError(
+      "La nota FCE requiere la CUIT del emisor en el comprobante asociado."
+    );
+  }
+  if (
+    context.fceMode === "cancellation" &&
+    Math.round(context.creditNote.amount * 100) !==
+      Math.round(context.sale.totalAmount * 100)
+  ) {
+    throw new ArcaValidationError(
+      "La anulación FCE debe cubrir el importe total de la factura."
+    );
+  }
+  return issuerCuit as string;
+}
+
 export function buildArcaCreditNoteVoucherRequest(
   context: ArcaCreditNoteVoucherRequestContext
 ): ArcaCreditNoteVoucherRequest {
+  const isFce = isFceInvoiceType(context.sale.invoiceType);
+  const issuerCuit = isFce ? validateFceNoteContext(context) : undefined;
   const voucherTypeCode = mapInvoiceTypeToArcaCreditNoteVoucherType(
     context.creditNote.invoiceType
   );
@@ -498,6 +566,9 @@ export function buildArcaCreditNoteVoucherRequest(
     invoiceType: context.creditNote.invoiceType,
     totalAmount: context.creditNote.amount,
   });
+  if (isFce && receiverDocument.documentType !== 80) {
+    throw new ArcaValidationError("La nota FCE requiere el CUIT del receptor.");
+  }
   const receiverVatConditionId =
     mapCustomerTaxConditionToArcaReceiverVatConditionId(
       context.sale.customer.taxCondition
@@ -529,10 +600,12 @@ export function buildArcaCreditNoteVoucherRequest(
             Tipo: source.arcaVoucherTypeCode,
             PtoVta: source.arcaPointOfSale,
             Nro: source.arcaVoucherNumber,
-            CbteFch: source.arcaVoucherDate
-              ? formatDateToArcaDateNumber(source.arcaVoucherDate)
-              : (context.associatedVoucherDate ??
-                resolveAssociatedVoucherDate(context.sale)),
+            CbteFch:
+              isFce || !source.arcaVoucherDate
+                ? (context.associatedVoucherDate ??
+                  resolveAssociatedVoucherDate(context.sale))
+                : formatDateToArcaDateNumber(source.arcaVoucherDate),
+            ...(isFce ? { Cuit: Number(issuerCuit) } : {}),
           };
         })
       : [
@@ -543,6 +616,7 @@ export function buildArcaCreditNoteVoucherRequest(
             CbteFch:
               context.associatedVoucherDate ??
               resolveAssociatedVoucherDate(context.sale),
+            ...(isFce ? { Cuit: Number(issuerCuit) } : {}),
           },
         ];
 
@@ -562,6 +636,19 @@ export function buildArcaCreditNoteVoucherRequest(
     PtoVta: context.pointOfSale,
     CbteTipo: voucherTypeCode,
     CbtesAsoc: associatedVouchers,
+    ...(isFce
+      ? {
+          Opcionales: [
+            {
+              Id: 22,
+              Valor:
+                context.fceMode === "cancellation"
+                  ? ("S" as const)
+                  : ("N" as const),
+            },
+          ],
+        }
+      : {}),
     ...amounts,
   };
 }
@@ -573,6 +660,14 @@ export function buildArcaCreditNoteVoucherRequest(
 export function buildArcaDebitNoteVoucherRequest(
   context: ArcaCreditNoteVoucherRequestContext
 ): ArcaCreditNoteVoucherRequest {
+  if (
+    isFceInvoiceType(context.sale.invoiceType) &&
+    context.fceMode === "cancellation"
+  ) {
+    throw new ArcaValidationError(
+      "Una nota de débito FCE no puede anular la factura original."
+    );
+  }
   const creditNoteRequest = buildArcaCreditNoteVoucherRequest(context);
 
   return {

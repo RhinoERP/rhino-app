@@ -21,7 +21,11 @@ export type SavedReport = {
   userName: string | null;
 };
 
-export type ReportsHome = { datasets: string[]; saved: SavedReport[] };
+export type ReportsHome = {
+  datasets: string[];
+  saved: SavedReport[];
+  salesByDispatch: boolean;
+};
 type Failure = { success: false; error: string };
 
 function failure(error: unknown): Failure {
@@ -90,6 +94,8 @@ export async function getReportsHomeAction(
       success: true,
       data: {
         datasets,
+        salesByDispatch:
+          access.reportSettings?.report_sales_by_dispatch ?? false,
         saved: await savedReports(
           access.organizationId,
           access.userId,

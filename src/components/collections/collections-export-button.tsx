@@ -18,6 +18,7 @@ import {
   formatExportCurrency,
   formatExportDate,
 } from "@/lib/export-utils";
+import { formatDateOnly } from "@/lib/format";
 import {
   getPayablesExportAction,
   getReceivablesExportAction,
@@ -48,6 +49,7 @@ const columnWidthOverrides: Partial<Record<string, number>> = {
   invoice: 18,
   purchase_number: 18,
   created_at: 16,
+  sale_date: 18,
   dispatched_at: 16,
   due_date: 16,
   payment_date: 16,
@@ -111,6 +113,10 @@ const columnFormatters: Record<string, ColumnFormatter> = {
   invoice: (_rawValue, row) => formatDocument(row),
   purchase_number: (_rawValue, row) => formatDocument(row),
   created_at: (_rawValue, row) => formatExportDate(row.created_at),
+  sale_date: (_rawValue, row) =>
+    isReceivable(row) && !row.manual_fiscal_invoice_id && row.sale?.sale_date
+      ? formatDateOnly(row.sale.sale_date)
+      : "—",
   dispatched_at: (_rawValue, row) =>
     isReceivable(row) ? formatExportDate(row.sale?.dispatched_at) : "—",
   due_date: (_rawValue, row) => formatExportDate(row.due_date),
@@ -332,26 +338,21 @@ async function downloadXlsx(
   URL.revokeObjectURL(url);
 }
 
-async function downloadVisible<TData extends CollectionRow>(
-  format: ExportFormat,
-  table: Table<TData>
-) {
-  const columns = getVisibleExportColumns(table);
-  const itemColumns = getItemColumns(columns);
-  const allColumns = [...columns, ...itemColumns];
-  reorderColumns(allColumns);
-
-  const rows = table.getSortedRowModel().rows.map((r) => r.original);
-  const result = buildHeadersAndRows(allColumns, rows);
-  await downloadXlsx(allColumns, result, format);
-}
-
-async function downloadAll<TData extends CollectionRow>(
-  format: ExportFormat,
-  table: Table<TData>,
-  orgSlug: string,
+export function buildCollectionsExport(
+  columns: ExportColumn[],
+  rows: CollectionRow[],
   variant: "receivable" | "payable"
 ) {
+  const allColumns = [...columns, ...getItemColumns(columns)];
+  reorderColumns(allColumns);
+  // Conservá las posiciones que usan las fórmulas de planillas existentes.
+  if (variant === "receivable" && !columns.some((c) => c.id === "sale_date")) {
+    allColumns.push({ id: "sale_date", label: "Fecha de venta" });
+  }
+  return { allColumns, ...buildHeadersAndRows(allColumns, rows) };
+}
+
+async function getAllRows(orgSlug: string, variant: "receivable" | "payable") {
   const result =
     variant === "receivable"
       ? await getReceivablesExportAction(orgSlug)
@@ -361,15 +362,7 @@ async function downloadAll<TData extends CollectionRow>(
     throw new Error(result.error ?? "Error al exportar");
   }
 
-  const data = result.data;
-
-  const columns = getVisibleExportColumns(table);
-  const itemColumns = getItemColumns(columns);
-  const allColumns = [...columns, ...itemColumns];
-  reorderColumns(allColumns);
-
-  const buildResult = buildHeadersAndRows(allColumns, data);
-  await downloadXlsx(allColumns, buildResult, format);
+  return result.data;
 }
 
 export function CollectionsExportButton<TData extends CollectionRow>({
@@ -385,11 +378,16 @@ export function CollectionsExportButton<TData extends CollectionRow>({
   ) => {
     setExporting(true);
     try {
-      if (mode === "visible") {
-        await downloadVisible(format, table);
-      } else {
-        await downloadAll(format, table, orgSlug, variant);
-      }
+      const rows =
+        mode === "visible"
+          ? table.getSortedRowModel().rows.map((r) => r.original)
+          : await getAllRows(orgSlug, variant);
+      const result = buildCollectionsExport(
+        getVisibleExportColumns(table),
+        rows,
+        variant
+      );
+      await downloadXlsx(result.allColumns, result, format);
     } catch (error) {
       toast.error(
         "Error al exportar: " +

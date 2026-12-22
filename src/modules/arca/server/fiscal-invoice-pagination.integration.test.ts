@@ -206,6 +206,40 @@ describe.skipIf(!chromePath)("fiscal invoice pagination in Chromium", () => {
     expect(pages.every((page) => page.copyLabel === "ORIGINAL")).toBe(true);
   }, 30_000);
 
+  it("prints FCE A code, payment date, CBU and circulation from the authorized request", async () => {
+    const original = clothingSale();
+    mocks.getSalesOrderById.mockResolvedValue({
+      ...original,
+      invoice_type: "FACTURA_CREDITO_MIPYME_A",
+      arca_voucher_type_code: 201,
+      arca_request_json: {
+        wsfeRequest: {
+          MonId: "PES",
+          MonCotiz: 1,
+          CbteFch: 20_260_925,
+          DocTipo: 80,
+          DocNro: 20_123_456_789,
+          FchVtoPago: 20_261_231,
+          Opcionales: [
+            { Id: 2101, Valor: "1234567890123456789012" },
+            { Id: 27, Valor: "SCA" },
+          ],
+        },
+      },
+    });
+    const document = await generateAuthorizedSaleInvoicePdfDocument({
+      orgSlug: "test",
+      saleId: "sale-1",
+    });
+
+    expect(document.html).toContain("Cod. 201");
+    expect(document.html).toContain("Vencimiento de pago");
+    expect(document.html).toContain("CBU de pago");
+    expect(document.html).toContain("1234567890123456789012");
+    expect(document.html).toContain("Circulación FCE");
+    expect(document.content.subarray(0, 5).toString()).toBe("%PDF-");
+  }, 30_000);
+
   it("uses each company's preference and includes complete original and duplicate sets", async () => {
     mocks.getOrgSettings.mockImplementation(async (slug: string) => ({
       invoice_print_duplicate: slug === "two-copies",
