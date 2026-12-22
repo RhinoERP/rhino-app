@@ -25,6 +25,7 @@ const capture = {
   movement_id: "sale-1",
   lot_id: lot.id,
   organization_id: "org-1",
+  purchase_receipt_item_id: null,
   captured_at: "2026-12-21T12:00:00Z",
   receipt_unit_cost: null,
   receipt_currency: null,
@@ -52,7 +53,8 @@ describe("Kardex report from captured movements", () => {
       lots: [lot],
       captures: [capture],
       movements: [movement],
-      costs: new Map(),
+      openingCosts: new Map(),
+      receiptCosts: new Map(),
       transferItems: [],
     };
     const result = calculateReport(input);
@@ -75,39 +77,166 @@ describe("Kardex report from captured movements", () => {
     expect(ranged.totals.valueOut).toBe(100);
   });
 
-  it("recalculates prior sales from the confirmed lot invoice", () => {
+  it("applies a confirmed invoice to its receipt, not the opening or other entries", () => {
+    const receiptCapture = {
+      ...capture,
+      movement_id: "receipt-1",
+      purchase_receipt_item_id: "receipt-item-1",
+      captured_at: "2026-12-20T13:00:00Z",
+    } as Capture;
+    const receiptMovement = {
+      ...movement,
+      id: "receipt-1",
+      previous_stock: 10,
+      new_stock: 20,
+      unit_quantity: 0,
+      source: "PURCHASE",
+      type: "INBOUND",
+      purchase_receipt_id: "receipt-header-1",
+    } as Movement;
     const common = {
       productId: "product-1",
       method: "LOTE" as const,
       openings: [opening],
       lots: [lot],
-      captures: [capture],
-      movements: [movement],
+      captures: [receiptCapture, capture],
+      movements: [
+        receiptMovement,
+        { ...movement, previous_stock: 20, new_stock: 10 } as Movement,
+      ],
       transferItems: [],
     };
-    const costs = new Map([
+    const receiptCosts = new Map([
       [
-        lot.id,
+        "receipt-item-1",
         {
-          lotId: lot.id,
+          receiptItemId: "receipt-item-1",
+          purchaseOrderId: "purchase-1",
+          receiptId: "receipt-1",
+          purchaseLabel: "Compra 1",
+          receivedQuantity: 10,
           unitCost: 60,
-          source: "CONSOLIDADO" as const,
+          source: "FACTURA" as const,
           reconciled: true,
           estimated: false,
           snapshotId: null,
-          purchaseOrderId: "purchase-1",
           confirmedAt: at,
         },
       ],
     ]);
-    expect(calculateReport({ ...common, costs }).rows.at(-1)).toMatchObject({
-      valueOut: 120,
-      balanceValue: 480,
+    const rows = calculateReport({
+      ...common,
+      openingCosts: new Map(),
+      receiptCosts,
+    }).rows;
+    expect(rows[1]).toMatchObject({ valueIn: 600, balanceValue: 1100 });
+    expect(rows[2]).toMatchObject({ valueOut: 550, balanceValue: 550 });
+  });
+
+  it("keeps separate receipt costs in one lot and shares one item cost across variants", () => {
+    const emptyOpening = {
+      ...opening,
+      quantity: 0,
+      unit_quantity: 0,
+      list_unit_cost: null,
+    } as Opening;
+    const receiptEvent = (
+      id: string,
+      itemId: string,
+      lotId: string,
+      previous: number
+    ) => ({
+      capture: {
+        ...capture,
+        movement_id: id,
+        lot_id: lotId,
+        purchase_receipt_item_id: itemId,
+        captured_at: `2026-12-21T${String(12 + previous / 10).padStart(2, "0")}:00:00Z`,
+      } as Capture,
+      movement: {
+        ...movement,
+        id,
+        lot_id: lotId,
+        previous_stock: previous,
+        new_stock: previous + 10,
+        unit_quantity: 0,
+        source: "PURCHASE",
+        type: "INBOUND",
+        purchase_receipt_id: "receipt-header",
+      } as Movement,
     });
+    const first = receiptEvent("receipt-one", "item-one", lot.id, 0);
+    const secondLot = {
+      ...lot,
+      id: "lot-variant-b",
+      product_variant_id: "variant-b",
+    } as Lot;
+    const sharedVariant = receiptEvent(
+      "receipt-variant",
+      "item-one",
+      secondLot.id,
+      0
+    );
+    const second = receiptEvent("receipt-two", "item-two", lot.id, 10);
+    const receiptCosts = new Map([
+      [
+        "item-one",
+        {
+          receiptItemId: "item-one",
+          purchaseOrderId: "purchase-one",
+          receiptId: "receipt-one",
+          purchaseLabel: "Compra 1",
+          receivedQuantity: 10,
+          unitCost: 60,
+          source: "FACTURA" as const,
+          reconciled: true,
+          estimated: false,
+          snapshotId: null,
+          confirmedAt: at,
+        },
+      ],
+      [
+        "item-two",
+        {
+          receiptItemId: "item-two",
+          purchaseOrderId: "purchase-two",
+          receiptId: "receipt-two",
+          purchaseLabel: "Compra 2",
+          receivedQuantity: 10,
+          unitCost: 80,
+          source: "FACTURA" as const,
+          reconciled: true,
+          estimated: false,
+          snapshotId: null,
+          confirmedAt: at,
+        },
+      ],
+    ]);
+    const result = calculateReport({
+      productId: "product-1",
+      method: "LOTE",
+      openings: [
+        emptyOpening,
+        {
+          ...emptyOpening,
+          id: "lot-variant-b",
+          lot_id: secondLot.id,
+          product_variant_id: "variant-b",
+        } as Opening,
+      ],
+      lots: [lot, secondLot],
+      captures: [first.capture, sharedVariant.capture, second.capture],
+      movements: [first.movement, sharedVariant.movement, second.movement],
+      openingCosts: new Map(),
+      receiptCosts,
+      transferItems: [],
+    });
+    expect(result.rows.map((row) => row.valueIn)).toEqual([600, 600, 800]);
+    expect(result.final.value).toBe(2000);
   });
 
   it("does not label a confirmed but unconvertible invoice as a priced entry", () => {
-    const costs = new Map([
+    const openingCosts = new Map([
       [
         lot.id,
         {
@@ -130,7 +259,8 @@ describe("Kardex report from captured movements", () => {
       captures: [capture],
       movements: [movement],
       transferItems: [],
-      costs,
+      openingCosts,
+      receiptCosts: new Map(),
     };
     expect(ledgerEvents(input).openings[0].unitCost).toBeNull();
     expect(calculateReport(input).final.value).toBeNull();
@@ -145,7 +275,8 @@ describe("Kardex report from captured movements", () => {
         lots: [lot],
         captures: [capture],
         movements: [movement],
-        costs: new Map(),
+        openingCosts: new Map(),
+        receiptCosts: new Map(),
         transferItems: [],
       }).rows,
       from: "2026-12-21",

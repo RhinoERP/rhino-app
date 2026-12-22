@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { KardexView } from "@/components/stock/kardex-view";
+import { KARDEX_READ_PERMISSIONS } from "@/modules/inventory/kardex/kardex-permissions";
 import { guardOrganizationPermissionAccess } from "@/modules/organizations/service/module-access.service";
 import { getOrgSettings } from "@/modules/organizations/service/org-settings.service";
 
@@ -10,9 +11,7 @@ export default async function KardexPage({
 }) {
   const { orgSlug } = await params;
   await guardOrganizationPermissionAccess(orgSlug, [
-    "organization.admin",
-    "inventory.manage",
-    "columns.view_cost",
+    ...KARDEX_READ_PERMISSIONS,
   ]);
   const settings = await getOrgSettings(orgSlug);
   if (!settings.kardex_enabled) {

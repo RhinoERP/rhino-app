@@ -1,21 +1,15 @@
 import "server-only";
 
+import { loadKardexCosts } from "./kardex-costs.service";
 import {
   batchesPaged,
   findVisibleProduct,
   readLedger,
   requireEnabled,
   requireKardexAccess,
-  searchVisibleProducts,
 } from "./kardex-data.service";
-import { loadLotCosts } from "./kardex-pricing.service";
+import { canReconcileKardex } from "./kardex-permissions";
 import { calculateReport, rangeKardex } from "./kardex-report";
-
-export async function listKardexProducts(orgSlug: string, query: string) {
-  const context = await requireKardexAccess(orgSlug);
-  requireEnabled(context);
-  return searchVisibleProducts(context, query);
-}
 
 export async function getKardexReport(input: {
   orgSlug: string;
@@ -36,7 +30,7 @@ export async function getKardexReport(input: {
   }
   const product = await findVisibleProduct(context, input.productId);
   const ledger = await readLedger(context, input.productId);
-  const costs = await loadLotCosts(
+  const costs = await loadKardexCosts(
     context,
     ledger.lots,
     ledger.openings,
@@ -65,7 +59,7 @@ export async function getKardexReport(input: {
     productId: input.productId,
     method: context.settings.kardex_method,
     ...ledger,
-    costs,
+    ...costs,
     transferItems,
   });
   const incomplete = book.final.value === null;
@@ -89,37 +83,54 @@ export async function getKardexReport(input: {
       unit: product.unit_of_measure,
     },
     method: context.settings.kardex_method,
-    canReconcile: context.permissions.some((key) =>
-      [
-        "organization.admin",
-        "purchases.manage",
-        "purchases.manage.all",
-      ].includes(key)
-    ),
+    canReconcile: canReconcileKardex(context.permissions),
     warehouses: context.warehouses.map((warehouse) => ({
       id: warehouse.id,
       name: warehouse.name,
     })),
-    lots: ledger.lots.map((lot) => ({
-      id: lot.id,
-      name: lot.lot_number,
-      warehouseId: lot.warehouse_id,
-      warehouseName:
-        context.warehouses.find(
-          (warehouse) => warehouse.id === lot.warehouse_id
-        )?.name ?? "Depósito",
-      quantity: lot.quantity_available,
-      expirationDate: lot.expiration_date,
-      ...(costs.get(lot.id) ?? {
-        unitCost: null,
-        source: "SIN_COSTO" as const,
-        reconciled: false,
-        estimated: true,
-        snapshotId: null,
-        purchaseOrderId: null,
-        confirmedAt: null,
-      }),
-    })),
+    lots: ledger.lots.map((lot) => {
+      const opening = costs.openingCosts.get(lot.id);
+      const receiptItemIds = [
+        ...new Set(
+          ledger.captures
+            .filter(
+              (capture) =>
+                capture.lot_id === lot.id && capture.purchase_receipt_item_id
+            )
+            .flatMap((capture) =>
+              capture.purchase_receipt_item_id
+                ? [capture.purchase_receipt_item_id]
+                : []
+            )
+        ),
+      ];
+      return {
+        id: lot.id,
+        name: lot.lot_number,
+        warehouseId: lot.warehouse_id,
+        warehouseName:
+          context.warehouses.find(
+            (warehouse) => warehouse.id === lot.warehouse_id
+          )?.name ?? "Depósito",
+        quantity: lot.quantity_available,
+        expirationDate: lot.expiration_date,
+        openingQuantity:
+          ledger.openings.find((row) => row.lot_id === lot.id)?.quantity ?? 0,
+        openingCost: opening ?? {
+          lotId: lot.id,
+          unitCost: null,
+          source: "SIN_COSTO" as const,
+          reconciled: false,
+          estimated: true,
+          snapshotId: null,
+          purchaseOrderId: null,
+          confirmedAt: null,
+        },
+        receipts: receiptItemIds
+          .map((id) => costs.receiptCosts.get(id))
+          .filter((receipt) => receipt !== undefined),
+      };
+    }),
     ...ranged,
     incomplete,
     issues,

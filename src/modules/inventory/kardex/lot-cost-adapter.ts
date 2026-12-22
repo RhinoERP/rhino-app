@@ -1,32 +1,4 @@
-import {
-  type ConfirmedLotInvoice,
-  type CostEvidence,
-  type LotReceiptCost,
-  receivedLotCost,
-  resolveConfirmedLotCost,
-} from "./cost-source";
-
-/** Data already stored by the Consolidado, plus rates obtained from invoices. */
-export type StoredLotCost = {
-  snapshot: {
-    quantity: number;
-    receiptUnitCost: number;
-    receiptCurrency: string;
-    receivedAt: string;
-    /** A genuine captured list cost, not a reconstructed editable price. */
-    listAtEntry: CostEvidence | null;
-  } | null;
-  confirmation: {
-    netAmount: number;
-    vatAmount: number;
-    internalTaxAmount: number;
-    currency: string;
-    confirmedAt: string;
-  } | null;
-  invoiceRate: number | null;
-  receiptRate: number | null;
-  hasLinkedInvoice: boolean;
-};
+import type { CostEvidence } from "./cost-source";
 
 /** Existing list_reference JSON may not exist for backdated purchases. */
 export function capturedListCost(input: {
@@ -49,30 +21,4 @@ export function capturedListCost(input: {
     return null;
   }
   return { unitCost, currency: "ARS", capturedAt: input.capturedAt };
-}
-
-/** Re-evaluate after a confirmation/correction; never save a simulated price. */
-export function resolveStoredLotCost(input: StoredLotCost) {
-  const snapshot = input.snapshot;
-  const receipt: LotReceiptCost | null = snapshot
-    ? {
-        unitCost: snapshot.receiptUnitCost,
-        currency: snapshot.receiptCurrency,
-        exchangeRate: input.receiptRate,
-        receivedAt: snapshot.receivedAt,
-      }
-    : null;
-  const confirmation: ConfirmedLotInvoice | null =
-    input.confirmation && snapshot
-      ? {
-          ...input.confirmation,
-          receivedQuantity: snapshot.quantity,
-          exchangeRate: input.invoiceRate,
-        }
-      : null;
-  return resolveConfirmedLotCost(confirmation, {
-    purchase: receipt ? receivedLotCost(receipt) : null,
-    listAtEntry: snapshot?.listAtEntry ?? null,
-    hasLinkedInvoice: input.hasLinkedInvoice,
-  });
 }

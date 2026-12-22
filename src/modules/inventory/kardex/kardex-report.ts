@@ -1,3 +1,7 @@
+import type {
+  OpeningCostDetail,
+  ReceiptCostDetail,
+} from "./kardex-costs.service";
 import type { Capture, Lot, Movement, Opening } from "./kardex-data.service";
 import {
   buildKardex,
@@ -7,7 +11,6 @@ import {
   type KardexOpening,
   type KardexRow,
 } from "./kardex-engine";
-import type { LotCostDetail } from "./kardex-pricing.service";
 
 export type ReportInput = {
   productId: string;
@@ -16,7 +19,8 @@ export type ReportInput = {
   lots: Lot[];
   captures: Capture[];
   movements: Movement[];
-  costs: Map<string, LotCostDetail>;
+  openingCosts: Map<string, OpeningCostDetail>;
+  receiptCosts: Map<string, ReceiptCostDetail>;
   transferItems: Array<{
     id: string;
     transfer_id: string;
@@ -27,7 +31,7 @@ export type ReportInput = {
 
 function sourceForEntry(
   capture: Capture,
-  cost: LotCostDetail | undefined
+  cost: ReceiptCostDetail | undefined
 ): { unitCost: number | null; costSource: KardexCostSource } {
   if (cost?.confirmedAt) {
     return { unitCost: cost.unitCost, costSource: cost.source };
@@ -72,7 +76,7 @@ function movementType(movement: Movement): string {
 
 function openingCost(
   opening: Opening,
-  cost: LotCostDetail | undefined
+  cost: OpeningCostDetail | undefined
 ): {
   unitCost: number | null;
   costSource: KardexCostSource;
@@ -97,7 +101,7 @@ export function ledgerEvents(input: ReportInput) {
     transferKeys.set(`${item.transfer_id}:${item.destination_lot_id}`, item.id);
   }
   const openings: KardexOpening[] = input.openings.map((opening) => {
-    const cost = openingCost(opening, input.costs.get(opening.lot_id));
+    const cost = openingCost(opening, input.openingCosts.get(opening.lot_id));
     return {
       id: opening.lot_id,
       date: opening.captured_at,
@@ -116,7 +120,12 @@ export function ledgerEvents(input: ReportInput) {
     const delta = movement.new_stock - movement.previous_stock;
     const cost =
       capture && delta > 0
-        ? sourceForEntry(capture, input.costs.get(movement.lot_id))
+        ? sourceForEntry(
+            capture,
+            capture.purchase_receipt_item_id
+              ? input.receiptCosts.get(capture.purchase_receipt_item_id)
+              : undefined
+          )
         : { unitCost: null, costSource: "SIN_COSTO" as KardexCostSource };
     return {
       id: movement.id,

@@ -36,6 +36,10 @@ import {
 } from "@/components/ui/sidebar";
 import { getCollectionsSectionsAccess } from "@/modules/collections/utils/sections-access";
 import {
+  canReadKardex as hasKardexReadPermission,
+  KARDEX_READ_PERMISSIONS,
+} from "@/modules/inventory/kardex/kardex-permissions";
+import {
   MELI_PAYMENT_READ_PERMISSIONS,
   MELI_READ_PERMISSIONS,
 } from "@/modules/mercadolibre/permissions";
@@ -132,8 +136,9 @@ export function AppSidebar({
   const isAdmin = can("organization.admin");
   const canReadCosts =
     isAdmin || LOT_COST_READ_PERMISSIONS.some((permission) => can(permission));
-  const canReadKardex =
-    isAdmin || can("inventory.manage") || can("columns.view_cost");
+  const canReadKardex = hasKardexReadPermission(
+    KARDEX_READ_PERMISSIONS.filter((permission) => can(permission))
+  );
   const { data: settings } = useOrgSettings(
     orgSlug,
     canReadCosts || canReadKardex
@@ -467,14 +472,10 @@ export function AppSidebar({
         ...(settings?.kardex_enabled && canReadKardex
           ? [
               {
-                title: "Kardex valorizado",
+                title: "Kardex",
                 url: `/org/${orgSlug}/stock/kardex`,
                 icon: <ChartLineUpIcon weight="duotone" />,
-                requiredPermission: [
-                  "organization.admin",
-                  "inventory.manage",
-                  "columns.view_cost",
-                ],
+                requiredPermission: [...KARDEX_READ_PERMISSIONS],
               },
             ]
           : []),

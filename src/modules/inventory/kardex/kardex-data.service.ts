@@ -6,15 +6,15 @@ import { getAvailableWarehouses } from "@/modules/inventory/service/warehouse-st
 import { getOrgSettings } from "@/modules/organizations/service/org-settings.service";
 import { getOrganizationLayoutData } from "@/modules/organizations/service/organizations.service";
 import type { Database } from "@/types/supabase";
+import { canReadKardex } from "./kardex-permissions";
 
 type Table = Database["public"]["Tables"];
 export type Lot = Table["product_lots"]["Row"];
 export type Opening = Table["kardex_openings"]["Row"];
-export type Capture = Table["kardex_movement_costs"]["Row"];
+export type Capture = Table["kardex_movement_costs"]["Row"] & {
+  purchase_receipt_item_id?: string | null;
+};
 export type Movement = Table["stock_movements"]["Row"];
-export type ConsolidatedSnapshot = Table["lot_purchase_cost_snapshots"]["Row"];
-export type ConsolidatedInvoice = Table["lot_purchase_invoice_costs"]["Row"];
-export type KardexInvoice = Table["kardex_invoice_costs"]["Row"];
 
 export type KardexContext = Awaited<ReturnType<typeof requireKardexAccess>>;
 const PAGE = 800;
@@ -23,13 +23,7 @@ const CHUNK = 100;
 
 export async function requireKardexAccess(orgSlug: string) {
   const layout = await getOrganizationLayoutData(orgSlug);
-  if (
-    !layout?.permissions.some((key) =>
-      ["organization.admin", "inventory.manage", "columns.view_cost"].includes(
-        key
-      )
-    )
-  ) {
+  if (!(layout && canReadKardex(layout.permissions))) {
     throw new Error("No tenés permiso para ver costos de inventario");
   }
   const settings = await getOrgSettings(orgSlug);
@@ -234,6 +228,23 @@ export async function readLedger(context: KardexContext, productId: string) {
   );
   if (movements.length !== captures.length) {
     throw new Error("Historial incompleto: faltan movimientos de Kardex");
+  }
+  const captureByMovement = new Map(
+    captures.map((capture) => [capture.movement_id, capture])
+  );
+  const missingReceiptItems = movements.some((movement) => {
+    if (
+      !movement.purchase_receipt_id ||
+      movement.new_stock <= movement.previous_stock
+    ) {
+      return false;
+    }
+    return !captureByMovement.get(movement.id)?.purchase_receipt_item_id;
+  });
+  if (missingReceiptItems) {
+    throw new Error(
+      "Historial incompleto: un ingreso de compra no está vinculado a su renglón de recepción"
+    );
   }
   return { lots, openings, captures, movements };
 }

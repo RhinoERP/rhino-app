@@ -18,6 +18,7 @@ import {
   requireKardexAccess,
   searchVisibleProducts,
 } from "./kardex-data.service";
+import { canReconcileKardex } from "./kardex-permissions";
 
 const uuid = z.uuid();
 const method = z.enum(["LOTE", "PPP", "PEPS"]);
@@ -120,23 +121,23 @@ export async function setKardexMethodAction(
   }
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: branches between opening and receipt sources before loading their linked invoices.
 export async function getKardexInvoiceOptionsAction(
   orgSlug: string,
-  rawLotId: unknown
+  rawLotId: unknown,
+  rawSource: unknown
 ) {
   try {
     const lotId = uuid.parse(rawLotId);
+    const sourceInput = z
+      .discriminatedUnion("type", [
+        z.object({ type: z.literal("OPENING") }),
+        z.object({ type: z.literal("RECEIPT"), receiptItemId: uuid }),
+      ])
+      .parse(rawSource);
     const context = await requireKardexAccess(orgSlug);
     requireEnabled(context);
-    if (
-      !context.permissions.some((key) =>
-        [
-          "organization.admin",
-          "purchases.manage",
-          "purchases.manage.all",
-        ].includes(key)
-      )
-    ) {
+    if (!canReconcileKardex(context.permissions)) {
       throw new Error("Sin permiso para conciliar compras");
     }
     const { data: lot, error } = await context.db
@@ -153,19 +154,179 @@ export async function getKardexInvoiceOptionsAction(
       throw new Error("Lote no encontrado o depósito no autorizado");
     }
     await findVisibleProduct(context, lot.product_id);
-    const items = await pages("compras del producto", (from, to) =>
-      context.db
-        .from("purchase_order_items")
-        .select("purchase_order_id")
+    let purchaseOrderIds: string[] = [];
+    let receiptItemId: string | null = null;
+    let snapshotId: string | null = null;
+    let quantity = lot.quantity_available;
+    let confirmedAt: string | null = null;
+    let allocations: Array<{
+      invoiceId: string;
+      invoiceLine: string;
+      confirmedAt: string;
+    }> = [];
+    if (sourceInput.type === "RECEIPT") {
+      const captures = await pages("movimientos del lote", (from, to) =>
+        context.db
+          .from("kardex_movement_costs")
+          .select("*")
+          .eq("organization_id", context.orgId)
+          .eq("lot_id", lotId)
+          .order("movement_id")
+          .range(from, to)
+      );
+      if (
+        !captures.some(
+          (capture) =>
+            capture.purchase_receipt_item_id === sourceInput.receiptItemId
+        )
+      ) {
+        throw new Error("La recepción no pertenece al lote autorizado");
+      }
+      receiptItemId = sourceInput.receiptItemId;
+      const { data: receiptItem, error: receiptError } = await context.db
+        .from("purchase_receipt_items")
+        .select("id,purchase_order_id,quantity,unit_quantity")
         .eq("organization_id", context.orgId)
-        .eq("product_id", lot.product_id)
-        .order("id")
-        .range(from, to)
-    );
-    const purchaseIds = [
-      ...new Set(items.map((item) => item.purchase_order_id)),
-    ];
-    const orders = await batches(purchaseIds, "compras", (batch) =>
+        .eq("id", receiptItemId)
+        .maybeSingle();
+      if (receiptError || !receiptItem) {
+        throw new Error("Renglón de recepción no encontrado");
+      }
+      purchaseOrderIds = [receiptItem.purchase_order_id];
+      quantity =
+        receiptItem.unit_quantity > 0
+          ? receiptItem.unit_quantity
+          : receiptItem.quantity;
+      const { data: snapshot } = await context.db
+        .from("lot_purchase_cost_snapshots")
+        .select("id")
+        .eq("organization_id", context.orgId)
+        .eq("purchase_receipt_item_id", receiptItemId)
+        .maybeSingle();
+      snapshotId = snapshot?.id ?? null;
+      if (snapshotId) {
+        const { data } = await context.db
+          .from("lot_purchase_invoice_costs")
+          .select("supplier_invoice_id,invoice_line_reference,confirmed_at")
+          .eq("snapshot_id", snapshotId)
+          .maybeSingle();
+        if (data?.supplier_invoice_id) {
+          allocations = [
+            {
+              invoiceId: data.supplier_invoice_id,
+              invoiceLine: data.invoice_line_reference,
+              confirmedAt: data.confirmed_at,
+            },
+          ];
+        }
+      } else {
+        const { data } = await context.db
+          .from("kardex_receipt_invoice_costs" as never)
+          .select("supplier_invoice_id,invoice_line_reference,confirmed_at")
+          .eq("organization_id", context.orgId)
+          .eq("purchase_receipt_item_id", receiptItemId);
+        allocations = (
+          (data ?? []) as unknown as Array<{
+            supplier_invoice_id: string;
+            invoice_line_reference: string;
+            confirmed_at: string;
+          }>
+        ).map((row) => ({
+          invoiceId: row.supplier_invoice_id,
+          invoiceLine: row.invoice_line_reference,
+          confirmedAt: row.confirmed_at,
+        }));
+      }
+    } else {
+      const { data: opening, error: openingError } = await context.db
+        .from("kardex_openings")
+        .select("quantity")
+        .eq("organization_id", context.orgId)
+        .eq("lot_id", lotId)
+        .maybeSingle();
+      if (openingError || !opening) {
+        throw new Error("El lote no tiene saldo de apertura conciliable");
+      }
+      quantity = opening.quantity;
+      const { data: cost, error: costError } = await context.db
+        .from("kardex_invoice_costs")
+        .select("purchase_order_id,supplier_invoice_id,confirmed_at")
+        .eq("organization_id", context.orgId)
+        .eq("lot_id", lotId)
+        .maybeSingle();
+      if (costError) {
+        throw new Error(costError.message);
+      }
+      if (cost) {
+        purchaseOrderIds = [cost.purchase_order_id];
+        confirmedAt = cost.confirmed_at;
+        if (cost.supplier_invoice_id) {
+          allocations = [
+            {
+              invoiceId: cost.supplier_invoice_id,
+              invoiceLine: "",
+              confirmedAt: cost.confirmed_at,
+            },
+          ];
+        }
+      } else {
+        const items = await pages(
+          "compras del producto para apertura",
+          (from, to) =>
+            context.db
+              .from("purchase_order_items")
+              .select("purchase_order_id")
+              .eq("organization_id", context.orgId)
+              .eq("product_id", lot.product_id)
+              .order("id")
+              .range(from, to)
+        );
+        purchaseOrderIds = [
+          ...new Set(items.map((item) => item.purchase_order_id)),
+        ];
+      }
+      const { data: balance } = await context.db
+        .from("lot_purchase_cost_balances")
+        .select("snapshot_id")
+        .eq("lot_id", lotId)
+        .maybeSingle();
+      if (balance) {
+        const { data: snapshot } = await context.db
+          .from("lot_purchase_cost_snapshots")
+          .select("id,purchase_receipt_item_id")
+          .eq("organization_id", context.orgId)
+          .eq("id", balance.snapshot_id)
+          .maybeSingle();
+        snapshotId = snapshot?.id ?? null;
+        receiptItemId = snapshot?.purchase_receipt_item_id ?? null;
+        if (snapshotId) {
+          const { data: allocation } = await context.db
+            .from("lot_purchase_invoice_costs")
+            .select("supplier_invoice_id,invoice_line_reference,confirmed_at")
+            .eq("snapshot_id", snapshotId)
+            .maybeSingle();
+          if (allocation?.supplier_invoice_id) {
+            allocations = [
+              {
+                invoiceId: allocation.supplier_invoice_id,
+                invoiceLine: allocation.invoice_line_reference,
+                confirmedAt: allocation.confirmed_at,
+              },
+            ];
+          }
+        }
+        if (receiptItemId) {
+          const { data: item } = await context.db
+            .from("purchase_receipt_items")
+            .select("purchase_order_id")
+            .eq("organization_id", context.orgId)
+            .eq("id", receiptItemId)
+            .maybeSingle();
+          purchaseOrderIds = item ? [item.purchase_order_id] : purchaseOrderIds;
+        }
+      }
+    }
+    const orders = await batches(purchaseOrderIds, "compras", (batch) =>
       context.db
         .from("purchase_orders")
         .select("id,supplier_id,purchase_number,purchase_date")
@@ -175,33 +336,6 @@ export async function getKardexInvoiceOptionsAction(
     const recent = orders
       .sort((a, b) => b.purchase_date.localeCompare(a.purchase_date))
       .slice(0, 100);
-    const { data: balance } = await context.db
-      .from("lot_purchase_cost_balances")
-      .select("snapshot_id")
-      .eq("lot_id", lotId)
-      .maybeSingle();
-    if (balance) {
-      const { data: snapshot } = await context.db
-        .from("lot_purchase_cost_snapshots")
-        .select("purchase_receipt_item_id")
-        .eq("organization_id", context.orgId)
-        .eq("id", balance.snapshot_id)
-        .maybeSingle();
-      if (snapshot) {
-        const { data: receiptItem } = await context.db
-          .from("purchase_receipt_items")
-          .select("purchase_order_id")
-          .eq("organization_id", context.orgId)
-          .eq("id", snapshot.purchase_receipt_item_id)
-          .maybeSingle();
-        const original = orders.find(
-          (order) => order.id === receiptItem?.purchase_order_id
-        );
-        if (original && !recent.some((order) => order.id === original.id)) {
-          recent.unshift(original);
-        }
-      }
-    }
     const orderIds = recent.map((order) => order.id);
     const direct = await batches(orderIds, "facturas", (batch) =>
       context.db
@@ -241,17 +375,30 @@ export async function getKardexInvoiceOptionsAction(
       lot: {
         id: lot.id,
         name: lot.lot_number,
-        quantity: lot.quantity_available,
+        quantity,
+      },
+      source: {
+        type: sourceInput.type,
+        receiptItemId,
+        snapshotId,
+        confirmedAt,
+        allocations,
       },
       orders: recent.map((order) => ({
         id: order.id,
         label: `${order.purchase_number ?? "Compra"} · ${order.purchase_date}`,
         invoices: [
-          ...direct.filter((invoice) => invoice.purchase_order_id === order.id),
-          ...links
-            .filter((link) => link.purchase_order_id === order.id)
-            .map((link) => invoiceById.get(link.supplier_invoice_id))
-            .filter((invoice) => invoice !== undefined),
+          ...new Map(
+            [
+              ...direct.filter(
+                (invoice) => invoice.purchase_order_id === order.id
+              ),
+              ...links
+                .filter((link) => link.purchase_order_id === order.id)
+                .map((link) => invoiceById.get(link.supplier_invoice_id))
+                .filter((invoice) => invoice !== undefined),
+            ].map((invoice) => [invoice.id, invoice])
+          ).values(),
         ].map((invoice) => ({
           id: invoice.id,
           label: `${invoice.invoice_type} ${invoice.invoice_number} · ${invoice.invoice_date} (${invoice.currency})`,
@@ -263,6 +410,7 @@ export async function getKardexInvoiceOptionsAction(
   }
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: dispatches to source-specific RPCs after source and permission validation.
 export async function confirmKardexLotCostAction(
   orgSlug: string,
   input: unknown
@@ -271,9 +419,10 @@ export async function confirmKardexLotCostAction(
     const values = z
       .object({
         lotId: uuid,
-        purchaseOrderId: uuid,
+        sourceType: z.enum(["OPENING", "RECEIPT"]),
+        receiptItemId: uuid.nullable().default(null),
+        purchaseOrderId: uuid.nullable().default(null),
         invoiceId: uuid,
-        receivedQuantity: z.number().finite().positive(),
         net: amount,
         vat: amount,
         internalTax: amount,
@@ -287,15 +436,7 @@ export async function confirmKardexLotCostAction(
       .parse(input);
     const context = await requireKardexAccess(orgSlug);
     requireEnabled(context);
-    if (
-      !context.permissions.some((key) =>
-        [
-          "organization.admin",
-          "purchases.manage",
-          "purchases.manage.all",
-        ].includes(key)
-      )
-    ) {
+    if (!canReconcileKardex(context.permissions)) {
       throw new Error("Sin permiso para conciliar compras");
     }
     const { data: lot, error: lotError } = await context.db
@@ -312,43 +453,113 @@ export async function confirmKardexLotCostAction(
       throw new Error("Sin acceso al lote seleccionado");
     }
     await findVisibleProduct(context, lot.product_id);
-    const { data: balance, error: balanceError } = await context.db
-      .from("lot_purchase_cost_balances")
-      .select("snapshot_id")
-      .eq("lot_id", values.lotId)
-      .maybeSingle();
-    if (balanceError) {
-      throw new Error(balanceError.message);
-    }
-    if (balance && !values.invoiceLine) {
-      throw new Error(
-        "Indicá el renglón de la factura para este lote del Consolidado"
-      );
-    }
     const userDb = await createClient();
-    const { error } = balance
-      ? await userDb.rpc("confirm_lot_purchase_invoice_cost", {
-          p_snapshot_id: balance.snapshot_id,
-          p_supplier_invoice_id: values.invoiceId,
-          p_invoice_line_reference: values.invoiceLine,
-          p_net_amount: values.net,
-          p_vat_amount: values.vat,
-          p_internal_tax_amount: values.internalTax,
-          p_expected_confirmed_at: values.expectedConfirmedAt ?? undefined,
-          p_reason: values.correctionReason || undefined,
-        })
-      : await userDb.rpc("confirm_kardex_invoice_cost", {
-          p_org_id: context.orgId,
-          p_lot_id: values.lotId,
-          p_purchase_order_id: values.purchaseOrderId,
-          p_invoice_id: values.invoiceId,
-          p_quantity: values.receivedQuantity,
-          p_net: values.net,
-          p_vat: values.vat,
-          p_internal_tax: values.internalTax,
-          p_expected_at: values.expectedConfirmedAt ?? undefined,
-          p_reason: values.correctionReason || undefined,
-        });
+    let snapshotId: string | null = null;
+    let purchaseOrderId: string | null = values.purchaseOrderId;
+    let openingQuantity: number | null = null;
+    if (values.sourceType === "RECEIPT") {
+      if (!values.receiptItemId) {
+        throw new Error("Seleccioná el renglón de recepción");
+      }
+      const captures = await pages("movimientos del lote", (from, to) =>
+        context.db
+          .from("kardex_movement_costs")
+          .select("*")
+          .eq("organization_id", context.orgId)
+          .eq("lot_id", values.lotId)
+          .order("movement_id")
+          .range(from, to)
+      );
+      if (
+        !captures.some(
+          (capture) => capture.purchase_receipt_item_id === values.receiptItemId
+        )
+      ) {
+        throw new Error("La recepción no pertenece al lote autorizado");
+      }
+      const { data: item, error: itemError } = await context.db
+        .from("purchase_receipt_items")
+        .select("purchase_order_id")
+        .eq("organization_id", context.orgId)
+        .eq("id", values.receiptItemId)
+        .maybeSingle();
+      if (itemError || !item) {
+        throw new Error("Renglón de recepción no encontrado");
+      }
+      purchaseOrderId = item.purchase_order_id;
+      const { data: snapshot } = await context.db
+        .from("lot_purchase_cost_snapshots")
+        .select("id")
+        .eq("organization_id", context.orgId)
+        .eq("purchase_receipt_item_id", values.receiptItemId)
+        .maybeSingle();
+      snapshotId = snapshot?.id ?? null;
+    } else {
+      if (values.receiptItemId || !purchaseOrderId) {
+        throw new Error("La apertura requiere una compra vinculada");
+      }
+      const { data: opening } = await context.db
+        .from("kardex_openings")
+        .select("lot_id,quantity")
+        .eq("organization_id", context.orgId)
+        .eq("lot_id", values.lotId)
+        .maybeSingle();
+      if (!opening) {
+        throw new Error("El lote no tiene saldo de apertura");
+      }
+      openingQuantity = opening.quantity;
+      const { data: balance } = await context.db
+        .from("lot_purchase_cost_balances")
+        .select("snapshot_id")
+        .eq("lot_id", values.lotId)
+        .maybeSingle();
+      snapshotId = balance?.snapshot_id ?? null;
+    }
+    if (snapshotId && !values.invoiceLine) {
+      throw new Error("Indicá el renglón de la factura de Consolidado");
+    }
+    const rpc = userDb.rpc as unknown as (
+      name: string,
+      args: Record<string, unknown>
+    ) => PromiseLike<{ error: { message: string } | null }>;
+    let error: { message: string } | null;
+    if (snapshotId) {
+      ({ error } = await rpc("confirm_lot_purchase_invoice_cost", {
+        p_snapshot_id: snapshotId,
+        p_supplier_invoice_id: values.invoiceId,
+        p_invoice_line_reference: values.invoiceLine,
+        p_net_amount: values.net,
+        p_vat_amount: values.vat,
+        p_internal_tax_amount: values.internalTax,
+        p_expected_confirmed_at: values.expectedConfirmedAt ?? undefined,
+        p_reason: values.correctionReason || undefined,
+      }));
+    } else if (values.sourceType === "RECEIPT") {
+      ({ error } = await rpc("confirm_kardex_receipt_invoice_cost", {
+        p_org_id: context.orgId,
+        p_receipt_item_id: values.receiptItemId,
+        p_invoice_id: values.invoiceId,
+        p_invoice_line_reference: values.invoiceLine,
+        p_net: values.net,
+        p_vat: values.vat,
+        p_internal_tax: values.internalTax,
+        p_expected_at: values.expectedConfirmedAt ?? undefined,
+        p_reason: values.correctionReason || undefined,
+      }));
+    } else {
+      ({ error } = await rpc("confirm_kardex_opening_invoice_cost", {
+        p_org_id: context.orgId,
+        p_lot_id: values.lotId,
+        p_purchase_order_id: purchaseOrderId,
+        p_invoice_id: values.invoiceId,
+        p_quantity: openingQuantity,
+        p_net: values.net,
+        p_vat: values.vat,
+        p_internal_tax: values.internalTax,
+        p_expected_at: values.expectedConfirmedAt ?? undefined,
+        p_reason: values.correctionReason || undefined,
+      }));
+    }
     if (error) {
       throw new Error(error.message);
     }

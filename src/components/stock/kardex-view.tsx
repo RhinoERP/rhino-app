@@ -1,16 +1,35 @@
 "use client";
 
+import { CaretUpDownIcon } from "@phosphor-icons/react";
+import { Check } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import { Input } from "@/components/ui/input";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
 import {
   getKardexAction,
   searchKardexProductsAction,
 } from "@/modules/inventory/kardex/kardex.actions";
 import type { getKardexReport } from "@/modules/inventory/kardex/kardex.service";
-import { KardexInvoiceDialog } from "./kardex-invoice-dialog";
+import {
+  type KardexCostSourceSelection,
+  KardexInvoiceDialog,
+} from "./kardex-invoice-dialog";
 
 type Report = Awaited<ReturnType<typeof getKardexReport>>;
 type ProductOption = { id: string; name: string; sku: string | null };
@@ -26,10 +45,22 @@ const formatQuantity = (value: number) =>
   new Intl.NumberFormat("es-AR", { maximumFractionDigits: 6 }).format(value);
 const month = new Date().toISOString().slice(0, 7);
 
+async function fetchKardexProductOptions(
+  orgSlug: string,
+  search: string
+): Promise<ProductOption[]> {
+  const result = await searchKardexProductsAction(orgSlug, search);
+  if (!result.success) {
+    throw new Error(result.error);
+  }
+  return result.products;
+}
+
 export function KardexView({ orgSlug }: { orgSlug: string }) {
   const requestSequence = useRef(0);
-  const [search, setSearch] = useState("");
-  const [products, setProducts] = useState<ProductOption[]>([]);
+  const [selectedProduct, setSelectedProduct] = useState<ProductOption | null>(
+    null
+  );
   const [productId, setProductId] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
   const [from, setFrom] = useState(`${month}-01`);
@@ -37,28 +68,10 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<Report | null>(null);
-  const [selectedLot, setSelectedLot] = useState<Report["lots"][number] | null>(
-    null
-  );
-
-  useEffect(() => {
-    let active = true;
-    const timer = setTimeout(async () => {
-      const result = await searchKardexProductsAction(orgSlug, search);
-      if (!active) {
-        return;
-      }
-      if (result.success) {
-        setProducts(result.products);
-      } else {
-        toast.error(result.error);
-      }
-    }, 250);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [orgSlug, search]);
+  const [selectedCost, setSelectedCost] = useState<{
+    lot: Report["lots"][number];
+    source: KardexCostSourceSelection;
+  } | null>(null);
 
   const load = useCallback(async () => {
     if (!productId) {
@@ -94,45 +107,34 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
   return (
     <div className="space-y-5 p-4 md:p-6">
       <div>
-        <h1 className="font-heading text-2xl">Kardex valorizado</h1>
+        <h1 className="font-heading text-2xl">Kardex</h1>
         <p className="text-muted-foreground text-sm">
           Movimientos posteriores a la apertura, por producto y depósitos
           accesibles.
         </p>
       </div>
       <div className="grid gap-3 rounded-lg border p-4 md:grid-cols-4">
-        <label className="space-y-1 text-sm" htmlFor="kardex-product-search">
-          Buscar producto
-          <Input
-            id="kardex-product-search"
-            onChange={(event) => setSearch(event.target.value)}
-            value={search}
-          />
-        </label>
-        <label className="space-y-1 text-sm">
-          Producto
-          <select
-            className="h-10 w-full rounded-md border bg-background px-2"
-            onChange={(event) => {
-              setProductId(event.target.value);
-              setWarehouseId("");
-              setReport(null);
-              setPage(1);
-            }}
-            value={productId}
-          >
-            <option value="">Elegí un producto</option>
-            {products.map((product) => (
-              <option key={product.id} value={product.id}>
-                {product.name} · {product.sku}
-              </option>
-            ))}
-            {report &&
-            !products.some((item) => item.id === report.product.id) ? (
-              <option value={report.product.id}>{report.product.name}</option>
-            ) : null}
-          </select>
-        </label>
+        <ProductPicker
+          fallbackProduct={
+            report?.product.id === productId
+              ? {
+                  id: report.product.id,
+                  name: report.product.name,
+                  sku: report.product.sku,
+                }
+              : null
+          }
+          onSelect={(product) => {
+            setProductId(product.id);
+            setSelectedProduct(product);
+            setWarehouseId("");
+            setReport(null);
+            setPage(1);
+          }}
+          orgSlug={orgSlug}
+          productId={productId}
+          selectedProduct={selectedProduct}
+        />
         <label className="space-y-1 text-sm" htmlFor="kardex-from-date">
           Desde
           <Input
@@ -263,10 +265,11 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
             </Button>
           </div>
           <section className="space-y-2">
-            <h2 className="font-semibold">Costos por lote</h2>
+            <h2 className="font-semibold">Costos de apertura y recepción</h2>
             <p className="text-muted-foreground text-sm">
-              Los lotes sin costo confirmado siguen sin conciliar. Si la factura
-              todavía no está registrada, cargala primero en{" "}
+              Cada renglón recibido conserva su costo; el saldo de apertura se
+              concilia manualmente. Si la factura todavía no está registrada,
+              cargala primero en{" "}
               <Link
                 className="underline"
                 href={`/org/${orgSlug}/compras/facturas-proveedor`}
@@ -281,29 +284,58 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
                   (lot) => !warehouseId || lot.warehouseId === warehouseId
                 )
                 .map((lot) => (
-                  <div
-                    className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm"
-                    key={lot.id}
-                  >
-                    <div>
+                  <div className="space-y-3 p-3 text-sm" key={lot.id}>
+                    <p className="font-medium">
                       {lot.name} · {lot.warehouseName} ·{" "}
                       {formatQuantity(lot.quantity)} {report.product.unit}
-                      <span className="block text-muted-foreground">
-                        {lot.reconciled ? "Conciliado" : "Sin conciliar"} ·{" "}
-                        {lot.source} · {formatAmount(lot.unitCost)}
-                      </span>
-                    </div>
-                    {report.canReconcile ? (
-                      <Button
-                        onClick={() => setSelectedLot(lot)}
-                        size="sm"
-                        variant="outline"
-                      >
-                        {lot.reconciled
-                          ? "Corregir factura"
-                          : "Conciliar factura"}
-                      </Button>
+                    </p>
+                    {lot.openingQuantity > 0 ? (
+                      <KardexCostEntry
+                        canReconcile={report.canReconcile}
+                        label={`Apertura · ${formatQuantity(lot.openingQuantity)} ${report.product.unit}`}
+                        onReconcile={() =>
+                          setSelectedCost({
+                            lot,
+                            source: {
+                              type: "OPENING",
+                              receiptItemId: null,
+                              quantity: lot.openingQuantity,
+                              purchaseOrderId: lot.openingCost.purchaseOrderId,
+                              snapshotId: lot.openingCost.snapshotId,
+                              confirmedAt: lot.openingCost.confirmedAt,
+                              allocations: [],
+                            },
+                          })
+                        }
+                        reconciled={lot.openingCost.reconciled}
+                        source={lot.openingCost.source}
+                        unitCost={lot.openingCost.unitCost}
+                      />
                     ) : null}
+                    {lot.receipts.map((receipt) => (
+                      <KardexCostEntry
+                        canReconcile={report.canReconcile}
+                        key={receipt.receiptItemId}
+                        label={`Recepción ${receipt.purchaseLabel} · ${formatQuantity(receipt.receivedQuantity)} ${report.product.unit}`}
+                        onReconcile={() =>
+                          setSelectedCost({
+                            lot,
+                            source: {
+                              type: "RECEIPT",
+                              receiptItemId: receipt.receiptItemId,
+                              quantity: receipt.receivedQuantity,
+                              purchaseOrderId: receipt.purchaseOrderId,
+                              snapshotId: receipt.snapshotId,
+                              confirmedAt: receipt.confirmedAt,
+                              allocations: [],
+                            },
+                          })
+                        }
+                        reconciled={receipt.reconciled}
+                        source={receipt.source}
+                        unitCost={receipt.unitCost}
+                      />
+                    ))}
                   </div>
                 ))}
             </div>
@@ -316,16 +348,188 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
             : "Elegí un producto para consultar sus movimientos."}
         </p>
       )}
-      {selectedLot ? (
+      {selectedCost ? (
         <KardexInvoiceDialog
-          lot={selectedLot}
-          onClose={() => setSelectedLot(null)}
+          lot={{
+            id: selectedCost.lot.id,
+            name: selectedCost.lot.name,
+            quantity: selectedCost.source.quantity,
+          }}
+          onClose={() => setSelectedCost(null)}
           onSaved={() => {
-            setSelectedLot(null);
+            setSelectedCost(null);
             load();
           }}
           orgSlug={orgSlug}
+          source={selectedCost.source}
         />
+      ) : null}
+    </div>
+  );
+}
+
+function ProductPicker({
+  orgSlug,
+  productId,
+  selectedProduct,
+  fallbackProduct,
+  onSelect,
+}: {
+  orgSlug: string;
+  productId: string;
+  selectedProduct: ProductOption | null;
+  fallbackProduct: ProductOption | null;
+  onSelect: (product: ProductOption) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [products, setProducts] = useState<ProductOption[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setSearching(false);
+      return;
+    }
+    let active = true;
+    setSearching(true);
+    setProducts([]);
+    const timer = setTimeout(() => {
+      const request = fetchKardexProductOptions(orgSlug, search);
+      request
+        .then((options) => {
+          if (active) {
+            setProducts(options);
+          }
+        })
+        .catch((error: unknown) => {
+          if (active) {
+            toast.error(
+              error instanceof Error
+                ? error.message
+                : "No se pudo buscar el producto"
+            );
+          }
+        })
+        .finally(() => {
+          if (active) {
+            setSearching(false);
+          }
+        });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [open, orgSlug, search]);
+
+  const currentProduct = selectedProduct ?? fallbackProduct;
+  const triggerLabel = currentProduct
+    ? [currentProduct.name, currentProduct.sku].filter(Boolean).join(" · ")
+    : "Buscar producto por nombre o SKU…";
+  let commandContent = (
+    <CommandEmpty>No se encontraron productos.</CommandEmpty>
+  );
+  if (searching) {
+    commandContent = <CommandEmpty>Buscando productos…</CommandEmpty>;
+  } else if (products.length > 0) {
+    commandContent = (
+      <CommandGroup>
+        {products.map((product) => (
+          <CommandItem
+            key={product.id}
+            keywords={[product.name, product.sku ?? ""]}
+            onSelect={() => {
+              onSelect(product);
+              setSearch("");
+              setOpen(false);
+            }}
+            value={product.id}
+          >
+            <Check
+              className={cn(
+                "size-4 shrink-0",
+                productId === product.id ? "opacity-100" : "opacity-0"
+              )}
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-medium">{product.name}</span>
+              {product.sku ? (
+                <span className="block truncate text-muted-foreground text-xs">
+                  SKU {product.sku}
+                </span>
+              ) : null}
+            </span>
+          </CommandItem>
+        ))}
+      </CommandGroup>
+    );
+  }
+
+  return (
+    <div className="space-y-1 text-sm">
+      <label className="font-medium" htmlFor="kardex-product-picker">
+        Producto
+      </label>
+      <Popover onOpenChange={setOpen} open={open}>
+        <PopoverTrigger asChild>
+          <Button
+            aria-expanded={open}
+            className="w-full justify-between"
+            id="kardex-product-picker"
+            role="combobox"
+            variant="outline"
+          >
+            <span className="truncate">{triggerLabel}</span>
+            <CaretUpDownIcon className="ml-2 size-4 shrink-0 opacity-50" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          className="w-(--radix-popover-trigger-width) p-0"
+        >
+          <Command shouldFilter={false}>
+            <CommandInput
+              onValueChange={setSearch}
+              placeholder="Buscar producto por nombre o SKU…"
+              value={search}
+            />
+            <CommandList>{commandContent}</CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+}
+
+function KardexCostEntry({
+  canReconcile,
+  label,
+  onReconcile,
+  source,
+  unitCost,
+  reconciled,
+}: {
+  canReconcile: boolean;
+  label: string;
+  onReconcile: () => void;
+  source: string;
+  unitCost: number | null;
+  reconciled: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+      <div>
+        {label}
+        <span className="block text-muted-foreground">
+          {reconciled ? "Conciliado" : "Sin conciliar"} · {source} ·{" "}
+          {formatAmount(unitCost)}
+        </span>
+      </div>
+      {canReconcile ? (
+        <Button onClick={onReconcile} size="sm" variant="outline">
+          {reconciled ? "Corregir factura" : "Conciliar factura"}
+        </Button>
       ) : null}
     </div>
   );

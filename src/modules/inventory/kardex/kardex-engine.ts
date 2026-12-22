@@ -2,6 +2,7 @@ export type KardexMethod = "LOTE" | "PPP" | "PEPS";
 
 export type KardexCostSource =
   | "CONSOLIDADO"
+  | "FACTURA"
   | "COMPRA"
   | "LISTA"
   | "APERTURA"
