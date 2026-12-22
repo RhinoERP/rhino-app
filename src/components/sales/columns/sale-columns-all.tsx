@@ -15,6 +15,7 @@ import {
   MapPin,
   Package,
   Receipt,
+  Scale,
   Truck,
   User,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
 import { INVOICE_TYPE_LABELS } from "@/modules/sales/invoice-type-utils";
 import type { SalesOrderWithCustomer } from "@/modules/sales/service/sales.service";
 import type { InvoiceType, SalesOrderStatus } from "@/modules/sales/types";
+import { getSaleKilograms } from "@/modules/sales/utils/sale-kilograms";
 import { CommercialReviewBadge } from "../shared/commercial-review-badge";
 import { getSaleSupplierDisplayName } from "../shared/sales-filter-options";
 import { createSalesActionsColumn } from "./sale-columns-shared";
@@ -563,6 +565,37 @@ export function createSalesColumns({
             return filterValues.includes(row.getValue(id));
           }
         : undefined,
+    },
+    {
+      id: "total_kilograms",
+      accessorFn: (row) => getSaleKilograms(row.items),
+      header: ({ column }) => (
+        <DataTableColumnHeader
+          className="ml-auto justify-end"
+          column={column}
+          label="Kilos"
+        />
+      ),
+      cell: ({ row }) => {
+        const kilograms = row.getValue<number | null>("total_kilograms");
+        return (
+          <div className="text-right text-sm">
+            {kilograms === null
+              ? "—"
+              : new Intl.NumberFormat("es-AR", {
+                  maximumFractionDigits: 2,
+                }).format(kilograms)}
+          </div>
+        );
+      },
+      meta: {
+        label: "Kilos",
+        variant: "text",
+        icon: Scale,
+      },
+      enableColumnFilter: false,
+      enableSorting: false,
+      enableHiding: true,
     },
     {
       id: "total_amount",

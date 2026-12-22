@@ -10,7 +10,9 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
 import type { SalesOrderWithCustomer } from "@/modules/sales/service/sales.service";
+import { SaleNextStepsDialog } from "../shared/sale-next-steps-dialog";
 import { BulkCancelDialog } from "./bulk-cancel-dialog";
 import { BulkConfirmDialog } from "./bulk-confirm-dialog";
 import { BulkDeliverDialog } from "./bulk-deliver-dialog";
@@ -68,11 +70,17 @@ export function BulkActionBar({
   onClearSelection,
 }: BulkActionBarProps) {
   const [activeDialog, setActiveDialog] = useState<BulkAction | null>(null);
+  const [nextStep, setNextStep] = useState<"dispatch" | "deliver" | null>(null);
+  const [advancedSales, setAdvancedSales] = useState<SalesOrderWithCustomer[]>(
+    []
+  );
+  const { data: orgSettings } = useOrgSettings(orgSlug);
 
   const count = selectedSales.length;
 
   const handleSuccess = () => {
     setActiveDialog(null);
+    setAdvancedSales([]);
     onClearSelection();
   };
 
@@ -122,7 +130,11 @@ export function BulkActionBar({
 
       <BulkConfirmDialog
         onOpenChange={(v) => !v && setActiveDialog(null)}
-        onSuccess={handleSuccess}
+        onSuccess={(sales) => {
+          onClearSelection();
+          setAdvancedSales(sales);
+          setNextStep("dispatch");
+        }}
         open={activeDialog === "confirm"}
         orgSlug={orgSlug}
         selectedSales={selectedSales}
@@ -130,10 +142,14 @@ export function BulkActionBar({
 
       <BulkDispatchDialog
         onOpenChange={(v) => !v && setActiveDialog(null)}
-        onSuccess={handleSuccess}
+        onSuccess={(sales) => {
+          onClearSelection();
+          setAdvancedSales(sales);
+          setNextStep("deliver");
+        }}
         open={activeDialog === "dispatch"}
         orgSlug={orgSlug}
-        selectedSales={selectedSales}
+        selectedSales={advancedSales.length ? advancedSales : selectedSales}
       />
 
       <BulkDeliverDialog
@@ -141,7 +157,27 @@ export function BulkActionBar({
         onSuccess={handleSuccess}
         open={activeDialog === "deliver"}
         orgSlug={orgSlug}
-        selectedSales={selectedSales}
+        selectedSales={advancedSales.length ? advancedSales : selectedSales}
+      />
+      <SaleNextStepsDialog
+        canAdvance={
+          nextStep === "deliver" ||
+          (!orgSettings?.remittance_fiscal_enabled &&
+            (!orgSettings?.commercial_sale_review_enabled ||
+              advancedSales.every((sale) =>
+                Boolean(sale.commercial_approved_at)
+              )))
+        }
+        onAdvance={() => {
+          const step = nextStep;
+          setNextStep(null);
+          setActiveDialog(step);
+        }}
+        onClose={() => {
+          setNextStep(null);
+          setAdvancedSales([]);
+        }}
+        step={nextStep}
       />
 
       <BulkInvoiceDialog

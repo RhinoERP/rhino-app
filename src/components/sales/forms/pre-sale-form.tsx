@@ -1596,14 +1596,17 @@ export function PreSaleForm({
           : undefined,
       };
 
-      await createPreSale.mutateAsync(payload);
+      const result = await createPreSale.mutateAsync(payload);
+      if (!result.salesOrderId) {
+        throw new Error("No se pudo abrir la preventa creada");
+      }
 
       setSuccessMessage("Preventa creada correctamente");
       setItems([]);
       setCollapsedItemIds(new Set());
       setIsVatExempt(false);
       setObservations("");
-      router.push(`/org/${orgSlug}/ventas`);
+      router.push(`/org/${orgSlug}/ventas/${result.salesOrderId}`);
     } catch (mutationError) {
       setError(
         mutationError instanceof Error

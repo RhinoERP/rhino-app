@@ -19,6 +19,7 @@ import {
 import { downloadXlsx, formatCellValue } from "@/lib/download-utils";
 import { getCustomersExportAction } from "@/modules/customers/actions/get-customers-export.action";
 import type { Customer } from "@/modules/customers/types";
+import { requiredCustomerExportColumns } from "./customer-export-columns";
 
 type ClientesExportButtonProps = {
   orgSlug: string;
@@ -58,45 +59,40 @@ export function ClientesExportButton({
         .getVisibleLeafColumns()
         .filter((col) => col.id !== "actions" && col.id !== "select");
 
-      const headers = visibleColumns.map(
-        (col) => col.columnDef.meta?.label ?? col.id
+      const additionalColumns = requiredCustomerExportColumns.filter(
+        (required) =>
+          !visibleColumns.some((column) => column.id === required.id)
       );
-
-      if (mode === "visible") {
-        const rows = table
-          .getSortedRowModel()
-          .rows.map((r) =>
-            visibleColumns.map((col) => formatCellValue(r.getValue(col.id)))
-          );
-        await downloadXlsx({
-          headers,
-          rows,
-          format,
-          filename: "clientes",
-          sheetName: "Clientes",
-        });
-      } else {
-        const data = await getCustomersExportAction(orgSlug);
-        const rows = data.map((row) =>
-          visibleColumns.map((col) =>
-            getRowValue(
-              row as unknown as Record<string, unknown>,
-              col.columnDef as {
-                id: string;
-                accessorKey?: string;
-                accessorFn?: (r: Record<string, unknown>) => unknown;
-              }
-            )
-          )
-        );
-        await downloadXlsx({
-          headers,
-          rows,
-          format,
-          filename: "clientes",
-          sheetName: "Clientes",
-        });
-      }
+      const headers = [
+        ...visibleColumns.map((col) => col.columnDef.meta?.label ?? col.id),
+        ...additionalColumns.map((column) => column.label),
+      ];
+      const data =
+        mode === "visible"
+          ? table.getSortedRowModel().rows.map((row) => row.original)
+          : await getCustomersExportAction(orgSlug);
+      const rows = data.map((row) => [
+        ...visibleColumns.map((col) =>
+          col.id === "name"
+            ? formatCellValue(row.fantasy_name || row.business_name)
+            : getRowValue(
+                row as unknown as Record<string, unknown>,
+                col.columnDef as {
+                  id: string;
+                  accessorKey?: string;
+                  accessorFn?: (r: Record<string, unknown>) => unknown;
+                }
+              )
+        ),
+        ...additionalColumns.map((column) => column.value(row)),
+      ]);
+      await downloadXlsx({
+        headers,
+        rows,
+        format,
+        filename: "clientes",
+        sheetName: "Clientes",
+      });
     } catch (error) {
       toast.error(
         "Error al exportar: " +

@@ -33,6 +33,7 @@ import { RemittanceMaskPrintModal } from "@/components/sales/remittance-mask-pri
 import { RemittancePreviewButton } from "@/components/sales/remittance-preview-button";
 import { RemittancePreviewModal } from "@/components/sales/remittance-preview-modal";
 import { CommercialReviewBadge } from "@/components/sales/shared/commercial-review-badge";
+import { SaleNextStepsDialog } from "@/components/sales/shared/sale-next-steps-dialog";
 import { ItemExtrasList } from "@/components/shared/item-extras-list";
 import { OperationalWarehouseField } from "@/components/stock/operational-warehouse-field";
 import { Badge } from "@/components/ui/badge";
@@ -896,6 +897,7 @@ export function SaleDetail({
   canReadAllCollections = false,
 }: SaleDetailProps) {
   const router = useRouter();
+  const [nextStep, setNextStep] = useState<"dispatch" | "deliver" | null>(null);
   const [accountingPayload, setAccountingPayload] =
     useState<EventoFacturaVenta | null>(null);
   const { confirmSale } = useConfirmSaleMutation();
@@ -2018,7 +2020,8 @@ export function SaleDetail({
       );
 
       setSuccessMessage("Venta confirmada correctamente.");
-      router.push(`/org/${orgSlug}/ventas?estado=CONFIRMED`);
+      setNextStep("dispatch");
+      router.refresh();
     } catch (mutationError) {
       setError(
         mutationError instanceof Error
@@ -2070,7 +2073,8 @@ export function SaleDetail({
         await confirmSale.mutateAsync(buildFiscalSaleMutationPayload());
 
         setSuccessMessage("Venta confirmada correctamente.");
-        router.push(`/org/${orgSlug}/ventas?estado=CONFIRMED`);
+        setNextStep("dispatch");
+        router.refresh();
       } catch (mutationError) {
         setError(
           mutationError instanceof Error
@@ -2135,7 +2139,8 @@ export function SaleDetail({
             buildFiscalSaleMutationPayload(informalEntryId)
           );
           setSuccessMessage("Venta confirmada correctamente.");
-          router.push(`/org/${orgSlug}/ventas?estado=CONFIRMED`);
+          setNextStep("dispatch");
+          router.refresh();
           return;
         }
       } catch (autoError) {
@@ -2209,7 +2214,8 @@ export function SaleDetail({
       });
       setIsDispatchDialogOpen(false);
       setSuccessMessage("Venta despachada correctamente.");
-      router.push(`/org/${orgSlug}/ventas?estado=DISPATCH`);
+      setNextStep("deliver");
+      router.refresh();
     } catch (mutationError) {
       setError(
         mutationError instanceof Error
@@ -2260,7 +2266,7 @@ export function SaleDetail({
         saleId: sale.id,
       });
       setSuccessMessage("Venta marcada como entregada.");
-      router.push(`/org/${orgSlug}/ventas?estado=DELIVERED`);
+      router.refresh();
     } catch (mutationError) {
       setError(
         mutationError instanceof Error
@@ -4842,6 +4848,26 @@ export function SaleDetail({
         </DialogContent>
       </Dialog>
 
+      <SaleNextStepsDialog
+        canAdvance={
+          !(isProductionLocked || relatedOrder) &&
+          (nextStep === "deliver" ||
+            (!orgSettings?.remittance_fiscal_enabled &&
+              (!orgSettings?.commercial_sale_review_enabled ||
+                Boolean(sale.commercial_approved_at))))
+        }
+        onAdvance={() => {
+          const step = nextStep;
+          setNextStep(null);
+          if (step === "dispatch") {
+            setIsDispatchDialogOpen(true);
+          } else if (step === "deliver") {
+            handleDeliver();
+          }
+        }}
+        onClose={() => setNextStep(null)}
+        step={nextStep}
+      />
       <Dialog
         onOpenChange={setIsDispatchDialogOpen}
         open={isDispatchDialogOpen}
