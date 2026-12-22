@@ -36,6 +36,7 @@ import {
   defaultSpec,
   type ReportSpec,
   sanitizeSpec,
+  withSalesDate,
 } from "@/modules/reports/catalog";
 import {
   getReportsHomeAction,
@@ -105,9 +106,9 @@ function ReportsBuilderPage({
 
   const datasets = useMemo(
     () =>
-      datasetsFor(["organization.admin"], isManager).filter((source) =>
-        home?.datasets.includes(source.id)
-      ),
+      datasetsFor(["organization.admin"], isManager)
+        .filter((source) => home?.datasets.includes(source.id))
+        .map((source) => withSalesDate(source, home?.salesByDispatch ?? false)),
     [home, isManager]
   );
   const dataset = datasets.find((source) => source.id === spec?.dataset);

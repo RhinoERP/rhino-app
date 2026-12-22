@@ -419,6 +419,7 @@ export async function getReportConfigurationAction(orgSlug: string) {
         name: c.fantasy_name || c.business_name || "Sin nombre",
         sellerId: c.assigned_seller_id,
       })),
+      salesByDispatch: parsed.report_sales_by_dispatch,
       exclusions: {
         report_excluded_seller_ids: parsed.report_excluded_seller_ids,
         report_excluded_customer_ids: parsed.report_excluded_customer_ids,

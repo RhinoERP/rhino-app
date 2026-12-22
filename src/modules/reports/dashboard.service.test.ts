@@ -120,11 +120,24 @@ describe("Tablero comercial acotado al vendedor", () => {
     vi.useRealTimers();
   });
 
+  it("aplica el despacho también al tablero sin sesión", async () => {
+    mocks.settings.current = { report_sales_by_dispatch: true };
+    const data = await loadDashboard(access, { withoutSession: true });
+    expect(data.salesByDispatch).toBe(true);
+    expect(mocks.createReader).toHaveBeenCalledWith(
+      expect.objectContaining({
+        salesByDispatch: true,
+        restrictToUserId: "seller-1",
+      })
+    );
+  });
+
   it("filtra la lectura de ventas y no devuelve objetivos ajenos", async () => {
     const data = await loadDashboard(access, { withoutSession: true });
     expect(mocks.createReader).toHaveBeenCalledWith(
       expect.objectContaining({
         organizationId: "org-1",
+        salesByDispatch: false,
         restrictToUserId: "seller-1",
       })
     );

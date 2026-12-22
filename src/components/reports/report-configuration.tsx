@@ -54,6 +54,7 @@ export function ReportExclusionSwitch({
 export function ReportConfiguration({ orgSlug }: { orgSlug: string }) {
   const [config, setConfig] = useState<Config | null>(null);
   const [draft, setDraft] = useState<ReportExclusions | null>(null);
+  const [salesByDispatch, setSalesByDispatch] = useState(false);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -79,6 +80,7 @@ export function ReportConfiguration({ orgSlug }: { orgSlug: string }) {
       setConfig(settings);
       if (syncDraft) {
         setDraft(settings.exclusions);
+        setSalesByDispatch(settings.salesByDispatch);
       }
       if (goals.success) {
         setDashboard(goals.data);
@@ -127,6 +129,51 @@ export function ReportConfiguration({ orgSlug }: { orgSlug: string }) {
     <div className="space-y-6">
       <div>
         <h2 className="font-heading text-xl">Configuración de reportes</h2>
+      </div>
+      <section className="space-y-3 rounded-xl border p-4">
+        <h3 className="font-semibold">Fecha para contabilizar las ventas</h3>
+        <ReportExclusionSwitch
+          checked={salesByDispatch}
+          disabled={saving}
+          id="report-sales-by-dispatch"
+          label="Usar la fecha de despacho en lugar de la fecha de venta"
+          onCheckedChange={setSalesByDispatch}
+        />
+        <p className="text-muted-foreground text-sm">
+          {salesByDispatch
+            ? "Solo se cuentan ventas despachadas o entregadas con fecha de despacho registrada, según la hora de Argentina."
+            : "Las ventas se cuentan por su fecha de venta, aunque todavía no se hayan despachado."}
+        </p>
+        <p className="text-muted-foreground text-sm">
+          El criterio rige para toda la organización, incluidos el tablero, el
+          avance de objetivos y los períodos anteriores de los reportes de
+          ventas. No modifica comprobantes, cobranzas ni reportes fiscales.
+        </p>
+        <Button
+          disabled={saving || salesByDispatch === config.salesByDispatch}
+          onClick={async () => {
+            setSaving(true);
+            try {
+              const result = await updateOrgSettingsAction(orgSlug, {
+                report_sales_by_dispatch: salesByDispatch,
+              });
+              if (!result.success) {
+                toast.error(result.error);
+                return;
+              }
+              toast.success("Criterio de ventas guardado.");
+              await load();
+            } catch {
+              toast.error("No se pudo guardar el criterio de ventas.");
+            } finally {
+              setSaving(false);
+            }
+          }}
+        >
+          Guardar criterio
+        </Button>
+      </section>
+      <div>
         <p className="text-muted-foreground text-sm">
           Las exclusiones se aplican al tablero comercial y a los reportes de
           clientes, ventas y cobranzas, también en los períodos comparados. No
@@ -243,7 +290,7 @@ export function ReportConfiguration({ orgSlug }: { orgSlug: string }) {
               return;
             }
             toast.success("Exclusiones guardadas.");
-            await load(true);
+            await load();
           } catch {
             toast.error("No se pudieron guardar las exclusiones.");
           } finally {
