@@ -18,6 +18,7 @@ export async function getKardexReport(input: {
   to: string;
   warehouseId: string | null;
   page: number;
+  exportAll?: boolean;
 }) {
   const context = await requireKardexAccess(input.orgSlug);
   requireEnabled(context);
@@ -69,6 +70,7 @@ export async function getKardexReport(input: {
     to: input.to,
     warehouseId: input.warehouseId,
     page: input.page,
+    pageSize: input.exportAll ? Number.MAX_SAFE_INTEGER : 100,
     incomplete,
   });
   const issues = book.issues.map((issue) => ({

@@ -77,6 +77,32 @@ describe("Kardex report from captured movements", () => {
     expect(ranged.totals.valueOut).toBe(100);
   });
 
+  it("keeps opening stock out of period entries when there are no movements", () => {
+    const result = calculateReport({
+      productId: "product-1",
+      method: "LOTE",
+      openings: [opening],
+      lots: [lot],
+      captures: [],
+      movements: [],
+      openingCosts: new Map(),
+      receiptCosts: new Map(),
+      transferItems: [],
+    });
+    const ranged = rangeKardex({
+      rows: result.rows,
+      from: "2026-12-01",
+      to: "2026-12-31",
+      warehouseId: lot.warehouse_id,
+      page: 1,
+      incomplete: false,
+    });
+    expect(ranged.opening).toEqual({ quantity: 10, value: 500 });
+    expect(ranged.ending).toEqual({ quantity: 10, value: 500 });
+    expect(ranged.totals.quantityIn).toBe(0);
+    expect(ranged.rowCount).toBe(0);
+  });
+
   it("applies a confirmed invoice to its receipt, not the opening or other entries", () => {
     const receiptCapture = {
       ...capture,

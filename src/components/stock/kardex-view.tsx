@@ -1,11 +1,21 @@
 "use client";
 
-import { CaretUpDownIcon } from "@phosphor-icons/react";
+import {
+  CaretDownIcon,
+  CaretUpDownIcon,
+  FilePdfIcon,
+  FileXlsIcon,
+} from "@phosphor-icons/react";
 import { Check } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   Command,
   CommandEmpty,
@@ -33,6 +43,45 @@ import {
 
 type Report = Awaited<ReturnType<typeof getKardexReport>>;
 type ProductOption = { id: string; name: string; sku: string | null };
+type DateRange = { from: string; to: string };
+
+const AR_DAY = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Argentina/Buenos_Aires",
+});
+const DAY_MS = 86_400_000;
+
+function todayInArgentina(): string {
+  return AR_DAY.format(new Date());
+}
+
+function shiftDay(day: string, amount: number): string {
+  return new Date(Date.parse(`${day}T12:00:00Z`) + amount * DAY_MS)
+    .toISOString()
+    .slice(0, 10);
+}
+
+function rangeForPreset(key: string): DateRange {
+  const today = todayInArgentina();
+  if (key === "mes") {
+    return { from: `${today.slice(0, 7)}-01`, to: today };
+  }
+  if (key === "mes-pasado") {
+    const last = shiftDay(`${today.slice(0, 7)}-01`, -1);
+    return { from: `${last.slice(0, 7)}-01`, to: last };
+  }
+  if (key === "90-dias") {
+    return { from: shiftDay(today, -89), to: today };
+  }
+  return { from: `${today.slice(0, 4)}-01-01`, to: today };
+}
+
+const DATE_PRESETS = [
+  { key: "mes", label: "Este mes" },
+  { key: "mes-pasado", label: "Mes pasado" },
+  { key: "90-dias", label: "90 días" },
+  { key: "anio", label: "Este año" },
+] as const;
+
 const formatAmount = (value: number | null) =>
   value === null
     ? "Sin costo"
@@ -43,7 +92,6 @@ const formatAmount = (value: number | null) =>
       }).format(value);
 const formatQuantity = (value: number) =>
   new Intl.NumberFormat("es-AR", { maximumFractionDigits: 6 }).format(value);
-const month = new Date().toISOString().slice(0, 7);
 
 async function fetchKardexProductOptions(
   orgSlug: string,
@@ -56,6 +104,208 @@ async function fetchKardexProductOptions(
   return result.products;
 }
 
+function KardexToolbar({
+  orgSlug,
+  range,
+  activePreset,
+  productId,
+  selectedProduct,
+  warehouseId,
+  report,
+  loading,
+  onPreset,
+  onRangeChange,
+  onProductSelect,
+  onWarehouseSelect,
+  onExport,
+}: {
+  orgSlug: string;
+  range: DateRange;
+  activePreset: string;
+  productId: string;
+  selectedProduct: ProductOption | null;
+  warehouseId: string;
+  report: Report | null;
+  loading: boolean;
+  onPreset: (key: string) => void;
+  onRangeChange: (range: DateRange) => void;
+  onProductSelect: (product: ProductOption) => void;
+  onWarehouseSelect: (warehouseId: string) => void;
+  onExport: (format: "xlsx" | "pdf") => void;
+}) {
+  const fallbackProduct =
+    report?.product.id === productId
+      ? {
+          id: report.product.id,
+          name: report.product.name,
+          sku: report.product.sku,
+        }
+      : null;
+  return (
+    <div className="space-y-3 rounded-xl border bg-card p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap gap-1">
+          {DATE_PRESETS.map((preset) => (
+            <Button
+              className={
+                activePreset === preset.key ? "border-primary bg-primary/5" : ""
+              }
+              key={preset.key}
+              onClick={() => onPreset(preset.key)}
+              size="sm"
+              variant="outline"
+            >
+              {preset.label}
+            </Button>
+          ))}
+        </div>
+        <Input
+          aria-label="Desde"
+          className="w-40"
+          max={range.to}
+          onChange={(event) =>
+            onRangeChange({ ...range, from: event.target.value })
+          }
+          type="date"
+          value={range.from}
+        />
+        <span className="text-muted-foreground text-sm">a</span>
+        <Input
+          aria-label="Hasta"
+          className="w-40"
+          min={range.from}
+          onChange={(event) =>
+            onRangeChange({ ...range, to: event.target.value })
+          }
+          type="date"
+          value={range.to}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <ProductPicker
+          fallbackProduct={fallbackProduct}
+          onSelect={onProductSelect}
+          orgSlug={orgSlug}
+          productId={productId}
+          selectedProduct={selectedProduct}
+        />
+        {report && report.warehouses.length > 1 ? (
+          <label className="space-y-1 text-sm" htmlFor="kardex-warehouse">
+            <span className="sr-only">Depósito</span>
+            <select
+              className="h-10 rounded-md border bg-background px-3 text-sm"
+              id="kardex-warehouse"
+              onChange={(event) => onWarehouseSelect(event.target.value)}
+              value={warehouseId}
+            >
+              <option value="">Todos los depósitos</option>
+              {report.warehouses.map((warehouse) => (
+                <option key={warehouse.id} value={warehouse.id}>
+                  {warehouse.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {report ? (
+          <span className="text-muted-foreground text-sm">
+            Método oficial: {report.method}
+          </span>
+        ) : null}
+        <div className="ml-auto flex gap-2">
+          <Button
+            disabled={!report || loading}
+            onClick={() => onExport("xlsx")}
+            size="sm"
+            variant="outline"
+          >
+            <FileXlsIcon /> Excel
+          </Button>
+          <Button
+            disabled={!report || loading}
+            onClick={() => onExport("pdf")}
+            size="sm"
+            variant="outline"
+          >
+            <FilePdfIcon /> PDF
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function KardexReconciliationPanel({
+  orgSlug,
+  report,
+  warehouseId,
+  onSelectSource,
+}: {
+  orgSlug: string;
+  report: Report;
+  warehouseId: string;
+  onSelectSource: (
+    lot: Report["lots"][number],
+    source: KardexCostSourceSelection
+  ) => void;
+}) {
+  const lots = report.lots.filter(
+    (lot) =>
+      (!warehouseId || lot.warehouseId === warehouseId) &&
+      (lot.openingQuantity > 0 || lot.receipts.length > 0)
+  );
+  if (!lots.length) {
+    return null;
+  }
+  const pending = lots.reduce(
+    (count, lot) =>
+      count +
+      (lot.openingQuantity > 0 && !lot.openingCost.reconciled ? 1 : 0) +
+      lot.receipts.filter((receipt) => !receipt.reconciled).length,
+    0
+  );
+  return (
+    <Collapsible className="rounded-xl border">
+      <CollapsibleTrigger asChild>
+        <Button
+          className="h-auto w-full justify-between rounded-xl px-4 py-3"
+          variant="ghost"
+        >
+          <span className="text-left">
+            <span className="block font-semibold">Conciliaciones de costo</span>
+            <span className="block text-muted-foreground text-xs">
+              {pending ? `${pending} pendientes` : "Todas conciliadas"}
+            </span>
+          </span>
+          <CaretDownIcon className="size-4 shrink-0" />
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-2 border-t p-3">
+        <p className="text-muted-foreground text-sm">
+          La apertura se asigna manualmente; las recepciones comparten el costo
+          de su renglón de compra. Si falta una factura, cargala en{" "}
+          <Link
+            className="underline"
+            href={`/org/${orgSlug}/compras/facturas-proveedor`}
+          >
+            Facturas de proveedor
+          </Link>
+          .
+        </p>
+        {lots.map((lot) => (
+          <KardexLotCosts
+            canReconcile={report.canReconcile}
+            key={lot.id}
+            lot={lot}
+            onSelectSource={(source) => onSelectSource(lot, source)}
+            unit={report.product.unit}
+          />
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 export function KardexView({ orgSlug }: { orgSlug: string }) {
   const requestSequence = useRef(0);
   const [selectedProduct, setSelectedProduct] = useState<ProductOption | null>(
@@ -63,8 +313,8 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
   );
   const [productId, setProductId] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
-  const [from, setFrom] = useState(`${month}-01`);
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const [range, setRange] = useState<DateRange>(() => rangeForPreset("mes"));
+  const [activePreset, setActivePreset] = useState("mes");
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<Report | null>(null);
@@ -83,8 +333,8 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
     const result = await getKardexAction(orgSlug, {
       productId,
       warehouseId: warehouseId || null,
-      from,
-      to,
+      from: range.from,
+      to: range.to,
       page,
     });
     if (sequence !== requestSequence.current) {
@@ -97,12 +347,24 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
       setReport(null);
       toast.error(result.error);
     }
-  }, [orgSlug, productId, warehouseId, from, to, page]);
+  }, [orgSlug, productId, warehouseId, range, page]);
 
   useEffect(() => {
     load();
   }, [load]);
   const pageCount = report ? Math.max(1, Math.ceil(report.rowCount / 100)) : 1;
+  const downloadKardex = (format: "xlsx" | "pdf") => {
+    const params = new URLSearchParams({
+      productId,
+      from: range.from,
+      to: range.to,
+      format,
+    });
+    if (warehouseId) {
+      params.set("warehouseId", warehouseId);
+    }
+    window.location.assign(`/org/${orgSlug}/stock/kardex/export?${params}`);
+  };
 
   return (
     <div className="space-y-5 p-4 md:p-6">
@@ -113,78 +375,43 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
           accesibles.
         </p>
       </div>
-      <div className="grid gap-3 rounded-lg border p-4 md:grid-cols-4">
-        <ProductPicker
-          fallbackProduct={
-            report?.product.id === productId
-              ? {
-                  id: report.product.id,
-                  name: report.product.name,
-                  sku: report.product.sku,
-                }
-              : null
-          }
-          onSelect={(product) => {
-            setProductId(product.id);
-            setSelectedProduct(product);
-            setWarehouseId("");
-            setReport(null);
-            setPage(1);
-          }}
-          orgSlug={orgSlug}
-          productId={productId}
-          selectedProduct={selectedProduct}
-        />
-        <label className="space-y-1 text-sm" htmlFor="kardex-from-date">
-          Desde
-          <Input
-            id="kardex-from-date"
-            onChange={(event) => {
-              setFrom(event.target.value);
-              setPage(1);
-            }}
-            type="date"
-            value={from}
-          />
-        </label>
-        <label className="space-y-1 text-sm" htmlFor="kardex-to-date">
-          Hasta
-          <Input
-            id="kardex-to-date"
-            onChange={(event) => {
-              setTo(event.target.value);
-              setPage(1);
-            }}
-            type="date"
-            value={to}
-          />
-        </label>
-      </div>
+      <KardexToolbar
+        activePreset={activePreset}
+        loading={loading}
+        onExport={downloadKardex}
+        onPreset={(key) => {
+          setRange(rangeForPreset(key));
+          setActivePreset(key);
+          setPage(1);
+          setReport(null);
+        }}
+        onProductSelect={(product) => {
+          setProductId(product.id);
+          setSelectedProduct(product);
+          setWarehouseId("");
+          setReport(null);
+          setPage(1);
+        }}
+        onRangeChange={(nextRange) => {
+          setRange(nextRange);
+          setActivePreset("");
+          setPage(1);
+          setReport(null);
+        }}
+        onWarehouseSelect={(id) => {
+          setWarehouseId(id);
+          setPage(1);
+        }}
+        orgSlug={orgSlug}
+        productId={productId}
+        range={range}
+        report={report}
+        selectedProduct={selectedProduct}
+        warehouseId={warehouseId}
+      />
       {report ? (
         <>
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <p className="font-medium">
-              {report.product.name} · método oficial: {report.method}
-            </p>
-            <label className="space-y-1 text-sm">
-              Depósito
-              <select
-                className="block h-9 rounded-md border bg-background px-2"
-                onChange={(event) => {
-                  setWarehouseId(event.target.value);
-                  setPage(1);
-                }}
-                value={warehouseId}
-              >
-                <option value="">Todos los accesibles</option>
-                {report.warehouses.map((warehouse) => (
-                  <option key={warehouse.id} value={warehouse.id}>
-                    {warehouse.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+          <p className="font-medium">{report.product.name}</p>
           {report.incomplete ? (
             <p className="rounded-lg border border-amber-500 p-3 text-sm">
               Hay movimientos sin costo verificable. Las cantidades se muestran;
@@ -213,133 +440,73 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
               value={report.ending.value}
             />
           </div>
-          <div className="overflow-x-auto rounded-lg border">
-            <table className="w-full whitespace-nowrap text-sm">
-              <thead className="bg-muted text-left">
-                <tr>
-                  {[
-                    "Fecha",
-                    "Movimiento",
-                    "Depósito",
-                    "Lote",
-                    "Entrada",
-                    "Salida",
-                    "Costo/u",
-                    "Saldo",
-                    "Valor",
-                    "Fuente",
-                  ].map((heading) => (
-                    <th className="px-3 py-2" key={heading}>
-                      {heading}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {report.rows.map((row) => (
-                  <KardexTableRow
-                    key={row.id}
-                    report={report}
-                    row={row}
-                    warehouseId={warehouseId}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="flex items-center gap-3 text-sm">
-            <Button
-              disabled={loading || page <= 1}
-              onClick={() => setPage(page - 1)}
-              variant="outline"
-            >
-              Anterior
-            </Button>
-            Página {page} de {pageCount} · {report.rowCount} movimientos
-            <Button
-              disabled={loading || page >= pageCount}
-              onClick={() => setPage(page + 1)}
-              variant="outline"
-            >
-              Siguiente
-            </Button>
-          </div>
-          <section className="space-y-2">
-            <h2 className="font-semibold">Costos de apertura y recepción</h2>
-            <p className="text-muted-foreground text-sm">
-              Cada renglón recibido conserva su costo; el saldo de apertura se
-              concilia manualmente. Si la factura todavía no está registrada,
-              cargala primero en{" "}
-              <Link
-                className="underline"
-                href={`/org/${orgSlug}/compras/facturas-proveedor`}
-              >
-                Facturas de proveedor
-              </Link>
-              .
+          {report.rowCount === 0 ? (
+            <p className="rounded-xl border p-6 text-center text-muted-foreground text-sm">
+              Sin movimientos en el período. Saldo:{" "}
+              {formatQuantity(report.ending.quantity)} {report.product.unit} por{" "}
+              {formatAmount(report.ending.value)}.
             </p>
-            <div className="divide-y rounded-lg border">
-              {report.lots
-                .filter(
-                  (lot) => !warehouseId || lot.warehouseId === warehouseId
-                )
-                .map((lot) => (
-                  <div className="space-y-3 p-3 text-sm" key={lot.id}>
-                    <p className="font-medium">
-                      {lot.name} · {lot.warehouseName} ·{" "}
-                      {formatQuantity(lot.quantity)} {report.product.unit}
-                    </p>
-                    {lot.openingQuantity > 0 ? (
-                      <KardexCostEntry
-                        canReconcile={report.canReconcile}
-                        label={`Apertura · ${formatQuantity(lot.openingQuantity)} ${report.product.unit}`}
-                        onReconcile={() =>
-                          setSelectedCost({
-                            lot,
-                            source: {
-                              type: "OPENING",
-                              receiptItemId: null,
-                              quantity: lot.openingQuantity,
-                              purchaseOrderId: lot.openingCost.purchaseOrderId,
-                              snapshotId: lot.openingCost.snapshotId,
-                              confirmedAt: lot.openingCost.confirmedAt,
-                              allocations: [],
-                            },
-                          })
-                        }
-                        reconciled={lot.openingCost.reconciled}
-                        source={lot.openingCost.source}
-                        unitCost={lot.openingCost.unitCost}
-                      />
-                    ) : null}
-                    {lot.receipts.map((receipt) => (
-                      <KardexCostEntry
-                        canReconcile={report.canReconcile}
-                        key={receipt.receiptItemId}
-                        label={`Recepción ${receipt.purchaseLabel} · ${formatQuantity(receipt.receivedQuantity)} ${report.product.unit}`}
-                        onReconcile={() =>
-                          setSelectedCost({
-                            lot,
-                            source: {
-                              type: "RECEIPT",
-                              receiptItemId: receipt.receiptItemId,
-                              quantity: receipt.receivedQuantity,
-                              purchaseOrderId: receipt.purchaseOrderId,
-                              snapshotId: receipt.snapshotId,
-                              confirmedAt: receipt.confirmedAt,
-                              allocations: [],
-                            },
-                          })
-                        }
-                        reconciled={receipt.reconciled}
-                        source={receipt.source}
-                        unitCost={receipt.unitCost}
+          ) : (
+            <>
+              <div className="overflow-x-auto rounded-lg border">
+                <table className="w-full whitespace-nowrap text-sm">
+                  <thead className="bg-muted text-left">
+                    <tr>
+                      {[
+                        "Fecha",
+                        "Movimiento",
+                        "Depósito",
+                        "Lote",
+                        "Entrada",
+                        "Salida",
+                        "Costo/u",
+                        "Saldo",
+                        "Valor",
+                        "Fuente",
+                      ].map((heading) => (
+                        <th className="px-3 py-2" key={heading}>
+                          {heading}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.rows.map((row) => (
+                      <KardexTableRow
+                        key={row.id}
+                        report={report}
+                        row={row}
+                        warehouseId={warehouseId}
                       />
                     ))}
-                  </div>
-                ))}
-            </div>
-          </section>
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex items-center gap-3 text-sm">
+                <Button
+                  disabled={loading || page <= 1}
+                  onClick={() => setPage(page - 1)}
+                  variant="outline"
+                >
+                  Anterior
+                </Button>
+                Página {page} de {pageCount} · {report.rowCount} movimientos
+                <Button
+                  disabled={loading || page >= pageCount}
+                  onClick={() => setPage(page + 1)}
+                  variant="outline"
+                >
+                  Siguiente
+                </Button>
+              </div>
+            </>
+          )}
+          <KardexReconciliationPanel
+            onSelectSource={(lot, source) => setSelectedCost({ lot, source })}
+            orgSlug={orgSlug}
+            report={report}
+            warehouseId={warehouseId}
+          />
         </>
       ) : (
         <p className="text-muted-foreground text-sm">
@@ -502,6 +669,91 @@ function ProductPicker({
   );
 }
 
+function KardexLotCosts({
+  canReconcile,
+  lot,
+  onSelectSource,
+  unit,
+}: {
+  canReconcile: boolean;
+  lot: Report["lots"][number];
+  onSelectSource: (source: KardexCostSourceSelection) => void;
+  unit: string;
+}) {
+  const openingCount = lot.openingQuantity > 0 ? 1 : 0;
+  const sourceCount = openingCount + lot.receipts.length;
+  const pendingCount =
+    (lot.openingQuantity > 0 && !lot.openingCost.reconciled ? 1 : 0) +
+    lot.receipts.filter((receipt) => !receipt.reconciled).length;
+  return (
+    <Collapsible className="rounded-lg border">
+      <CollapsibleTrigger asChild>
+        <Button
+          className="h-auto w-full justify-between px-3 py-2"
+          variant="ghost"
+        >
+          <span className="min-w-0 text-left">
+            <span className="block truncate font-medium">
+              {lot.name} · {lot.warehouseName} · {formatQuantity(lot.quantity)}{" "}
+              {unit}
+            </span>
+            <span className="block text-muted-foreground text-xs">
+              {sourceCount} {sourceCount === 1 ? "fuente" : "fuentes"}
+              {pendingCount
+                ? ` · ${pendingCount} sin conciliar`
+                : " · conciliado"}
+            </span>
+          </span>
+          <CaretDownIcon className="size-4 shrink-0" />
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="divide-y border-t px-3">
+        {lot.openingQuantity > 0 ? (
+          <KardexCostEntry
+            canReconcile={canReconcile}
+            label={`Apertura · ${formatQuantity(lot.openingQuantity)} ${unit}`}
+            onReconcile={() =>
+              onSelectSource({
+                type: "OPENING",
+                receiptItemId: null,
+                quantity: lot.openingQuantity,
+                purchaseOrderId: lot.openingCost.purchaseOrderId,
+                snapshotId: lot.openingCost.snapshotId,
+                confirmedAt: lot.openingCost.confirmedAt,
+                allocations: [],
+              })
+            }
+            reconciled={lot.openingCost.reconciled}
+            source={lot.openingCost.source}
+            unitCost={lot.openingCost.unitCost}
+          />
+        ) : null}
+        {lot.receipts.map((receipt) => (
+          <KardexCostEntry
+            canReconcile={canReconcile}
+            key={receipt.receiptItemId}
+            label={`Recepción ${receipt.purchaseLabel} · ${formatQuantity(receipt.receivedQuantity)} ${unit}`}
+            onReconcile={() =>
+              onSelectSource({
+                type: "RECEIPT",
+                receiptItemId: receipt.receiptItemId,
+                quantity: receipt.receivedQuantity,
+                purchaseOrderId: receipt.purchaseOrderId,
+                snapshotId: receipt.snapshotId,
+                confirmedAt: receipt.confirmedAt,
+                allocations: [],
+              })
+            }
+            reconciled={receipt.reconciled}
+            source={receipt.source}
+            unitCost={receipt.unitCost}
+          />
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 function KardexCostEntry({
   canReconcile,
   label,
@@ -577,10 +829,7 @@ function KardexTableRow({
       <td className="px-3 py-2">
         {report.incomplete ? "—" : formatAmount(value)}
       </td>
-      <td className="px-3 py-2">
-        {row.costSource}
-        {row.estimated ? " · estimado" : ""}
-      </td>
+      <td className="px-3 py-2">{row.costSource}</td>
     </tr>
   );
 }

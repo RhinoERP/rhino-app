@@ -157,6 +157,7 @@ export function rangeKardex(input: {
   to: string;
   warehouseId: string | null;
   page: number;
+  pageSize?: number;
   incomplete: boolean;
 }): {
   opening: VisibleBalance;
@@ -173,6 +174,8 @@ export function rangeKardex(input: {
   const scoped = input.warehouseId
     ? input.rows.filter((row) => row.warehouseId === input.warehouseId)
     : input.rows;
+  const openingRows = scoped.filter((row) => row.kind === "SALDO_INICIAL");
+  const movementRows = scoped.filter((row) => row.kind !== "SALDO_INICIAL");
   const at = (row: KardexRow): VisibleBalance => {
     const value = input.warehouseId
       ? row.warehouseBalanceValue
@@ -184,10 +187,10 @@ export function rangeKardex(input: {
       value: input.incomplete ? null : value,
     };
   };
-  const before = scoped
-    .filter((row) => row.date.slice(0, 10) < input.from)
-    .at(-1);
-  const inside = scoped.filter((row) => {
+  const before =
+    movementRows.filter((row) => row.date.slice(0, 10) < input.from).at(-1) ??
+    openingRows.at(-1);
+  const inside = movementRows.filter((row) => {
     const day = row.date.slice(0, 10);
     return day >= input.from && day <= input.to;
   });
@@ -207,7 +210,10 @@ export function rangeKardex(input: {
     ending: last ? at(last) : zero,
     totals,
     rowCount: inside.length,
-    rows: inside.slice((input.page - 1) * 100, input.page * 100),
+    rows: inside.slice(
+      (input.page - 1) * (input.pageSize ?? 100),
+      input.page * (input.pageSize ?? 100)
+    ),
   };
 }
 
