@@ -6,7 +6,10 @@ import {
 } from "@/modules/collections/service/collections.service";
 import { ensureCollectionsRead } from "@/modules/collections/utils/permissions";
 
-export async function getReceivablesExportAction(orgSlug: string): Promise<
+export async function getReceivablesExportAction(
+  orgSlug: string,
+  overdueOnly = false
+): Promise<
   | {
       success: true;
       data: Awaited<ReturnType<typeof getAllReceivablesForExport>>;
@@ -15,7 +18,7 @@ export async function getReceivablesExportAction(orgSlug: string): Promise<
 > {
   await ensureCollectionsRead(orgSlug);
   try {
-    const data = await getAllReceivablesForExport(orgSlug);
+    const data = await getAllReceivablesForExport(orgSlug, overdueOnly);
     return { success: true, data };
   } catch (error) {
     return {
@@ -27,14 +30,15 @@ export async function getReceivablesExportAction(orgSlug: string): Promise<
 }
 
 export async function getPayablesExportAction(
-  orgSlug: string
+  orgSlug: string,
+  overdueOnly = false
 ): Promise<
   | { success: true; data: Awaited<ReturnType<typeof getAllPayablesForExport>> }
   | { success: false; error: string }
 > {
   await ensureCollectionsRead(orgSlug);
   try {
-    const data = await getAllPayablesForExport(orgSlug);
+    const data = await getAllPayablesForExport(orgSlug, overdueOnly);
     return { success: true, data };
   } catch (error) {
     return {

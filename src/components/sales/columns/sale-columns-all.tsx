@@ -238,6 +238,20 @@ export function createSalesColumns({
       enableHiding: false,
     },
     {
+      id: "invoice_number",
+      accessorKey: "invoice_number",
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} label="N.º de factura" />
+      ),
+      cell: ({ row }) => (
+        <span className="font-mono text-sm">
+          {row.original.invoice_number || "—"}
+        </span>
+      ),
+      meta: { label: "N.º de factura" },
+      enableSorting: false,
+    },
+    {
       id: "customer",
       accessorFn: (row) =>
         row.customer?.fantasy_name || row.customer?.business_name || "",

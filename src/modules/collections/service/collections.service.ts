@@ -5,6 +5,10 @@ import {
 import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
 import type { AnyEvento } from "@/modules/accounting/types";
+import {
+  isDispatchedCustomerSale,
+  isOverdueAccount,
+} from "@/modules/collections/utils/account-visibility";
 import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-method";
 import { generateCommissions } from "@/modules/commissions/service/commissions-generation.service";
 import type { GroupAccount } from "@/modules/customers/utils/customer-group-finances";
@@ -1268,7 +1272,9 @@ export async function getGroupReceivablesByOrgSlug(
 
 export async function getReceivablesByOrgSlug(
   orgSlug: string,
-  options: CollectionsQueryOptions = {}
+  options: CollectionsQueryOptions & {
+    onlyDispatchedCustomerSales?: boolean;
+  } = {}
 ): Promise<ReceivableAccount[]> {
   const org = await getOrganizationBySlug(orgSlug);
 
@@ -1302,7 +1308,12 @@ export async function getReceivablesByOrgSlug(
     data as unknown as ReceivableWithRelations[]
   ).filter(
     (row) =>
-      !isCancelledSale(row.sale) && canAccessReceivable(row, accessContext)
+      !isCancelledSale(row.sale) &&
+      canAccessReceivable(row, accessContext) &&
+      (!options.onlyDispatchedCustomerSales ||
+        isDispatchedCustomerSale(
+          Array.isArray(row.sale) ? row.sale[0] : row.sale
+        ))
   );
 
   const [supplierMap, sellersByUserId] = await Promise.all([
@@ -1475,7 +1486,10 @@ export async function getCollectionsData(orgSlug: string) {
   );
 
   const [receivables, payables] = await Promise.all([
-    getReceivablesByOrgSlug(orgSlug, { accessContext }),
+    getReceivablesByOrgSlug(orgSlug, {
+      accessContext,
+      onlyDispatchedCustomerSales: true,
+    }),
     getPayablesByOrgSlug(orgSlug, { accessContext }),
   ]);
 
@@ -2283,6 +2297,7 @@ type LightReceivableRow = {
   } | null;
   sale: {
     status: string | null;
+    document_type?: string | null;
     user_id: string | null;
     invoice_number: string | null;
     remittance_number: string | null;
@@ -2691,7 +2706,8 @@ function filterAndSortLightRows(
       canAccessReceivable(
         r as unknown as ReceivableWithRelations,
         accessContext
-      )
+      ) &&
+      isDispatchedCustomerSale(r.sale)
   );
 
   visible = filterByDateField(
@@ -2704,6 +2720,10 @@ function filterAndSortLightRows(
     "due_date",
     params.dueDate
   ) as typeof visible;
+  if (params.overdueOnly) {
+    const today = new Date().toISOString().slice(0, 10);
+    visible = visible.filter((row) => isOverdueAccount(row, today));
+  }
 
   if (params.statusFilter && params.statusFilter.length > 0) {
     visible = filterByStatus(visible, params.statusFilter);
@@ -2911,6 +2931,11 @@ export async function getReceivablesPaginated(
     .eq("organization_id", org.id)
     .eq("is_collection_deferred" as never, false)
     .order("id");
+  if (params.overdueOnly) {
+    query = query
+      .lt("due_date", new Date().toISOString().slice(0, 10))
+      .gt("pending_balance", 0);
+  }
 
   const lightRows: LightReceivableRow[] = [];
   const batchSize = 500;
@@ -3094,15 +3119,28 @@ export async function getPayablesPaginated(
     query = query.eq("supplier_id", params.supplierId);
   }
 
-  query = query.eq("organization_id", org.id);
-
-  const { data: lightRows, error } = await query;
-
-  if (error) {
-    throw error;
+  query = query.eq("organization_id", org.id).order("id");
+  if (params.overdueOnly) {
+    query = query
+      .lt("due_date", new Date().toISOString().slice(0, 10))
+      .gt("pending_balance", 0);
   }
 
-  let visible = (lightRows ?? []) as LightPayableRow[];
+  let visible: LightPayableRow[] = [];
+  const batchSize = 500;
+  for (let from = 0; ; from += batchSize) {
+    const { data: batch, error } = await query.range(
+      from,
+      from + batchSize - 1
+    );
+    if (error) {
+      throw error;
+    }
+    visible.push(...((batch ?? []) as LightPayableRow[]));
+    if ((batch?.length ?? 0) < batchSize) {
+      break;
+    }
+  }
 
   visible = filterByDateField(
     visible,
@@ -3114,6 +3152,10 @@ export async function getPayablesPaginated(
     "due_date",
     params.dueDate
   ) as typeof visible;
+  if (params.overdueOnly) {
+    const today = new Date().toISOString().slice(0, 10);
+    visible = visible.filter((row) => isOverdueAccount(row, today));
+  }
 
   if (params.statusFilter && params.statusFilter.length > 0) {
     visible = filterByStatus(visible, params.statusFilter);
@@ -3164,7 +3206,7 @@ export async function getReceivablesMetrics(
       total_amount,
       currency,
       due_date,
-      sale:sales_orders(status, user_id),
+      sale:sales_orders(status, user_id, document_type),
       manual_invoice:manual_fiscal_invoices(created_by)
     `
     )
@@ -3182,10 +3224,11 @@ export async function getReceivablesMetrics(
       canAccessReceivable(
         r as unknown as ReceivableWithRelations,
         accessContext
-      )
+      ) &&
+      isDispatchedCustomerSale(r.sale)
   );
 
-  const today = new Date();
+  const today = new Date().toISOString().slice(0, 10);
   const byCurrency = new Map<
     string,
     {
@@ -3207,11 +3250,8 @@ export async function getReceivablesMetrics(
     bucket.pendingReceivables += pending;
     bucket.collected += total - pending;
 
-    if (pending > 0 && r.due_date) {
-      const due = new Date(r.due_date.split("T")[0]);
-      if (due.getTime() < today.getTime()) {
-        bucket.overdueReceivables += pending;
-      }
+    if (isOverdueAccount(r, today)) {
+      bucket.overdueReceivables += pending;
     }
     byCurrency.set(currency, bucket);
   }
@@ -3255,7 +3295,7 @@ export async function getPayablesMetrics(
     return { byCurrency: [] };
   }
 
-  const today = new Date();
+  const today = new Date().toISOString().slice(0, 10);
   const byCurrency = new Map<
     string,
     { pendingPayables: number; overduePayables: number }
@@ -3274,11 +3314,8 @@ export async function getPayablesMetrics(
     const pending = truncateMoney(Math.max(0, Number(r.pending_balance ?? 0)));
     bucket.pendingPayables += pending;
 
-    if (pending > 0 && r.due_date) {
-      const due = new Date(r.due_date.split("T")[0]);
-      if (due.getTime() < today.getTime()) {
-        bucket.overduePayables += pending;
-      }
+    if (isOverdueAccount(r, today)) {
+      bucket.overduePayables += pending;
     }
     byCurrency.set(currency, bucket);
   }
@@ -3393,7 +3430,8 @@ export async function getCustomerCredits(
 }
 
 export async function getAllReceivablesForExport(
-  orgSlug: string
+  orgSlug: string,
+  overdueOnly = false
 ): Promise<ReceivableAccount[]> {
   let all: ReceivableAccount[] = [];
   let page = 1;
@@ -3401,7 +3439,11 @@ export async function getAllReceivablesForExport(
   let totalCount = 0;
 
   do {
-    const result = await getReceivablesPaginated(orgSlug, { page, pageSize });
+    const result = await getReceivablesPaginated(orgSlug, {
+      page,
+      pageSize,
+      overdueOnly,
+    });
     all = all.concat(result.data);
     totalCount = result.totalCount;
     page += 1;
@@ -3411,7 +3453,8 @@ export async function getAllReceivablesForExport(
 }
 
 export async function getAllPayablesForExport(
-  orgSlug: string
+  orgSlug: string,
+  overdueOnly = false
 ): Promise<PayableAccount[]> {
   let all: PayableAccount[] = [];
   let page = 1;
@@ -3419,7 +3462,11 @@ export async function getAllPayablesForExport(
   let totalCount = 0;
 
   do {
-    const result = await getPayablesPaginated(orgSlug, { page, pageSize });
+    const result = await getPayablesPaginated(orgSlug, {
+      page,
+      pageSize,
+      overdueOnly,
+    });
     all = all.concat(result.data);
     totalCount = result.totalCount;
     page += 1;
