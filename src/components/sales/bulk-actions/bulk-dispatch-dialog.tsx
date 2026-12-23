@@ -44,7 +44,7 @@ type BulkDispatchDialogProps = {
   onOpenChange: (open: boolean) => void;
   orgSlug: string;
   selectedSales: SalesOrderWithCustomer[];
-  onSuccess: () => void;
+  onSuccess: (dispatchedSales: SalesOrderWithCustomer[]) => void;
 };
 
 export function BulkDispatchDialog({
@@ -65,6 +65,9 @@ export function BulkDispatchDialog({
   const [autoNumbering, setAutoNumbering] = useState(false);
   const [isPending, setIsPending] = useState(false);
   const [results, setResults] = useState<BulkSaleResult[] | null>(null);
+  const [dispatchedSales, setDispatchedSales] = useState<
+    SalesOrderWithCustomer[]
+  >([]);
 
   useEffect(() => {
     if (!open || orgSettings?.remittance_fiscal_enabled !== false) {
@@ -146,7 +149,13 @@ export function BulkDispatchDialog({
     const successCount = result.results.filter((r) => r.ok).length;
     if (successCount > 0) {
       queryClient.invalidateQueries({ queryKey: salesQueryKey(orgSlug) });
-      onSuccess();
+      setDispatchedSales(
+        selectedSales
+          .filter((sale) =>
+            result.results.some((entry) => entry.saleId === sale.id && entry.ok)
+          )
+          .map((sale) => ({ ...sale, status: "DISPATCH" }))
+      );
     }
   };
 
@@ -256,7 +265,13 @@ export function BulkDispatchDialog({
       {results && (
         <BulkResultsDialog
           actionLabel="Despachar"
-          onClose={() => setResults(null)}
+          onClose={() => {
+            setResults(null);
+            if (dispatchedSales.length > 0) {
+              onSuccess(dispatchedSales);
+              setDispatchedSales([]);
+            }
+          }}
           open={true}
           results={results}
         />

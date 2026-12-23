@@ -137,18 +137,28 @@ export function ConfirmedSalesTable({
 
   if (sales.length === 0) {
     return (
-      <div className="rounded-md border">
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ShoppingBagIcon className="size-6" weight="duotone" />
-            </EmptyMedia>
-            <EmptyTitle>No hay ventas confirmadas</EmptyTitle>
-            <EmptyDescription>
-              No hay ventas en estado "Confirmada" en este momento.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+      <div className="space-y-4">
+        <div className="rounded-md border">
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ShoppingBagIcon className="size-6" weight="duotone" />
+              </EmptyMedia>
+              <EmptyTitle>No hay ventas confirmadas</EmptyTitle>
+              <EmptyDescription>
+                No hay ventas en estado "Confirmada" en este momento.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        </div>
+        {!isMobile && (
+          <BulkActionBar
+            availableActions={["invoice", "dispatch", "cancel"]}
+            onClearSelection={() => setRowSelection({})}
+            orgSlug={orgSlug}
+            selectedSales={selectedSales}
+          />
+        )}
       </div>
     );
   }

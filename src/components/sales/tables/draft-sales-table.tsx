@@ -134,18 +134,28 @@ export function DraftSalesTable({ orgSlug, sales }: DraftSalesTableProps) {
 
   if (sales.length === 0) {
     return (
-      <div className="rounded-md border">
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ShoppingBagIcon className="size-6" weight="duotone" />
-            </EmptyMedia>
-            <EmptyTitle>No hay preventas</EmptyTitle>
-            <EmptyDescription>
-              No hay ventas en estado "Preventa" en este momento.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+      <div className="space-y-4">
+        <div className="rounded-md border">
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ShoppingBagIcon className="size-6" weight="duotone" />
+              </EmptyMedia>
+              <EmptyTitle>No hay preventas</EmptyTitle>
+              <EmptyDescription>
+                No hay ventas en estado "Preventa" en este momento.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        </div>
+        {!isMobile && (
+          <BulkActionBar
+            availableActions={["confirm", "cancel"]}
+            onClearSelection={() => setRowSelection({})}
+            orgSlug={orgSlug}
+            selectedSales={selectedSales}
+          />
+        )}
       </div>
     );
   }

@@ -1072,7 +1072,8 @@ function deriveItemQuantities(item: SalesOrderItemRaw): {
   }
 
   const product = item.product;
-  const unitOfMeasure = product?.unit_of_measure ?? "UN";
+  const unitOfMeasure =
+    item.product_unit_snapshot ?? product?.unit_of_measure ?? "UN";
   const quantity = item.quantity ?? null;
   const unitQuantity = item.unit_quantity ?? null;
   const subtotal =

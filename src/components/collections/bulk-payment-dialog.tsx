@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { CalendarIcon, Check, ChevronsUpDown, Loader2Icon } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -106,6 +107,7 @@ export function BulkPaymentDialog({
   const [customerOpen, setCustomerOpen] = useState(false);
   const [customerSearch, setCustomerSearch] = useState("");
   const [debouncedCustomerSearch, setDebouncedCustomerSearch] = useState("");
+  const router = useRouter();
 
   const queryClient = useQueryClient();
 
@@ -249,6 +251,7 @@ export function BulkPaymentDialog({
       setWithholdings([]);
       resetOperationId();
       setShowPreview(false);
+      router.refresh();
     },
     onError: (error) => {
       toast.error(
