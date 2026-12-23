@@ -190,13 +190,11 @@ export default async function CollectionsPage({
         </div>
       </div>
 
-      {sections.mercadoLibre && (
-        <CollectionsSectionNav
-          active="currentAccounts"
-          orgSlug={orgSlug}
-          {...sections}
-        />
-      )}
+      <CollectionsSectionNav
+        active="currentAccounts"
+        orgSlug={orgSlug}
+        {...sections}
+      />
       <CollectionsMetrics
         payablesMetrics={payablesMetrics}
         receivablesMetrics={receivablesMetrics}
