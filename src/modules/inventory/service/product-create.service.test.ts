@@ -56,6 +56,35 @@ beforeEach(() => {
 });
 
 describe("atomic product creation adapter", () => {
+  it("saves catalog details alongside the image, taxes and product", async () => {
+    await createProductForOrg({
+      ...input,
+      units_per_box: 6,
+      image_url: "org-id/item.webp",
+      tax_ids: ["iva"],
+      catalog: {
+        content_unit: "LT",
+        content_per_box: 4.5,
+        is_mobile_enabled: false,
+      },
+    });
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(
+      "save_inventory_product_catalog",
+      {
+        p_org_id: "org-id",
+        p_product: expect.objectContaining({ image_url: "org-id/item.webp" }),
+        p_details: {
+          content_unit: "LT",
+          content_per_box: 4.5,
+          content_per_unit: 0.75,
+          is_mobile_enabled: false,
+        },
+        p_tax_ids: ["iva"],
+        p_variants: [],
+      }
+    );
+  });
+
   it("creates a simple product with one RPC and no direct table writes or follow-up reads", async () => {
     expect(await createProductForOrg(input)).toEqual(product);
     expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(

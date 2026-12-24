@@ -21,6 +21,10 @@ import type {
   StockPaginatedParams,
 } from "../types";
 import { calculateSalePriceFromCostAndMargin } from "../utils/price-calculations";
+import {
+  type ProductCatalog,
+  parseProductCatalog,
+} from "../utils/product-catalog";
 import { parseStockMetrics } from "../utils/stock-metrics-schema";
 import { getDefaultWarehouseId } from "./default-warehouse.service";
 import {
@@ -177,6 +181,7 @@ export type CreateProductInput = {
   boxes_per_pallet?: number;
   weight_per_unit?: number;
   image_url?: string;
+  catalog?: ProductCatalog;
   tracks_stock_units?: boolean;
   has_variants?: boolean;
   talles?: string[];
@@ -524,14 +529,19 @@ export async function createProductForOrg(
   const supabase = await createClient();
   const baseProductData = buildProductCreationPayload(input);
 
-  const { data: productData, error: productError } = await supabase
-    .rpc("create_inventory_product", {
-      p_org_id: org.id,
-      p_product: baseProductData,
-      p_variants: combinations,
-      ...(tax_ids ? { p_tax_ids: [...new Set(tax_ids.filter(Boolean))] } : {}),
-    })
-    .single();
+  const args = {
+    p_org_id: org.id,
+    p_product: baseProductData,
+    p_variants: combinations,
+    ...(tax_ids ? { p_tax_ids: [...new Set(tax_ids.filter(Boolean))] } : {}),
+  };
+  const creation = input.catalog
+    ? supabase.rpc("save_inventory_product_catalog", {
+        ...args,
+        p_details: parseProductCatalog(input.catalog, input.units_per_box),
+      })
+    : supabase.rpc("create_inventory_product", args);
+  const { data: productData, error: productError } = await creation.single();
 
   if (productError || !productData) {
     throw new Error(
@@ -672,40 +682,50 @@ export async function updateProductForOrg(
     }
   }
 
-  const { data, error } = await supabase
-    .from("products")
-    .update({
-      name: name.trim(),
-      sku: normalizedSku,
-      ...(normalizedBarcode !== undefined
-        ? { barcode: normalizedBarcode }
-        : {}),
-      description: sanitizeOptionalText(description),
-      brand: sanitizeOptionalText(brand),
-      accounting_account_code: sanitizeOptionalText(accounting_account_code),
-      ...(profit_margin !== undefined
-        ? { profit_margin: profit_margin ?? null }
-        : {}),
-      ...(min_stock !== undefined ? { min_stock: min_stock ?? null } : {}),
-      ...(typeof sale_price === "number" ? { sale_price } : {}),
-      category_id: category_id || null,
-      supplier_id: supplier_id || null,
-      unit_of_measure,
-      units_per_box: units_per_box || null,
-      boxes_per_pallet: boxes_per_pallet || null,
-      weight_per_unit: weight_per_unit || null,
-      image_url: sanitizeOptionalText(image_url),
-      ...(typeof is_active === "boolean" ? { is_active } : {}),
-      ...(normalizedTracksUnits !== undefined
-        ? { tracks_stock_units: normalizedTracksUnits }
-        : {}),
-      ...(has_variants !== undefined ? { has_variants } : {}),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", productId)
-    .eq("organization_id", org.id)
-    .select("*")
-    .maybeSingle();
+  const changes = {
+    name: name.trim(),
+    sku: normalizedSku,
+    ...(normalizedBarcode !== undefined ? { barcode: normalizedBarcode } : {}),
+    description: sanitizeOptionalText(description),
+    brand: sanitizeOptionalText(brand),
+    accounting_account_code: sanitizeOptionalText(accounting_account_code),
+    ...(profit_margin !== undefined
+      ? { profit_margin: profit_margin ?? null }
+      : {}),
+    ...(min_stock !== undefined ? { min_stock: min_stock ?? null } : {}),
+    ...(typeof sale_price === "number" ? { sale_price } : {}),
+    category_id: category_id || null,
+    supplier_id: supplier_id || null,
+    unit_of_measure,
+    units_per_box: units_per_box || null,
+    boxes_per_pallet: boxes_per_pallet || null,
+    weight_per_unit: weight_per_unit || null,
+    ...(image_url !== undefined
+      ? { image_url: sanitizeOptionalText(image_url) }
+      : {}),
+    ...(typeof is_active === "boolean" ? { is_active } : {}),
+    ...(normalizedTracksUnits !== undefined
+      ? { tracks_stock_units: normalizedTracksUnits }
+      : {}),
+    ...(has_variants !== undefined ? { has_variants } : {}),
+    updated_at: new Date().toISOString(),
+  };
+  const { data, error } = input.catalog
+    ? await supabase
+        .rpc("save_inventory_product_catalog", {
+          p_org_id: org.id,
+          p_product_id: productId,
+          p_product: changes,
+          p_details: parseProductCatalog(input.catalog, input.units_per_box),
+        })
+        .maybeSingle()
+    : await supabase
+        .from("products")
+        .update(changes)
+        .eq("id", productId)
+        .eq("organization_id", org.id)
+        .select("*")
+        .maybeSingle();
 
   if (error) {
     throw new Error(
@@ -1500,7 +1520,10 @@ const fetchProductWithRelations = async (
       `
         *,
         categories!products_category_id_fkey ( id, name ),
-        suppliers!products_supplier_id_fkey ( id, name )
+        suppliers!products_supplier_id_fkey ( id, name ),
+        unit_presentation:product_presentations!products_organization_id_unit_presentation_id_fkey(id,code,name),
+        box_presentation:product_presentations!products_organization_id_box_presentation_id_fkey(id,code,name),
+        supplier_codes:product_suppliers(supplier_id,supplier_product_code)
       `
     )
     .eq("organization_id", orgId)

@@ -93,6 +93,41 @@ describe("product import row validation", () => {
     expect(mocks.revalidate).not.toHaveBeenCalled();
   });
 
+  it("imports optional catalog fields and resolves the supplier by organization", async () => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    references({ suppliers: [{ id, name: "MACATA" }] });
+    const result = await run([
+      {
+        ...row,
+        units_per_box: 6,
+        content_unit: "LT",
+        content_per_box: "4,5",
+        weight_per_box: 0,
+        box_barcode: "0012",
+        supplier_product_code: "0007",
+        is_alcoholic: "Sí",
+        is_mobile_enabled: "NO",
+        original_created_at: "09/12/2026",
+      },
+    ]);
+    expect(result.imported).toBe(1);
+    expect(mocks.create.mock.calls[0][0].catalog).toMatchObject({
+      content_per_unit: 0.75,
+      weight_per_box: null,
+      is_alcoholic: true,
+      is_mobile_enabled: false,
+      original_created_at: "2026-12-09",
+      box_barcode: "0012",
+      supplier_codes: [{ supplier_id: id, supplier_product_code: "0007" }],
+    });
+  });
+
+  it("rejects a presentation missing from the organization catalog", async () => {
+    const result = await run([{ ...row, box_presentation: "XX" }]);
+    expect(result.errors?.[0]).toContain("presentación");
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
   it("rejects ambiguous suppliers", async () => {
     references({
       suppliers: [

@@ -1,5 +1,6 @@
 import type { WorkSheet } from "xlsx";
 import { utils, write } from "xlsx";
+import { productImportColumns } from "./product-import-columns";
 
 export type ProductTemplateRow = {
   nombre: string;
@@ -112,6 +113,11 @@ type TemplateColumn = {
   required: boolean;
 };
 
+const catalogColumns = productImportColumns.map(([, header, description]) => ({
+  header,
+  description,
+  required: false,
+}));
 const TEMPLATE_COLUMNS: Record<TemplateType, TemplateColumn[]> = {
   products: [
     {
@@ -187,6 +193,7 @@ const TEMPLATE_COLUMNS: Record<TemplateType, TemplateColumn[]> = {
         "Nombres de impuestos separados por coma (opcional, ej: IVA 21%, Percepción IIBB 3%).",
       required: false,
     },
+    ...catalogColumns,
   ],
   products_variants: [
     {
@@ -274,6 +281,7 @@ const TEMPLATE_COLUMNS: Record<TemplateType, TemplateColumn[]> = {
         "Nombres de impuestos separados por coma (opcional, ej: IVA 21%, Percepción IIBB 3%).",
       required: false,
     },
+    ...catalogColumns,
   ],
   stock: [
     {

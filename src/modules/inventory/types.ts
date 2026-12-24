@@ -1,11 +1,15 @@
 // biome-ignore lint/style/noExportedImports: re-export needed for module consumers
 import type { PaginatedResult, SortParam } from "@/types/pagination";
 import type { Database } from "@/types/supabase";
+import type { Presentation, ProductCatalog } from "./utils/product-catalog";
 export type { PaginatedResult, SortParam };
 
 // Campo incorporado por migración; regenerar src/types/supabase.ts al desplegarla.
 export type Product = Database["public"]["Tables"]["products"]["Row"] & {
   is_invisible?: boolean;
+  unit_presentation?: Presentation | null;
+  box_presentation?: Presentation | null;
+  supplier_codes?: ProductCatalog["supplier_codes"];
 };
 export type ProductVariant =
   Database["public"]["Tables"]["product_variants"]["Row"];

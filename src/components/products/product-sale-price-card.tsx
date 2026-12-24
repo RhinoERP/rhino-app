@@ -195,7 +195,6 @@ export function ProductSalePriceCard({
         units_per_box: product.units_per_box ?? undefined,
         boxes_per_pallet: product.boxes_per_pallet ?? undefined,
         weight_per_unit: product.weight_per_unit ?? undefined,
-        image_url: product.image_url ?? undefined,
         is_active: product.is_active ?? true,
         tracks_stock_units: Boolean(product.tracks_stock_units),
       });

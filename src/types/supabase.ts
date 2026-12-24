@@ -9541,8 +9541,30 @@ export type Database = {
                     }
                 ];
             };
+            product_presentations: {
+                Row: { id: string; organization_id: string; code: string; name: string };
+                Insert: { id?: string; organization_id: string; code: string; name: string };
+                Update: { id?: string; organization_id?: string; code?: string; name?: string };
+                Relationships: [];
+            };
+            product_suppliers: {
+                Row: { id: string; organization_id: string; product_id: string; supplier_id: string; supplier_product_code: string };
+                Insert: { id?: string; organization_id: string; product_id: string; supplier_id: string; supplier_product_code: string };
+                Update: { id?: string; organization_id?: string; product_id?: string; supplier_id?: string; supplier_product_code?: string };
+                Relationships: [];
+            };
             products: {
                 Row: {
+                    is_alcoholic: boolean | null;
+                    is_mobile_enabled: boolean | null;
+                    box_barcode: string | null;
+                    box_presentation_id: string | null;
+                    unit_presentation_id: string | null;
+                    content_unit: Database["public"]["Enums"]["product_content_unit"] | null;
+                    content_per_unit: number | null;
+                    content_per_box: number | null;
+                    weight_per_box: number | null;
+                    original_created_at: string | null;
                     accounting_account_code: string | null;
                     accounting_account_name: string | null;
                     barcode: string | null;
@@ -9578,6 +9600,16 @@ export type Database = {
                 };
                 ComputedFields: never;
                 Insert: {
+                    is_alcoholic?: boolean | null;
+                    is_mobile_enabled?: boolean | null;
+                    box_barcode?: string | null;
+                    box_presentation_id?: string | null;
+                    unit_presentation_id?: string | null;
+                    content_unit?: Database["public"]["Enums"]["product_content_unit"] | null;
+                    content_per_unit?: number | null;
+                    content_per_box?: number | null;
+                    weight_per_box?: number | null;
+                    original_created_at?: string | null;
                     accounting_account_code?: string | null;
                     accounting_account_name?: string | null;
                     barcode?: string | null;
@@ -9612,6 +9644,16 @@ export type Database = {
                     weight_per_unit?: number | null;
                 };
                 Update: {
+                    is_alcoholic?: boolean | null;
+                    is_mobile_enabled?: boolean | null;
+                    box_barcode?: string | null;
+                    box_presentation_id?: string | null;
+                    unit_presentation_id?: string | null;
+                    content_unit?: Database["public"]["Enums"]["product_content_unit"] | null;
+                    content_per_unit?: number | null;
+                    content_per_box?: number | null;
+                    weight_per_box?: number | null;
+                    original_created_at?: string | null;
                     accounting_account_code?: string | null;
                     accounting_account_name?: string | null;
                     barcode?: string | null;
@@ -18039,6 +18081,11 @@ export type Database = {
                     idempotent: boolean;
                 }[];
             };
+            save_inventory_product_catalog: {
+                Args: { p_org_id: string; p_product: Json; p_details: Json; p_product_id?: string; p_variants?: Json; p_tax_ids?: string[] };
+                Returns: Database["public"]["Tables"]["products"]["Row"][];
+                SetofOptions: { from: "*"; to: "products"; isOneToOne: false; isSetofReturn: true };
+            };
             create_inventory_product: {
                 Args: {
                     p_org_id: string;
@@ -18047,6 +18094,16 @@ export type Database = {
                     p_variants?: Json;
                 };
                 Returns: {
+                    is_alcoholic: boolean | null;
+                    is_mobile_enabled: boolean | null;
+                    box_barcode: string | null;
+                    box_presentation_id: string | null;
+                    unit_presentation_id: string | null;
+                    content_unit: Database["public"]["Enums"]["product_content_unit"] | null;
+                    content_per_unit: number | null;
+                    content_per_box: number | null;
+                    weight_per_box: number | null;
+                    original_created_at: string | null;
                     accounting_account_code: string | null;
                     accounting_account_name: string | null;
                     barcode: string | null;
@@ -20622,6 +20679,7 @@ export type Database = {
             sales_return_resolution: "RESTOCK" | "REPLACEMENT" | "CREDIT" | "REFUND" | "DISCARD";
             sales_return_status: "REQUESTED" | "RECEIVED" | "APPROVED" | "REJECTED" | "CLOSED";
             stock_movement_type: "INBOUND" | "OUTBOUND" | "ADJUSTMENT" | "TRANSFER" | "POS_SALE";
+            product_content_unit: "LT" | "KG" | "UN";
             unit_of_measure_type: "UN" | "KG" | "LT" | "MT" | "CAJA";
         };
         CompositeTypes: {
@@ -20804,6 +20862,7 @@ export const Constants = [{
                     "TRANSFER",
                     "POS_SALE",
                 ],
+                product_content_unit: ["LT", "KG", "UN"],
                 unit_of_measure_type: ["UN", "KG", "LT", "MT", "CAJA"],
             },
         },
@@ -20836,7 +20895,7 @@ export const Constants = [{
                     "REQUESTED", "RECEIVED", "APPROVED", "REJECTED", "CLOSED",
                 ], stock_movement_type: [
                     "INBOUND", "OUTBOUND", "ADJUSTMENT", "TRANSFER", "POS_SALE",
-                ], unit_of_measure_type: ["UN", "KG", "LT", "MT", "CAJA"],
+                ], product_content_unit: ["LT", "KG", "UN"], unit_of_measure_type: ["UN", "KG", "LT", "MT", "CAJA"],
             },
         },
     } as const];

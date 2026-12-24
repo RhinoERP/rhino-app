@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { usePermissions } from "@/components/auth/permissions-provider";
 import { AddProductDialog } from "@/components/products/add-product-dialog";
+import { ProductImage } from "@/components/products/product-image";
 import { ProductVisibilityControl } from "@/components/products/product-visibility-control";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -153,7 +154,6 @@ export function ProductInfoCard({
         units_per_box: product.units_per_box ?? undefined,
         boxes_per_pallet: product.boxes_per_pallet ?? undefined,
         weight_per_unit: product.weight_per_unit ?? undefined,
-        image_url: product.image_url ?? undefined,
         is_active: targetStatus,
         tracks_stock_units: Boolean(product.tracks_stock_units),
       });
@@ -199,6 +199,7 @@ export function ProductInfoCard({
             ) : null}
           </CardHeader>
           <CardContent className="space-y-6">
+            <ProductImage name={product.name} path={product.image_url} />
             {canManageInventory && can("inventory.invisible") && (
               <ProductVisibilityControl orgSlug={orgSlug} product={product} />
             )}
@@ -347,6 +348,7 @@ export function ProductInfoCard({
               </div>
             </div>
 
+            <CatalogSummary product={product} suppliers={suppliers} />
             {/* Dates - Desktop only */}
             <div className="hidden space-y-4 lg:block">
               <Separator />
@@ -446,5 +448,57 @@ export function ProductInfoCard({
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+function CatalogSummary({
+  product,
+  suppliers,
+}: Pick<ProductInfoCardProps, "product" | "suppliers">) {
+  function flag(value?: boolean | null) {
+    if (value == null) {
+      return null;
+    }
+    return value ? "Sí" : "No";
+  }
+  function content(value?: number | null) {
+    return value
+      ? `${value.toLocaleString("es-AR", { maximumFractionDigits: 8 })} ${product.content_unit ?? "(unidad pendiente)"}`
+      : null;
+  }
+  const rows = [
+    ["Alcohólico", flag(product.is_alcoholic)],
+    ["Habilitado para móvil", flag(product.is_mobile_enabled)],
+    [
+      "Alta original",
+      product.original_created_at?.split("-").reverse().join("/"),
+    ],
+    ["Barras del bulto", product.box_barcode],
+    ["Presentación individual", product.unit_presentation?.name],
+    ["Presentación del bulto", product.box_presentation?.name],
+    ["Contenido individual", content(product.content_per_unit)],
+    ["Contenido por bulto", content(product.content_per_box)],
+    [
+      "Peso por bulto",
+      product.weight_per_box ? `${product.weight_per_box} kg` : null,
+    ],
+    ...(product.supplier_codes ?? []).map((row) => [
+      `Código · ${suppliers.find((s) => s.id === row.supplier_id)?.name ?? "Proveedor"}`,
+      row.supplier_product_code,
+      row.supplier_id,
+    ]),
+  ].filter(([, value]) => value);
+  if (!rows.length) {
+    return null;
+  }
+  return (
+    <dl className="grid gap-2 border-t pt-4 text-sm">
+      {rows.map(([label, value, id]) => (
+        <div className="flex justify-between gap-3" key={id ?? label}>
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="break-all text-right font-medium">{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }

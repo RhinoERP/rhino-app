@@ -3,11 +3,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { normalizeData, parseExcelFile } from "@/lib/excel-parser";
+import { productImportColumns } from "@/lib/product-import-columns";
 import { createClient } from "@/lib/supabase/server";
 import { parseCustomerPaymentDays } from "@/modules/customers/utils/customer-payment-days";
 import { createProductForOrg } from "@/modules/inventory/service/inventory.service";
 import { setWarehouseStockBalance } from "@/modules/inventory/service/stock-maintenance.service";
 import { getAvailableWarehouses } from "@/modules/inventory/service/warehouse-stock.service";
+import { parseProductCatalog } from "@/modules/inventory/utils/product-catalog";
 import {
   resolveProductImportSupplier,
   resolveProductImportVariants,
@@ -160,7 +162,90 @@ function getUnitOfMeasure(
   return UNIT_MAP[sanitizedUnit] || "UN";
 }
 
+type PresentationMap = Map<string, string>;
+
+function importCatalog(
+  row: Record<string, unknown>,
+  presentations: PresentationMap,
+  units?: number,
+  supplierId?: string
+) {
+  const text = (key: string) => String(row[key] ?? "").trim();
+  if (!productImportColumns.some(([key]) => text(key))) {
+    return;
+  }
+  function flag(key: string) {
+    const value = text(key).toUpperCase();
+    if (!value) {
+      return null;
+    }
+    if (["SI", "SÍ", "TRUE", "1"].includes(value)) {
+      return true;
+    }
+    if (["NO", "FALSE", "0"].includes(value)) {
+      return false;
+    }
+    throw new Error(`Valor inválido en ${key}. Usá Sí o No.`);
+  }
+  function amount(key: string) {
+    if (!text(key)) {
+      return;
+    }
+    const n = parseNumericField(row[key]);
+    if (n === undefined || n < 0) {
+      throw new Error(`Medida inválida en ${key}.`);
+    }
+    return n;
+  }
+  function presentation(key: string) {
+    if (!text(key)) {
+      return null;
+    }
+    const id = presentations.get(text(key).toUpperCase());
+    if (!id) {
+      throw new Error(`No existe la presentación "${text(key)}".`);
+    }
+    return id;
+  }
+  const code = text("supplier_product_code");
+  if (code && !supplierId) {
+    throw new Error("Falta el proveedor para el código indicado.");
+  }
+  let date: string | null = null;
+  if (text("original_created_at")) {
+    try {
+      date = normalizeSaleDate(row.original_created_at);
+    } catch {
+      throw new Error("Fecha de alta original inválida.");
+    }
+  }
+  const unit = text("content_unit").toUpperCase();
+  if (unit !== "" && unit !== "LT" && unit !== "KG" && unit !== "UN") {
+    throw new Error("Unidad de contenido inválida. Usá LT, KG o UN.");
+  }
+  return parseProductCatalog(
+    {
+      is_alcoholic: flag("is_alcoholic"),
+      is_mobile_enabled: flag("is_mobile_enabled"),
+      box_barcode: text("box_barcode") === "0" ? null : text("box_barcode"),
+      unit_presentation_id: presentation("unit_presentation"),
+      box_presentation_id: presentation("box_presentation"),
+      content_unit: unit || null,
+      content_per_box: amount("content_per_box"),
+      content_per_unit: amount("content_per_unit"),
+      weight_per_box: amount("weight_per_box"),
+      original_created_at: date,
+      supplier_codes:
+        code && supplierId
+          ? [{ supplier_id: supplierId, supplier_product_code: code }]
+          : [],
+    },
+    units
+  );
+}
+
 type ProcessProductRowOptions = {
+  presentations: PresentationMap;
   row: Record<string, unknown>;
   index: number;
   orgSlug: string;
@@ -329,6 +414,12 @@ async function processProductRow(
     units_per_box,
     boxes_per_pallet,
     weight_per_unit,
+    catalog: importCatalog(
+      row,
+      options.presentations,
+      units_per_box,
+      supplier_id
+    ),
     has_variants: hasVariantInput,
     talles: hasVariantInput ? talles : undefined,
     colores: hasVariantInput ? colores : undefined,
@@ -362,44 +453,58 @@ async function fetchProductImportReferencePages<Row>(
   }
 }
 
-async function prepareProductImportData(orgId: string) {
+async function prepareProductImportData(
+  orgId: string,
+  includePresentations: boolean
+) {
   const supabase = await createClient();
 
-  const [categories, suppliers, products, taxes] = await Promise.all([
-    fetchProductImportReferencePages("las categorías", (from, to) =>
-      supabase
-        .from("categories")
-        .select("id, name")
-        .eq("organization_id", orgId)
-        .order("id")
-        .range(from, to)
-    ),
-    fetchProductImportReferencePages("los proveedores", (from, to) =>
-      supabase
-        .from("suppliers")
-        .select("id, name")
-        .eq("organization_id", orgId)
-        .order("id")
-        .range(from, to)
-    ),
-    fetchProductImportReferencePages("los productos", (from, to) =>
-      supabase
-        .from("products")
-        .select("sku, supplier_id, barcode")
-        .eq("organization_id", orgId)
-        .order("id")
-        .range(from, to)
-    ),
-    fetchProductImportReferencePages("los impuestos", (from, to) =>
-      supabase
-        .from("taxes")
-        .select("id, name")
-        .eq("organization_id", orgId)
-        .eq("is_active", true)
-        .order("id")
-        .range(from, to)
-    ),
-  ]);
+  const [categories, suppliers, products, taxes, presentations] =
+    await Promise.all([
+      fetchProductImportReferencePages("las categorías", (from, to) =>
+        supabase
+          .from("categories")
+          .select("id, name")
+          .eq("organization_id", orgId)
+          .order("id")
+          .range(from, to)
+      ),
+      fetchProductImportReferencePages("los proveedores", (from, to) =>
+        supabase
+          .from("suppliers")
+          .select("id, name")
+          .eq("organization_id", orgId)
+          .order("id")
+          .range(from, to)
+      ),
+      fetchProductImportReferencePages("los productos", (from, to) =>
+        supabase
+          .from("products")
+          .select("sku, supplier_id, barcode")
+          .eq("organization_id", orgId)
+          .order("id")
+          .range(from, to)
+      ),
+      fetchProductImportReferencePages("los impuestos", (from, to) =>
+        supabase
+          .from("taxes")
+          .select("id, name")
+          .eq("organization_id", orgId)
+          .eq("is_active", true)
+          .order("id")
+          .range(from, to)
+      ),
+      includePresentations
+        ? fetchProductImportReferencePages("las presentaciones", (from, to) =>
+            supabase
+              .from("product_presentations")
+              .select("id, code")
+              .eq("organization_id", orgId)
+              .order("id")
+              .range(from, to)
+          )
+        : [],
+    ]);
 
   const existingCombinations = new Set(
     products.map((p) => `${p.supplier_id || "null"}:${p.sku.toLowerCase()}`)
@@ -412,6 +517,7 @@ async function prepareProductImportData(orgId: string) {
   );
 
   return {
+    presentations: new Map(presentations.map((p) => [p.code, p.id])),
     categories,
     suppliers,
     taxes,
@@ -421,6 +527,7 @@ async function prepareProductImportData(orgId: string) {
 }
 
 type ProcessProductRowsOptions = {
+  presentations: PresentationMap;
   normalizedData: Record<string, unknown>[];
   orgSlug: string;
   categories: Category[] | null;
@@ -449,6 +556,7 @@ async function processProductRows(options: ProcessProductRowsOptions) {
   for (const [index, row] of normalizedData.entries()) {
     try {
       const result = await processProductRow({
+        presentations: options.presentations,
         row,
         index,
         orgSlug,
@@ -509,14 +617,21 @@ export async function importProducts(
     }
 
     const {
+      presentations,
       categories,
       suppliers,
       taxes,
       existingCombinations,
       existingBarcodes,
-    } = await prepareProductImportData(org.id);
+    } = await prepareProductImportData(
+      org.id,
+      normalizedData.some(
+        (row) => row.box_presentation || row.unit_presentation
+      )
+    );
 
     const { imported, errors, skipped } = await processProductRows({
+      presentations,
       normalizedData,
       orgSlug,
       categories,

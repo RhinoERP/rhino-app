@@ -1,4 +1,9 @@
 import { read, utils } from "xlsx";
+import { productImportColumns } from "./product-import-columns";
+
+const productHeaders = Object.fromEntries(
+  productImportColumns.map(([key, label]) => [label, key])
+);
 
 export type ParsedRow = Record<string, unknown>;
 
@@ -92,6 +97,7 @@ export async function parseExcelFile(file: File): Promise<ParseResult> {
 export function normalizeFieldName(spanishName: string): string {
   const fieldMap: Record<string, string> = {
     // Products
+    ...productHeaders,
     Nombre: "name",
     "Código SKU": "sku",
     "Código de barras": "barcode",

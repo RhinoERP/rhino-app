@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CaretUpDownIcon, CheckIcon, PlusIcon, X } from "@phosphor-icons/react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
@@ -50,14 +50,25 @@ import {
   getProductVariantsAction,
   updateProductAction,
 } from "@/modules/inventory/actions/product.actions";
+import { getProductPresentations } from "@/modules/inventory/actions/product-presentations";
 import { stockMetricsQueryKey } from "@/modules/inventory/queries/query-keys";
 import type { Product } from "@/modules/inventory/types";
+import {
+  catalogChanges,
+  type ProductCatalog,
+} from "@/modules/inventory/utils/product-catalog";
 import {
   normalizeTalleValue,
   normalizeVariantValue,
 } from "@/modules/inventory/utils/variant-utils";
 import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
 import type { Tax } from "@/modules/taxes/types";
+import { ProductCatalogFields } from "./product-catalog-fields";
+import {
+  discardProductImage,
+  ProductImage,
+  uploadProductImage,
+} from "./product-image";
 import { VariantCombinationPreview } from "./variant-combination-preview";
 
 const productSchema = z
@@ -82,7 +93,6 @@ const productSchema = z
     boxes_per_pallet: z.number().optional(),
     weight_per_unit: z.number().optional(),
     tracks_stock_units: z.boolean().optional(),
-    image_url: z.string().optional(),
     accounting_account_code: z.string().optional(),
     has_variants: z.boolean().optional(),
     talles: z.array(z.string().min(1)).optional(),
@@ -154,6 +164,13 @@ export function AddProductDialog({
   const router = useRouter();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [catalog, setCatalog] = useState<ProductCatalog>({});
+  const [photo, setPhoto] = useState<File | null | undefined>();
+  const options = useQuery({
+    queryKey: ["product-presentations", orgSlug],
+    queryFn: () => getProductPresentations(orgSlug),
+    enabled: open,
+  });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [categorySearch, setCategorySearch] = useState("");
@@ -187,7 +204,6 @@ export function AddProductDialog({
       weight_per_unit:
         (product as unknown as { weight_per_unit?: number })?.weight_per_unit ??
         undefined,
-      image_url: product?.image_url || "",
       tracks_stock_units: Boolean(product?.tracks_stock_units),
       accounting_account_code:
         (product as unknown as { accounting_account_code?: string })
@@ -249,6 +265,8 @@ export function AddProductDialog({
   }, [open, product?.id, product?.has_variants, orgSlug]);
 
   const resetForm = () => {
+    setCatalog({});
+    setPhoto(undefined);
     setErrorMessage(null);
     setTalles([]);
     setColores([]);
@@ -319,6 +337,7 @@ export function AddProductDialog({
       (values.unit_of_measure === "KG" || values.unit_of_measure === "LT") &&
       Boolean(values.tracks_stock_units);
 
+    const details = catalogChanges(catalog, product, values.units_per_box);
     const payload = {
       ...values,
       barcode: values.barcode?.trim() ?? "",
@@ -328,7 +347,7 @@ export function AddProductDialog({
       supplier_id: values.supplier_id || undefined,
       brand: values.brand?.trim() || undefined,
       description: values.description?.trim() || undefined,
-      image_url: values.image_url?.trim() || undefined,
+      catalog: Object.keys(details).length ? details : undefined,
       units_per_box: normalizeOptionalNumber(values.units_per_box),
       boxes_per_pallet: normalizeOptionalNumber(values.boxes_per_pallet),
       weight_per_unit: normalizeOptionalNumber(values.weight_per_unit),
@@ -340,6 +359,8 @@ export function AddProductDialog({
       tax_ids: values.tax_ids ?? [],
     };
 
+    const orgId = options.data?.orgId ?? product?.organization_id;
+    let uploaded: string | undefined;
     try {
       if (isEditing && !product) {
         throw new Error("Producto no encontrado para actualizar");
@@ -350,14 +371,25 @@ export function AddProductDialog({
         throw new Error("ID de producto faltante");
       }
 
+      if (photo) {
+        if (!orgId) {
+          throw new Error(
+            "No se pudo identificar la organización de la imagen."
+          );
+        }
+        uploaded = await uploadProductImage(orgId, photo);
+      }
+      const image_url = photo === null ? "" : uploaded;
       const actionResult = isEditing
         ? await updateProductAction({
             ...payload,
+            image_url,
             orgSlug,
             productId: productId ?? "",
           })
         : await createProductAction({
             ...payload,
+            image_url,
             orgSlug,
           });
 
@@ -368,8 +400,14 @@ export function AddProductDialog({
         );
       }
 
+      if (orgId && photo !== undefined) {
+        await discardProductImage(orgId, product?.image_url);
+      }
       handleSuccess();
     } catch (error) {
+      if (orgId && uploaded) {
+        await discardProductImage(orgId, uploaded);
+      }
       handleError(error);
     }
   };
@@ -996,6 +1034,64 @@ export function AddProductDialog({
               </>
             )}
 
+            <fieldset
+              className="grid gap-4 border-t pt-4"
+              disabled={isSubmitting}
+            >
+              <legend className="pr-2 font-medium">
+                Imagen y datos opcionales
+              </legend>
+              <ProductImage
+                file={photo}
+                name={product?.name ?? "Vista previa del producto"}
+                path={photo === null ? null : product?.image_url}
+              />
+              <label className="grid gap-2 text-sm" htmlFor="product-image">
+                Imagen del producto (JPG, PNG o WebP, hasta 5 MB)
+                <Input
+                  accept="image/jpeg,image/png,image/webp"
+                  id="product-image"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      setPhoto(file);
+                    }
+                    e.target.value = "";
+                  }}
+                  type="file"
+                />
+              </label>
+              {(photo || (photo !== null && product?.image_url)) && (
+                <Button
+                  className="justify-self-start"
+                  onClick={() => setPhoto(null)}
+                  type="button"
+                  variant="outline"
+                >
+                  Quitar imagen
+                </Button>
+              )}
+              {photo !== undefined && product?.image_url && (
+                <Button
+                  className="justify-self-start"
+                  onClick={() => setPhoto(undefined)}
+                  type="button"
+                  variant="ghost"
+                >
+                  Restaurar imagen original
+                </Button>
+              )}
+              <ProductCatalogFields
+                changes={catalog}
+                onChange={setCatalog}
+                options={options.data?.presentations}
+                orgSlug={orgSlug}
+                product={product}
+                refresh={options.refetch}
+                suppliers={suppliers}
+                units={watch("units_per_box")}
+              />
+            </fieldset>
             {errorMessage && (
               <div className="rounded-md bg-red-50 p-3 text-red-800 text-sm dark:bg-red-900/20 dark:text-red-400">
                 {errorMessage}
