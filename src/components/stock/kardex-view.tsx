@@ -44,6 +44,7 @@ import {
   kardexMovementLabel,
   PENDING_VALUATION,
 } from "@/modules/inventory/kardex/kardex-labels";
+import { KardexAdjustmentCostDialog } from "./kardex-adjustment-cost-dialog";
 import {
   type KardexCostSourceSelection,
   KardexInvoiceDialog,
@@ -454,6 +455,8 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
                     {report.rows.map((row) => (
                       <KardexTableRow
                         key={row.id}
+                        onCostSaved={load}
+                        orgSlug={orgSlug}
                         report={report}
                         row={row}
                         warehouseId={warehouseId}
@@ -770,10 +773,14 @@ function KardexCostEntry({
 }
 
 function KardexTableRow({
+  onCostSaved,
+  orgSlug,
   report,
   row,
   warehouseId,
 }: {
+  onCostSaved: () => void;
+  orgSlug: string;
   report: Report;
   row: Report["rows"][number];
   warehouseId: string;
@@ -822,6 +829,18 @@ function KardexTableRow({
           </span>
         ) : (
           KARDEX_SOURCE_LABELS[row.costSource]
+        )}
+        {row.manualAdjustment && (
+          <div>
+            <KardexAdjustmentCostDialog
+              current={row.manualAdjustment.current}
+              lot={lot?.name ?? row.lotId}
+              movementId={row.id}
+              onSaved={onCostSaved}
+              orgSlug={orgSlug}
+              stockUnit={report.product.unit}
+            />
+          </div>
         )}
       </td>
     </tr>

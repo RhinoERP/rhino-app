@@ -11,6 +11,7 @@ import {
   type KardexOpening,
   type KardexRow,
 } from "./kardex-engine";
+import { isManualAdjustmentEntry } from "./manual-adjustment-cost";
 
 export type ReportInput = {
   productId: string;
@@ -22,6 +23,7 @@ export type ReportInput = {
   openingCosts: Map<string, OpeningCostDetail>;
   receiptCosts: Map<string, ReceiptCostDetail>;
   returnOrigins?: ReadonlyMap<string, string>;
+  manualCosts?: ReadonlyMap<string, number>;
   transferItems: Array<{
     id: string;
     transfer_id: string;
@@ -130,10 +132,12 @@ export function ledgerEvents(input: ReportInput) {
       ? input.receiptCosts.get(capture.purchase_receipt_item_id)
       : undefined;
     const kind = movementType(movement);
-    const cost =
-      capture && delta > 0 && kind !== "TRANSFERENCIA"
-        ? sourceForEntry(capture, receiptCost)
-        : { unitCost: null, costSource: "SIN_COSTO" as KardexCostSource };
+    const cost = movementCost(movement, {
+      kind,
+      capture,
+      receiptCost,
+      manualCosts: input.manualCosts,
+    });
     return {
       id: movement.id,
       date: capture?.captured_at ?? movement.created_at ?? "",
@@ -157,6 +161,34 @@ export function ledgerEvents(input: ReportInput) {
     };
   });
   return { openings, movements };
+}
+
+function movementCost(
+  movement: Movement,
+  {
+    kind,
+    capture,
+    receiptCost,
+    manualCosts,
+  }: {
+    kind: string;
+    capture: Capture | undefined;
+    receiptCost: ReceiptCostDetail | undefined;
+    manualCosts: ReportInput["manualCosts"];
+  }
+): { unitCost: number | null; costSource: KardexCostSource } {
+  const manual = manualCosts?.get(movement.id);
+  if (manual !== undefined && isManualAdjustmentEntry(movement)) {
+    return { unitCost: manual, costSource: "COSTO_INFORMADO" };
+  }
+  if (
+    capture &&
+    movement.new_stock > movement.previous_stock &&
+    kind !== "TRANSFERENCIA"
+  ) {
+    return sourceForEntry(capture, receiptCost);
+  }
+  return { unitCost: null, costSource: "SIN_COSTO" };
 }
 
 type VisibleBalance = { quantity: number; value: number | null };

@@ -4,13 +4,18 @@ import { loadKardexCosts } from "./kardex-costs.service";
 import {
   batchesPaged,
   findVisibleProduct,
+  loadManualAdjustmentCosts,
   readLedger,
   readReturnOrigins,
   requireEnabled,
   requireKardexAccess,
 } from "./kardex-data.service";
-import { canReconcileKardex } from "./kardex-permissions";
+import {
+  canReconcileKardex,
+  canRecordManualAdjustmentCost,
+} from "./kardex-permissions";
 import { calculateReport, rangeKardex } from "./kardex-report";
+import { isManualAdjustmentEntry } from "./manual-adjustment-cost";
 
 export async function getKardexReport(input: {
   orgSlug: string;
@@ -32,6 +37,16 @@ export async function getKardexReport(input: {
   }
   const product = await findVisibleProduct(context, input.productId);
   const ledger = await readLedger(context, input.productId);
+  const adjustmentIds = ledger.movements
+    .filter(isManualAdjustmentEntry)
+    .map(({ id }) => id);
+  const [allocations, returnOrigins] = await Promise.all([
+    loadManualAdjustmentCosts(context, adjustmentIds),
+    readReturnOrigins(context, ledger.movements),
+  ]);
+  const manualCosts = new Map(
+    allocations.map((row) => [row.movement_id, row.unit_cost_ars])
+  );
   const costs = await loadKardexCosts(
     context,
     ledger.lots,
@@ -65,7 +80,8 @@ export async function getKardexReport(input: {
     ...ledger,
     ...costs,
     transferItems,
-    returnOrigins: await readReturnOrigins(context, ledger.movements),
+    returnOrigins,
+    manualCosts,
   });
   const lotById = new Map(ledger.lots.map((lot) => [lot.id, lot]));
   const inScope = (lotId: string) =>
@@ -81,6 +97,12 @@ export async function getKardexReport(input: {
     pageSize: input.exportAll ? Number.MAX_SAFE_INTEGER : 100,
     historyDiscrepancy,
   });
+  const visibleAdjustmentIds = new Set(adjustmentIds);
+  const allocationByMovement = new Map(
+    allocations.map((row) => [row.movement_id, row])
+  );
+  const canRecord =
+    !input.exportAll && canRecordManualAdjustmentCost(context.permissions);
   const openingByLot = new Map(
     ledger.openings.map((opening) => [opening.lot_id, opening])
   );
@@ -138,6 +160,13 @@ export async function getKardexReport(input: {
       };
     }),
     ...ranged,
+    rows: ranged.rows.map((row) => ({
+      ...row,
+      manualAdjustment:
+        canRecord && visibleAdjustmentIds.has(row.id)
+          ? { current: allocationByMovement.get(row.id) ?? null }
+          : null,
+    })),
     averageUnitCost:
       ranged.ending.quantity > 0 && ranged.ending.value !== null
         ? ranged.ending.value / ranged.ending.quantity

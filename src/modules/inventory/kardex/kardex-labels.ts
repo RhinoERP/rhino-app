@@ -17,6 +17,7 @@ export const KARDEX_SOURCE_LABELS: Record<KardexCostSource, string> = {
   CALCULADO: "Costo del stock",
   COSTO_PREVIO: "Costo previo",
   COSTO_ORIGINAL: "Costo de la salida original",
+  COSTO_INFORMADO: "Costo informado",
   TRANSFERENCIA: "Costo de origen",
   SIN_COSTO: PENDING_VALUATION,
 };

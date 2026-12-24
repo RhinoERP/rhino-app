@@ -9,6 +9,7 @@ export type KardexCostSource =
   | "CALCULADO"
   | "COSTO_PREVIO"
   | "COSTO_ORIGINAL"
+  | "COSTO_INFORMADO"
   | "TRANSFERENCIA"
   | "SIN_COSTO";
 
@@ -459,6 +460,9 @@ class KardexAccumulator {
   }
 
   private inheritCost(details: EventDetails, isReturn: boolean): EventDetails {
+    if (details.costSource === "COSTO_INFORMADO") {
+      return details;
+    }
     const original =
       details.originMovementId &&
       this.outboundCosts.get(details.originMovementId);

@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getOrgSettings } from "@/modules/organizations/service/org-settings.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import type { Database } from "@/types/supabase";
+import type { ManualAdjustmentCostInput } from "../kardex/manual-adjustment-cost";
 import type {
   DirectSaleTemplateProduct,
   PaginatedResult,
@@ -2296,6 +2297,7 @@ export type CreateStockMovementInput = {
   unitQuantity?: number | null;
   createdBy?: string | null;
   source?: StockMovementSource;
+  manualCost?: ManualAdjustmentCostInput;
 };
 
 /**

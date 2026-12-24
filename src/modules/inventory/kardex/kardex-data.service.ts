@@ -8,6 +8,7 @@ import { getOrganizationLayoutData } from "@/modules/organizations/service/organ
 import type { Database } from "@/types/supabase";
 import { replayHistoricalOpenings } from "./kardex-history";
 import { canReadKardex } from "./kardex-permissions";
+import { manualAdjustmentDb } from "./manual-adjustment-db";
 
 type Table = Database["public"]["Tables"];
 export type Lot = Table["product_lots"]["Row"];
@@ -16,6 +17,19 @@ export type Capture = Table["kardex_movement_costs"]["Row"] & {
   purchase_receipt_item_id?: string | null;
 };
 export type Movement = Table["stock_movements"]["Row"];
+
+export function loadManualAdjustmentCosts(
+  context: KardexContext,
+  movementIds: string[]
+) {
+  return batches(movementIds, "costos informados de ajustes", (chunk) =>
+    manualAdjustmentDb(context.db)
+      .from("kardex_manual_adjustment_costs")
+      .select("movement_id,revision_id,unit_cost_ars,reason")
+      .eq("organization_id", context.orgId)
+      .in("movement_id", chunk)
+  );
+}
 
 export type KardexContext = Awaited<ReturnType<typeof requireKardexAccess>>;
 const PAGE = 800;

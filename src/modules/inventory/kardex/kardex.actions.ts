@@ -18,7 +18,12 @@ import {
   requireKardexAccess,
   searchVisibleProducts,
 } from "./kardex-data.service";
-import { canReconcileKardex } from "./kardex-permissions";
+import {
+  canReconcileKardex,
+  canRecordManualAdjustmentCost,
+} from "./kardex-permissions";
+import { manualAdjustmentCostSchema } from "./manual-adjustment-cost";
+import { manualAdjustmentDb } from "./manual-adjustment-db";
 
 const uuid = z.uuid();
 const method = z.enum(["LOTE", "PPP", "PEPS"]);
@@ -73,6 +78,42 @@ export async function getKardexAction(orgSlug: string, input: unknown) {
       success: true as const,
       report: await getKardexReport({ orgSlug, ...values }),
     };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function recordKardexManualAdjustmentCostAction(
+  orgSlug: string,
+  input: unknown
+) {
+  try {
+    const values = manualAdjustmentCostSchema
+      .extend({
+        movementId: uuid,
+        expectedRevision: uuid.nullable(),
+      })
+      .parse(input);
+    const context = await requireKardexAccess(orgSlug);
+    requireEnabled(context);
+    if (!canRecordManualAdjustmentCost(context.permissions)) {
+      throw new Error("Sin permiso para informar costos de ajustes");
+    }
+    const { error } = await manualAdjustmentDb(await createClient()).rpc(
+      "record_kardex_manual_adjustment_cost",
+      {
+        p_org_id: context.orgId,
+        p_movement_id: values.movementId,
+        p_unit_cost_ars: values.unitCost,
+        p_reason: values.reason,
+        p_expected_revision: values.expectedRevision ?? undefined,
+      }
+    );
+    if (error) {
+      throw new Error(error.message);
+    }
+    revalidatePath(`/org/${orgSlug}/stock/kardex`);
+    return { success: true as const };
   } catch (error) {
     return failure(error);
   }

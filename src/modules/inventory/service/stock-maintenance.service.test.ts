@@ -87,6 +87,51 @@ describe("mantenimiento de stock por depósito", () => {
     );
   });
 
+  it("registra un aumento y su costo explícito en una sola RPC, incluido el cero informado", async () => {
+    await expect(
+      applyWarehouseStockMovement({
+        orgSlug: "org-a",
+        warehouseId,
+        productId: "product-a",
+        lotId: "lot-a",
+        type: "ADJUSTMENT",
+        quantity: 3,
+        unitQuantity: 2,
+        reason: "Inventario",
+        manualCost: { unitCost: 0, reason: "  Sin cargo documentado  " },
+      })
+    ).resolves.toEqual({ id: "movement-a" });
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(
+      "apply_kardex_costed_adjustment",
+      {
+        p_org_id: "org-a",
+        p_warehouse_id: warehouseId,
+        p_product_id: "product-a",
+        p_lot_id: "lot-a",
+        p_quantity: 3,
+        p_unit_quantity: 2,
+        p_reason: "Inventario",
+        p_unit_cost_ars: 0,
+        p_cost_reason: "Sin cargo documentado",
+      }
+    );
+  });
+
+  it("no permite informar un costo para una baja de stock", async () => {
+    await expect(
+      applyWarehouseStockMovement({
+        orgSlug: "org-a",
+        warehouseId,
+        productId: "product-a",
+        lotId: "lot-a",
+        type: "ADJUSTMENT",
+        quantity: -3,
+        manualCost: { unitCost: 100, reason: "Conteo" },
+      })
+    ).rejects.toThrow("ajuste de entrada");
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
   it("el saldo absoluto conserva la identidad completa y no calcula un delta en JS", async () => {
     await setWarehouseStockBalance({
       orgSlug: "org-a",

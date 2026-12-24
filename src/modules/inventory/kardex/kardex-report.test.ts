@@ -690,4 +690,129 @@ describe("Kardex report from captured movements", () => {
       valueOut: 0,
     });
   });
+
+  it.each([
+    "LOTE",
+    "PPP",
+    "PEPS",
+  ] as const)("revalues a historical adjustment, its sale and return (%s)", (method) => {
+    const adjustment = {
+      ...movement,
+      id: "historical-adjustment",
+      type: "ADJUSTMENT",
+      source: "MANUAL",
+      previous_stock: 0,
+      new_stock: 30,
+      unit_quantity: null,
+    } as Movement;
+    const sale = {
+      ...movement,
+      previous_stock: 30,
+      new_stock: 0,
+      unit_quantity: null,
+    };
+    const returned = {
+      ...sale,
+      id: "historical-return",
+      source: "RETURN",
+      type: "INBOUND",
+      previous_stock: 0,
+      new_stock: 9,
+    } as Movement;
+    const input = {
+      productId: "product-1",
+      method,
+      openings: [],
+      lots: [lot],
+      movements: [adjustment, sale, returned],
+      returnOrigins: new Map([[returned.id, sale.id]]),
+      captures: [
+        {
+          ...capture,
+          movement_id: adjustment.id,
+          captured_at: "2026-12-21T10:00:00Z",
+        },
+        { ...capture, captured_at: "2026-12-21T11:00:00Z" },
+        {
+          ...capture,
+          movement_id: returned.id,
+          captured_at: "2026-12-21T12:00:00Z",
+        },
+      ],
+      openingCosts: new Map(),
+      receiptCosts: new Map(),
+      transferItems: [],
+    };
+    expect(calculateReport(input).final).toMatchObject({
+      quantity: 9,
+      value: null,
+    });
+    const priced = calculateReport({
+      ...input,
+      manualCosts: new Map([[adjustment.id, 75.25]]),
+    });
+    expect(priced.rows[0]).toMatchObject({
+      costSource: "COSTO_INFORMADO",
+      valueIn: 2257.5,
+    });
+    expect(priced.rows[1].valueOut).toBe(2257.5);
+    expect(priced.rows[2]).toMatchObject({
+      costSource: "COSTO_ORIGINAL",
+      valueIn: 677.25,
+    });
+    expect(priced.final).toEqual({
+      quantity: 9,
+      value: 677.25,
+      unitCost: 75.25,
+    });
+  });
+
+  it("uses the recorded adjustment cost before prior lot or list prices and does not override purchases", () => {
+    const purchase = recordedPurchase(
+      "purchase",
+      "2026-12-21T10:00:00Z",
+      10,
+      11
+    );
+    const adjustment = {
+      ...movement,
+      id: "adjustment",
+      type: "INBOUND",
+      source: "MANUAL",
+      previous_stock: 11,
+      new_stock: 13,
+      unit_quantity: null,
+    } as Movement;
+    const priced = calculateReport({
+      productId: "product-1",
+      method: "LOTE",
+      openings: [opening],
+      lots: [lot],
+      movements: [purchase.movement, adjustment],
+      captures: [
+        purchase.capture,
+        {
+          ...capture,
+          movement_id: adjustment.id,
+          list_unit_cost: 999,
+          list_currency: "ARS",
+        },
+      ],
+      manualCosts: new Map([
+        [purchase.movement.id, 777],
+        [adjustment.id, 0],
+      ]),
+      openingCosts: new Map(),
+      receiptCosts: new Map(),
+      transferItems: [],
+    });
+    expect(priced.rows[1]).toMatchObject({
+      costSource: "COMPRA",
+      unitCost: 1253.64,
+    });
+    expect(priced.rows[2]).toMatchObject({
+      costSource: "COSTO_INFORMADO",
+      unitCost: 0,
+    });
+  });
 });

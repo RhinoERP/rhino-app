@@ -21,3 +21,12 @@ export function canReconcileKardex(permissions: readonly string[]): boolean {
     permissions.includes(permission)
   );
 }
+
+export function canRecordManualAdjustmentCost(
+  permissions: readonly string[]
+): boolean {
+  return (
+    permissions.includes("organization.admin") ||
+    permissions.includes("inventory.manage")
+  );
+}
