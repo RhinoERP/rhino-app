@@ -1,5 +1,6 @@
 import { truncateMoney } from "@/lib/decimal";
 import type { RemittanceData } from "./remittance-generator.service";
+import { escapeHtml } from "./remittance-html";
 
 export const REMITTANCE_MASK_ITEMS_PER_PAGE = 26;
 
@@ -23,14 +24,6 @@ export type RemittanceMaskData = {
   purchaseOrderNumber?: string | null;
   declaredValue: number | null;
 };
-
-const escapeHtml = (value: string | null | undefined): string =>
-  (value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 
 const formatQuantity = (quantity: number): string =>
   new Intl.NumberFormat("es-AR", {

@@ -191,6 +191,36 @@ function remittanceWithItems(type: RemittanceData["type"]): RemittanceData {
 }
 
 describe("remittance commercial information", () => {
+  it("uses SAFE DC's form only for final remittances, without inventing a CAI", () => {
+    const data = remittanceWithItems("REMITO_FINAL");
+    data.issuer.cuit = "30-71949784-1";
+    data.singlePageDuplicate = true;
+    data.packageCount = 3;
+    data.purchaseOrderNumber = "OC-123";
+    data.declaredValue = 40_000;
+    data.carrierName = "Expreso <Sur>";
+    data.items[0].variantName = "M - Negro";
+    const org = { cuit: "30719497841", production_enabled: true };
+    expect(generateRemittanceHTML(data)).not.toContain("safe-dc");
+    expect(
+      generateRemittanceHTML(data, { ...org, production_enabled: false })
+    ).not.toContain("safe-dc");
+    expect(
+      generateRemittanceHTML(data, { ...org, cuit: "30123456789" })
+    ).not.toContain("safe-dc");
+    const html = generateRemittanceHTML(data, org);
+    expect(html).toContain("BULTOS:</b> 3");
+    expect(html).toContain("OC-123");
+    expect(html).toContain("40.000,00");
+    expect(html).toContain("Expreso &lt;Sur&gt;");
+    expect(html).toContain("M - Negro");
+    expect(html).not.toContain("C.A.I.");
+    expect(html).not.toContain("Código 91");
+    expect(html).not.toContain("TOTAL");
+    expect(html).not.toContain("cut-line");
+    data.type = "PRESUPUESTO";
+    expect(generateRemittanceHTML(data, org)).not.toContain("safe-dc");
+  });
   it("shows product brands only when enabled", () => {
     const data = remittanceWithItems("REMITO_FINAL");
     data.items[0].brand = "Marca de prueba";
