@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Capture, Lot, Movement, Opening } from "./kardex-data.service";
+import { replayHistoricalOpenings } from "./kardex-history";
 import { calculateReport, ledgerEvents, rangeKardex } from "./kardex-report";
 
 const at = "2026-12-20T12:00:00Z";
@@ -44,7 +45,227 @@ const movement = {
   reason: "Venta 1",
 } as Movement;
 
+function recordedPurchase(
+  id: string,
+  date: string,
+  previous: number,
+  next: number
+) {
+  return {
+    movement: {
+      ...movement,
+      id,
+      created_at: date,
+      source: "PURCHASE",
+      type: "INBOUND",
+      purchase_receipt_id: id,
+      previous_stock: previous,
+      new_stock: next,
+      unit_quantity: null,
+    } as Movement,
+    capture: {
+      ...capture,
+      movement_id: id,
+      captured_at: date,
+      receipt_unit_cost: 1253.64,
+      receipt_currency: "ARS",
+    } as Capture,
+  };
+}
+
 describe("Kardex report from captured movements", () => {
+  it("replays 304 + 90 + 108 as 502 without adding the activation photo twice", () => {
+    const first = recordedPurchase(
+      "purchase-1",
+      "2026-12-02T13:21:00Z",
+      304,
+      394
+    );
+    const second = recordedPurchase(
+      "purchase-2",
+      "2026-12-02T13:31:00Z",
+      394,
+      502
+    );
+    const captures = [
+      { ...first.capture, receipt_unit_cost: 1010 },
+      second.capture,
+    ];
+    const movements = [second.movement, first.movement];
+    const replay = replayHistoricalOpenings(
+      [{ ...opening, quantity: 502 }],
+      movements,
+      captures,
+      at
+    );
+    const book = calculateReport({
+      productId: "product-1",
+      method: "LOTE",
+      lots: [lot],
+      movements,
+      captures,
+      ...replay,
+      openingCosts: new Map(),
+      receiptCosts: new Map(),
+      transferItems: [],
+    });
+    const range = rangeKardex({
+      rows: book.rows,
+      from: "2026-12-01",
+      to: "2026-12-24",
+      warehouseId: null,
+      page: 1,
+    });
+    expect(replay.discrepancies.size).toBe(0);
+    expect(range.opening).toEqual({ quantity: 304, value: null });
+    expect(range.totals).toMatchObject({
+      quantityIn: 198,
+      valueIn: 226_293.12,
+      pendingIn: 0,
+      valueOut: 0,
+    });
+    expect(range.ending).toEqual({ quantity: 502, value: null });
+    expect(
+      range.rows.map((row) => [row.kind, row.quantityIn, row.unitCost])
+    ).toEqual([
+      ["COMPRA", 90, 1010],
+      ["COMPRA", 108, 1253.64],
+    ]);
+    expect(book.issues[0]).toMatchObject({
+      type: "MISSING_COST",
+      movementId: `opening:${lot.id}`,
+    });
+  });
+
+  it("keeps activation-only stock separate and excludes a photo taken after the requested cutoff", () => {
+    const historical = recordedPurchase(
+      "purchase-1",
+      "2026-12-02T13:21:00Z",
+      0,
+      90
+    );
+    const oldLot = {
+      ...lot,
+      id: "imported",
+      product_variant_id: "variant-b",
+      warehouse_id: "warehouse-2",
+    };
+    const otherOpening = {
+      ...opening,
+      lot_id: oldLot.id,
+      product_variant_id: oldLot.product_variant_id,
+      warehouse_id: oldLot.warehouse_id,
+      quantity: 304,
+    };
+    const movements = [historical.movement];
+    const captures = [historical.capture];
+    const replay = replayHistoricalOpenings(
+      [{ ...opening, quantity: 90 }, otherOpening],
+      movements,
+      captures,
+      at
+    );
+    const book = calculateReport({
+      productId: "product-1",
+      method: "PEPS",
+      lots: [lot, oldLot],
+      movements,
+      captures,
+      ...replay,
+      openingCosts: new Map(),
+      receiptCosts: new Map(),
+      transferItems: [],
+    });
+    const filters = {
+      rows: book.rows,
+      from: "2026-12-01",
+      page: 1,
+    };
+    expect(
+      rangeKardex({ ...filters, warehouseId: null, to: "2026-12-02" }).ending
+        .quantity
+    ).toBe(90);
+    const secondWarehouse = rangeKardex({
+      ...filters,
+      warehouseId: "warehouse-2",
+      to: "2026-12-24",
+    });
+    expect(secondWarehouse.opening.quantity).toBe(304);
+    expect(secondWarehouse.ending.quantity).toBe(304);
+    expect(secondWarehouse.rowCount).toBe(0);
+  });
+
+  it("does not infer an unknown receipt cost from another priced entry", () => {
+    const receipt = recordedPurchase(
+      "purchase-1",
+      "2026-12-21T13:00:00Z",
+      10,
+      20
+    );
+    const book = calculateReport({
+      productId: "product-1",
+      method: "PPP",
+      lots: [lot],
+      openings: [opening],
+      movements: [receipt.movement],
+      captures: [{ ...receipt.capture, receipt_unit_cost: null }],
+      openingCosts: new Map(),
+      receiptCosts: new Map(),
+      transferItems: [],
+    });
+    expect(book.rows.at(-1)).toMatchObject({
+      balanceQuantity: 20,
+      costSource: "SIN_COSTO",
+    });
+    expect(book.final.value).toBeNull();
+  });
+
+  it("detects a gap between recorded balances and the activation snapshot", () => {
+    const receipt = recordedPurchase(
+      "purchase-1",
+      "2026-12-02T13:00:00Z",
+      30,
+      50
+    );
+    const replay = replayHistoricalOpenings(
+      [{ ...opening, quantity: 60 }],
+      [receipt.movement],
+      [receipt.capture],
+      at
+    );
+    expect(replay.discrepancies.has(lot.id)).toBe(true);
+    expect(replay.openings[0].quantity).toBe(30);
+    expect(replay.openings[0].list_unit_cost).toBeNull();
+  });
+
+  it("uses the Argentina calendar day even when UTC has rolled over", () => {
+    const purchase = recordedPurchase(
+      "purchase-1",
+      "2026-12-22T01:10:00Z",
+      10,
+      20
+    );
+    const book = calculateReport({
+      productId: "product-1",
+      method: "LOTE",
+      lots: [lot],
+      openings: [opening],
+      movements: [purchase.movement],
+      captures: [purchase.capture],
+      openingCosts: new Map(),
+      receiptCosts: new Map(),
+      transferItems: [],
+    });
+    expect(
+      rangeKardex({
+        rows: book.rows,
+        from: "2026-12-21",
+        to: "2026-12-21",
+        warehouseId: null,
+        page: 1,
+      }).rowCount
+    ).toBe(1);
+  });
   it("replays opening + sale without reusing today's list price", () => {
     const input = {
       productId: "product-1",
@@ -70,7 +291,6 @@ describe("Kardex report from captured movements", () => {
       to: "2026-12-21",
       warehouseId: lot.warehouse_id,
       page: 1,
-      incomplete: false,
     });
     expect(ranged.opening).toEqual({ quantity: 10, value: 500 });
     expect(ranged.ending).toEqual({ quantity: 8, value: 400 });
@@ -95,7 +315,6 @@ describe("Kardex report from captured movements", () => {
       to: "2026-12-31",
       warehouseId: lot.warehouse_id,
       page: 1,
-      incomplete: false,
     });
     expect(ranged.opening).toEqual({ quantity: 10, value: 500 });
     expect(ranged.ending).toEqual({ quantity: 10, value: 500 });
@@ -292,15 +511,35 @@ describe("Kardex report from captured movements", () => {
     expect(calculateReport(input).final.value).toBeNull();
   });
 
-  it("hides monetary totals when any stock movement has no cost", () => {
+  it("keeps a known opening and known entries when a later adjustment has no cost", () => {
+    const newLot = { ...lot, id: "unknown" };
+    const purchase = recordedPurchase(
+      "known-purchase",
+      "2026-12-21T11:00:00Z",
+      10,
+      11
+    );
+    const adjustment = {
+      ...movement,
+      id: "adjustment",
+      lot_id: newLot.id,
+      previous_stock: 0,
+      new_stock: 5,
+      source: "MANUAL",
+      type: "ADJUSTMENT",
+      unit_quantity: null,
+    } as Movement;
     const result = rangeKardex({
       rows: calculateReport({
         productId: "product-1",
         method: "LOTE",
         openings: [opening],
-        lots: [lot],
-        captures: [capture],
-        movements: [movement],
+        lots: [lot, newLot],
+        captures: [
+          purchase.capture,
+          { ...capture, movement_id: adjustment.id, lot_id: newLot.id },
+        ],
+        movements: [purchase.movement, adjustment],
         openingCosts: new Map(),
         receiptCosts: new Map(),
         transferItems: [],
@@ -309,10 +548,146 @@ describe("Kardex report from captured movements", () => {
       to: "2026-12-21",
       warehouseId: null,
       page: 1,
-      incomplete: true,
     });
-    expect(result.opening.value).toBeNull();
+    expect(result.opening.value).toBe(500);
+    expect(result.totals).toMatchObject({
+      quantityIn: 6,
+      valueIn: 1253.64,
+      pendingIn: 1,
+      valueOut: 0,
+    });
+    expect(result.rows.map((row) => row.visibleBalanceValue)).toEqual([
+      1753.64,
+      null,
+    ]);
     expect(result.ending.value).toBeNull();
-    expect(result.ending.quantity).toBe(8);
+    expect(result.ending.quantity).toBe(16);
+  });
+
+  it.each([
+    "LOTE",
+    "PPP",
+    "PEPS",
+  ] as const)("values a linked return at the original sale cost and an adjustment at the prior cost (%s)", (method) => {
+    const first = recordedPurchase("first", "2026-12-21T10:00:00Z", 0, 3);
+    const second = recordedPurchase("second", "2026-12-21T12:00:00Z", 0, 3);
+    const sale = {
+      ...movement,
+      previous_stock: 3,
+      new_stock: 0,
+      unit_quantity: null,
+    };
+    const returned = {
+      ...sale,
+      id: "return",
+      source: "RETURN",
+      type: "INBOUND",
+      previous_stock: 3,
+      new_stock: 4,
+    } as Movement;
+    const adjustment = {
+      ...returned,
+      id: "adjustment",
+      source: "MANUAL",
+      type: "ADJUSTMENT",
+      previous_stock: 4,
+      new_stock: 5,
+    } as Movement;
+    const book = calculateReport({
+      productId: "product-1",
+      method,
+      openings: [],
+      lots: [lot],
+      movements: [first.movement, sale, second.movement, returned, adjustment],
+      captures: [
+        { ...first.capture, receipt_unit_cost: 100 },
+        { ...capture, captured_at: "2026-12-21T11:00:00Z" },
+        { ...second.capture, receipt_unit_cost: 200 },
+        {
+          ...capture,
+          movement_id: returned.id,
+          captured_at: "2026-12-21T13:00:00Z",
+        },
+        {
+          ...capture,
+          movement_id: adjustment.id,
+          captured_at: "2026-12-21T14:00:00Z",
+          list_unit_cost: 999,
+          list_currency: "ARS",
+        },
+      ],
+      returnOrigins: new Map([[returned.id, sale.id]]),
+      openingCosts: new Map(),
+      receiptCosts: new Map(),
+      transferItems: [],
+    });
+    expect(book.rows.slice(-2)).toMatchObject([
+      { kind: "DEVOLUCIÓN", costSource: "COSTO_ORIGINAL", unitCost: 100 },
+      { kind: "AJUSTE", costSource: "COSTO_PREVIO", unitCost: 175 },
+    ]);
+  });
+
+  it("uses a return's previous lot cost without an invoice and leaves unrelated returns pending", () => {
+    const otherLot = { ...lot, id: "other" };
+    const first = recordedPurchase("first", "2026-12-21T10:00:00Z", 0, 3);
+    const inbound = {
+      ...movement,
+      id: "known-return",
+      source: "RETURN",
+      type: "INBOUND",
+      previous_stock: 3,
+      new_stock: 4,
+      unit_quantity: null,
+    } as Movement;
+    const unknown = {
+      ...inbound,
+      id: "unknown-return",
+      lot_id: otherLot.id,
+      previous_stock: 0,
+      new_stock: 1,
+      reentry_source_lot_id: "out-of-scope",
+    };
+    const book = calculateReport({
+      productId: "product-1",
+      method: "LOTE",
+      openings: [],
+      lots: [lot, otherLot],
+      movements: [first.movement, inbound, unknown],
+      captures: [
+        first.capture,
+        {
+          ...capture,
+          movement_id: inbound.id,
+          captured_at: "2026-12-21T11:00:00Z",
+        },
+        {
+          ...capture,
+          movement_id: unknown.id,
+          lot_id: otherLot.id,
+          captured_at: "2026-12-21T12:00:00Z",
+          list_unit_cost: 999,
+          list_currency: "ARS",
+        },
+      ],
+      openingCosts: new Map(),
+      receiptCosts: new Map(),
+      transferItems: [],
+    });
+    expect(book.rows.slice(-2)).toMatchObject([
+      { costSource: "COSTO_PREVIO", valueIn: 1253.64 },
+      { costSource: "SIN_COSTO" },
+    ]);
+    const result = rangeKardex({
+      rows: book.rows,
+      from: "2026-12-21",
+      to: "2026-12-21",
+      warehouseId: null,
+      page: 1,
+    });
+    expect(result.totals).toMatchObject({
+      valueIn: 5014.56,
+      pendingIn: 1,
+      valueOut: 0,
+    });
   });
 });

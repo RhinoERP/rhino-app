@@ -272,7 +272,7 @@ export function KardexInvoiceDialog({
             </div>
             <p className="text-muted-foreground text-xs">
               {source.type === "OPENING"
-                ? "La conciliación se aplica al saldo completo de apertura; si no corresponde a esta factura, dejalo sin conciliar."
+                ? "Vinculá la factura solo si corresponde al saldo completo de apertura."
                 : `Cantidad original recibida: ${options.lot.quantity}. El dato no se reduce por ventas posteriores.`}
             </p>
           </>

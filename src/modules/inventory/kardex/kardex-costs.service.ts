@@ -3,6 +3,7 @@ import "server-only";
 import { confirmedInvoiceCost, receivedLotCost } from "./cost-source";
 import {
   batches,
+  batchesPaged,
   type Capture,
   type KardexContext,
   type Lot,
@@ -122,24 +123,24 @@ function allocatedUnitCost(
   });
 }
 
-async function readReceiptAllocations(
+function readReceiptAllocations(
   context: KardexContext,
   receiptItemIds: string[]
 ): Promise<ReceiptAllocation[]> {
-  if (!receiptItemIds.length) {
-    return [];
-  }
-  const { data, error } = await context.db
-    .from("kardex_receipt_invoice_costs" as never)
-    .select("*")
-    .eq("organization_id", context.orgId)
-    .in("purchase_receipt_item_id", receiptItemIds);
-  if (error) {
-    throw new Error(
-      `No se pudieron consultar conciliaciones de recepción: ${error.message}`
-    );
-  }
-  return (data ?? []) as unknown as ReceiptAllocation[];
+  return batchesPaged(
+    receiptItemIds,
+    "conciliaciones de recepción",
+    async (ids, from, to) => {
+      const { data, error } = await context.db
+        .from("kardex_receipt_invoice_costs" as never)
+        .select("*")
+        .eq("organization_id", context.orgId)
+        .in("purchase_receipt_item_id", ids)
+        .order("id")
+        .range(from, to);
+      return { data: data as unknown as ReceiptAllocation[] | null, error };
+    }
+  );
 }
 
 /** Cost evidence stays scoped to the authorized lots passed by the report service. */
@@ -414,6 +415,9 @@ export async function loadKardexCosts(
   );
   for (const lot of lots) {
     const opening = openingByLot.get(lot.id);
+    if (!opening) {
+      continue;
+    }
     const openingAllocation = openingAllocationByLot.get(lot.id);
     const balance = balanceByLot.get(lot.id);
     const snapshot = balance

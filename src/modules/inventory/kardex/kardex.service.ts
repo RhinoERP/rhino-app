@@ -5,6 +5,7 @@ import {
   batchesPaged,
   findVisibleProduct,
   readLedger,
+  readReturnOrigins,
   requireEnabled,
   requireKardexAccess,
 } from "./kardex-data.service";
@@ -34,7 +35,9 @@ export async function getKardexReport(input: {
   const costs = await loadKardexCosts(
     context,
     ledger.lots,
-    ledger.openings,
+    ledger.openings.filter(
+      (opening) => !ledger.historicalLotIds.has(opening.lot_id)
+    ),
     ledger.captures
   );
   const transferIds = [
@@ -62,8 +65,13 @@ export async function getKardexReport(input: {
     ...ledger,
     ...costs,
     transferItems,
+    returnOrigins: await readReturnOrigins(context, ledger.movements),
   });
-  const incomplete = book.final.value === null;
+  const lotById = new Map(ledger.lots.map((lot) => [lot.id, lot]));
+  const inScope = (lotId: string) =>
+    !input.warehouseId ||
+    lotById.get(lotId)?.warehouse_id === input.warehouseId;
+  const historyDiscrepancy = [...ledger.discrepancies].some(inScope);
   const ranged = rangeKardex({
     rows: book.rows,
     from: input.from,
@@ -71,18 +79,27 @@ export async function getKardexReport(input: {
     warehouseId: input.warehouseId,
     page: input.page,
     pageSize: input.exportAll ? Number.MAX_SAFE_INTEGER : 100,
-    incomplete,
+    historyDiscrepancy,
   });
-  const issues = book.issues.map((issue) => ({
-    ...issue,
-    label: issue.type === "MISSING_COST" ? "Costo faltante" : "Stock negativo",
-  }));
+  const openingByLot = new Map(
+    ledger.openings.map((opening) => [opening.lot_id, opening])
+  );
+  const receiptItemsByLot = new Map<string, Set<string>>();
+  for (const capture of ledger.captures) {
+    if (capture.purchase_receipt_item_id) {
+      const items = receiptItemsByLot.get(capture.lot_id) ?? new Set<string>();
+      items.add(capture.purchase_receipt_item_id);
+      receiptItemsByLot.set(capture.lot_id, items);
+    }
+  }
   return {
     product: {
       id: product.id,
       name: product.name,
       sku: product.sku,
       unit: product.unit_of_measure,
+      category: product.categories?.name ?? null,
+      supplier: product.suppliers?.name ?? null,
     },
     method: context.settings.kardex_method,
     canReconcile: canReconcileKardex(context.permissions),
@@ -92,20 +109,7 @@ export async function getKardexReport(input: {
     })),
     lots: ledger.lots.map((lot) => {
       const opening = costs.openingCosts.get(lot.id);
-      const receiptItemIds = [
-        ...new Set(
-          ledger.captures
-            .filter(
-              (capture) =>
-                capture.lot_id === lot.id && capture.purchase_receipt_item_id
-            )
-            .flatMap((capture) =>
-              capture.purchase_receipt_item_id
-                ? [capture.purchase_receipt_item_id]
-                : []
-            )
-        ),
-      ];
+      const receiptItemIds = [...(receiptItemsByLot.get(lot.id) ?? [])];
       return {
         id: lot.id,
         name: lot.lot_number,
@@ -116,8 +120,8 @@ export async function getKardexReport(input: {
           )?.name ?? "Depósito",
         quantity: lot.quantity_available,
         expirationDate: lot.expiration_date,
-        openingQuantity:
-          ledger.openings.find((row) => row.lot_id === lot.id)?.quantity ?? 0,
+        openingQuantity: openingByLot.get(lot.id)?.quantity ?? 0,
+        historicalOpening: ledger.historicalLotIds.has(lot.id),
         openingCost: opening ?? {
           lotId: lot.id,
           unitCost: null,
@@ -134,7 +138,10 @@ export async function getKardexReport(input: {
       };
     }),
     ...ranged,
-    incomplete,
-    issues,
+    averageUnitCost:
+      ranged.ending.quantity > 0 && ranged.ending.value !== null
+        ? ranged.ending.value / ranged.ending.quantity
+        : null,
+    historyDiscrepancy,
   };
 }

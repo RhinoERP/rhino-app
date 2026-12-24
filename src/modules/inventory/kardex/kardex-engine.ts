@@ -7,6 +7,8 @@ export type KardexCostSource =
   | "LISTA"
   | "APERTURA"
   | "CALCULADO"
+  | "COSTO_PREVIO"
+  | "COSTO_ORIGINAL"
   | "TRANSFERENCIA"
   | "SIN_COSTO";
 
@@ -41,6 +43,9 @@ export type KardexMovement = {
   costSource: KardexCostSource;
   /** Stable per-transfer-item key, shared by source and destination legs. */
   transferKey: string | null;
+  requiresCostEvidence?: boolean;
+  originMovementId?: string;
+  originLotId?: string;
 };
 
 export type KardexRow = {
@@ -102,6 +107,9 @@ type EventDetails = {
   costSource: KardexCostSource;
   transferKey: string | null;
   opening: boolean;
+  requiresCostEvidence?: boolean;
+  originMovementId?: string;
+  originLotId?: string;
 };
 type Valuation = {
   unitCost: number;
@@ -150,6 +158,7 @@ function eventDetails(event: Event): EventDetails {
       costSource: event.opening.costSource,
       transferKey: null,
       opening: true,
+      requiresCostEvidence: true,
     };
   }
   return {
@@ -352,8 +361,11 @@ class KardexAccumulator {
   private readonly lotEstimated = new Map<string, boolean>();
   private readonly lotSources = new Map<string, KardexCostSource>();
   private readonly lotWarehouses = new Map<string, string>();
+  private readonly lotPools = new Map<string, string>();
   private readonly lotUnitWarehouses = new Map<string, string>();
   private readonly transfers = new Map<string, TransferCost>();
+  private readonly unpriced = new Set<string>();
+  private readonly outboundCosts = new Map<string, TransferCost>();
   private readonly rows: KardexRow[] = [];
   private readonly issues: KardexResult["issues"] = [];
   private missingCost = false;
@@ -365,7 +377,7 @@ class KardexAccumulator {
 
   apply(event: Event): void {
     const details = eventDetails(event);
-    if (Math.abs(details.delta) <= EPSILON) {
+    if (Math.abs(details.delta) <= EPSILON && !details.unitDelta) {
       return;
     }
     this.lotUnitQuantity.set(
@@ -373,11 +385,111 @@ class KardexAccumulator {
       (this.lotUnitQuantity.get(details.lotId) ?? 0) + details.unitDelta
     );
     this.lotUnitWarehouses.set(details.lotId, details.warehouseId);
+    if (Math.abs(details.delta) <= EPSILON) {
+      this.rows.push(
+        this.toRow(details, {
+          unitCost: 0,
+          costSource: "SIN_COSTO",
+          estimated: false,
+          valueIn: 0,
+          valueOut: 0,
+        })
+      );
+      return;
+    }
+    const valuation = this.valueEvent(details);
+    this.rows.push(this.toRow(details, valuation));
+  }
+
+  private valueEvent(details: EventDetails): Valuation {
+    const key =
+      this.method === "LOTE"
+        ? details.lotId
+        : poolKey(details.warehouseId, details.productVariantId);
+    this.lotPools.set(
+      details.lotId,
+      poolKey(details.warehouseId, details.productVariantId)
+    );
+    const entry = this.resolveNonPurchaseCost(details, key);
     const valuation =
       this.method === "LOTE"
-        ? this.applyLotEvent(details)
-        : this.applyPoolEvent(details);
-    this.rows.push(this.toRow(details, valuation));
+        ? this.applyLotEvent(entry)
+        : this.applyPoolEvent(entry);
+    if (valuation.costSource === "SIN_COSTO") {
+      this.unpriced.add(key);
+    }
+    if (details.delta > 0) {
+      return valuation;
+    }
+    const removed = details.transferKey
+      ? this.transfers.get(details.transferKey)
+      : undefined;
+    if (!this.unpriced.has(key) && valuation.costSource !== "SIN_COSTO") {
+      this.outboundCosts.set(
+        details.id,
+        removed ?? {
+          unitCost: valuation.unitCost,
+          estimated: valuation.estimated,
+        }
+      );
+      return valuation;
+    }
+    if (details.transferKey) {
+      this.transfers.delete(details.transferKey);
+    }
+    return { ...valuation, costSource: "SIN_COSTO", estimated: true };
+  }
+
+  private resolveNonPurchaseCost(
+    details: EventDetails,
+    key: string
+  ): EventDetails {
+    const isReturn = details.kind === "DEVOLUCIÓN";
+    const isAdjustment = details.kind === "AJUSTE";
+    if (details.delta <= 0) {
+      return details;
+    }
+    if (isReturn || isAdjustment) {
+      return this.inheritCost(details, isReturn);
+    }
+    if (this.unpriced.has(key)) {
+      return { ...details, requiresCostEvidence: true };
+    }
+    return details;
+  }
+
+  private inheritCost(details: EventDetails, isReturn: boolean): EventDetails {
+    const original =
+      details.originMovementId &&
+      this.outboundCosts.get(details.originMovementId);
+    if (original) {
+      return {
+        ...details,
+        unitCost: original.unitCost,
+        costSource: "COSTO_ORIGINAL",
+      };
+    }
+    const prior = this.priorCost(details.originLotId ?? details.lotId);
+    if (prior !== null) {
+      return { ...details, unitCost: prior, costSource: "COSTO_PREVIO" };
+    }
+    return {
+      ...details,
+      unitCost: isReturn ? null : details.unitCost,
+      requiresCostEvidence: true,
+    };
+  }
+
+  private priorCost(lotId: string): number | null {
+    if (this.method === "LOTE") {
+      return this.unpriced.has(lotId)
+        ? null
+        : (this.lotCosts.get(lotId) ?? null);
+    }
+    const key = this.lotPools.get(lotId);
+    return key && !this.unpriced.has(key)
+      ? (this.pools.get(key)?.currentUnitCost() ?? null)
+      : null;
   }
 
   result(): KardexResult {
@@ -404,8 +516,12 @@ class KardexAccumulator {
         : undefined;
     const priorCost = this.lotCosts.get(details.lotId);
     const priorSource = this.lotSources.get(details.lotId);
+    const canFallback =
+      details.delta <= EPSILON || !details.requiresCostEvidence;
     let unitCost =
-      transfer?.unitCost ?? details.unitCost ?? priorCost ?? this.fallbackCost;
+      transfer?.unitCost ??
+      details.unitCost ??
+      (canFallback ? (priorCost ?? this.fallbackCost) : null);
     let costSource = this.lotCostSource(
       details,
       unitCost,
@@ -482,12 +598,14 @@ class KardexAccumulator {
     const transfer = details.transferKey
       ? this.transfers.get(details.transferKey)
       : undefined;
-    const existingCost = pool.currentUnitCost();
+    const existingCost = details.requiresCostEvidence
+      ? null
+      : pool.currentUnitCost();
     const unitCost =
       transfer?.unitCost ??
       details.unitCost ??
       existingCost ??
-      this.fallbackCost;
+      (details.requiresCostEvidence ? null : this.fallbackCost);
     const costSource = transfer
       ? "TRANSFERENCIA"
       : this.entryCostSource(details, unitCost, existingCost);
@@ -528,8 +646,15 @@ class KardexAccumulator {
   }
 
   private removeFromPool(pool: CostPool, details: EventDetails): Valuation {
+    const hadCost = pool.currentUnitCost() !== null;
     const removed = pool.remove(-details.delta);
-    const costSource = details.transferKey ? "TRANSFERENCIA" : "CALCULADO";
+    let costSource: KardexCostSource = details.transferKey
+      ? "TRANSFERENCIA"
+      : "CALCULADO";
+    if (!hadCost) {
+      this.addIssue("MISSING_COST", details);
+      costSource = "SIN_COSTO";
+    }
     if (details.transferKey) {
       this.transfers.set(details.transferKey, removed);
     }

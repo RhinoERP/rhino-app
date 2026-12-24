@@ -6,6 +6,7 @@ import { getAvailableWarehouses } from "@/modules/inventory/service/warehouse-st
 import { getOrgSettings } from "@/modules/organizations/service/org-settings.service";
 import { getOrganizationLayoutData } from "@/modules/organizations/service/organizations.service";
 import type { Database } from "@/types/supabase";
+import { replayHistoricalOpenings } from "./kardex-history";
 import { canReadKardex } from "./kardex-permissions";
 
 type Table = Database["public"]["Tables"];
@@ -53,7 +54,9 @@ export async function findVisibleProduct(
   const userDb = await createClient();
   const { data, error } = await userDb
     .from("products")
-    .select("id,name,sku,unit_of_measure,has_variants")
+    .select(
+      "id,name,sku,unit_of_measure,categories!products_category_id_fkey(name),suppliers!products_supplier_id_fkey(name)"
+    )
     .eq("organization_id", context.orgId)
     .eq("id", productId)
     .maybeSingle();
@@ -224,27 +227,55 @@ export async function readLedger(context: KardexContext, productId: string) {
         .from("stock_movements")
         .select("*")
         .eq("organization_id", context.orgId)
+        .in("warehouse_id", warehouses)
         .in("id", ids)
   );
   if (movements.length !== captures.length) {
     throw new Error("Historial incompleto: faltan movimientos de Kardex");
   }
-  const captureByMovement = new Map(
-    captures.map((capture) => [capture.movement_id, capture])
+  return {
+    lots,
+    captures,
+    movements,
+    ...replayHistoricalOpenings(
+      openings,
+      movements,
+      captures,
+      activation.started_at
+    ),
+  };
+}
+
+export async function readReturnOrigins(
+  context: KardexContext,
+  movements: Movement[]
+) {
+  const returnIds = [
+    ...new Set(
+      movements.flatMap((movement) =>
+        movement.mercadolibre_return_item_id
+          ? [movement.mercadolibre_return_item_id]
+          : []
+      )
+    ),
+  ];
+  const items = await batches(returnIds, "orígenes de devoluciones", (ids) =>
+    context.db
+      .from("mercadolibre_return_items")
+      .select("id,source_movement_id")
+      .eq("organization_id", context.orgId)
+      .in("id", ids)
   );
-  const missingReceiptItems = movements.some((movement) => {
-    if (
-      !movement.purchase_receipt_id ||
-      movement.new_stock <= movement.previous_stock
-    ) {
-      return false;
+  const originByItem = new Map(
+    items.map((item) => [item.id, item.source_movement_id])
+  );
+  const visibleMovements = new Set(movements.map((movement) => movement.id));
+  const origins = new Map<string, string>();
+  for (const movement of movements) {
+    const origin = originByItem.get(movement.mercadolibre_return_item_id ?? "");
+    if (origin && visibleMovements.has(origin)) {
+      origins.set(movement.id, origin);
     }
-    return !captureByMovement.get(movement.id)?.purchase_receipt_item_id;
-  });
-  if (missingReceiptItems) {
-    throw new Error(
-      "Historial incompleto: un ingreso de compra no está vinculado a su renglón de recepción"
-    );
   }
-  return { lots, openings, captures, movements };
+  return origins;
 }

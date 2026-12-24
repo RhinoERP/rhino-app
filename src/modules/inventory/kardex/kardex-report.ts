@@ -21,6 +21,7 @@ export type ReportInput = {
   movements: Movement[];
   openingCosts: Map<string, OpeningCostDetail>;
   receiptCosts: Map<string, ReceiptCostDetail>;
+  returnOrigins?: ReadonlyMap<string, string>;
   transferItems: Array<{
     id: string;
     transfer_id: string;
@@ -34,6 +35,9 @@ function sourceForEntry(
   cost: ReceiptCostDetail | undefined
 ): { unitCost: number | null; costSource: KardexCostSource } {
   if (cost?.confirmedAt) {
+    return { unitCost: cost.unitCost, costSource: cost.source };
+  }
+  if (cost?.source === "COMPRA" && cost.unitCost !== null) {
     return { unitCost: cost.unitCost, costSource: cost.source };
   }
   if (
@@ -52,7 +56,7 @@ function movementType(movement: Movement): string {
   if (movement.transfer_id) {
     return "TRANSFERENCIA";
   }
-  if (movement.purchase_receipt_id) {
+  if (movement.purchase_receipt_id || movement.source === "PURCHASE") {
     return "COMPRA";
   }
   if (movement.pos_sale_item_id || movement.type === "POS_SALE") {
@@ -61,7 +65,8 @@ function movementType(movement: Movement): string {
   if (
     movement.sales_return_item_id ||
     movement.mercadolibre_return_item_id ||
-    movement.source === "RETURN"
+    movement.source === "RETURN" ||
+    movement.reentry_source_lot_id
   ) {
     return "DEVOLUCIÓN";
   }
@@ -70,6 +75,9 @@ function movementType(movement: Movement): string {
   }
   if (movement.type === "ADJUSTMENT" || movement.source === "MANUAL") {
     return "AJUSTE";
+  }
+  if (movement.source === "SYSTEM") {
+    return "MOVIMIENTO DE STOCK";
   }
   return String(movement.source ?? movement.type);
 }
@@ -118,14 +126,13 @@ export function ledgerEvents(input: ReportInput) {
     const capture = captureByMovement.get(movement.id);
     const lot = lotById.get(movement.lot_id);
     const delta = movement.new_stock - movement.previous_stock;
+    const receiptCost = capture?.purchase_receipt_item_id
+      ? input.receiptCosts.get(capture.purchase_receipt_item_id)
+      : undefined;
+    const kind = movementType(movement);
     const cost =
-      capture && delta > 0
-        ? sourceForEntry(
-            capture,
-            capture.purchase_receipt_item_id
-              ? input.receiptCosts.get(capture.purchase_receipt_item_id)
-              : undefined
-          )
+      capture && delta > 0 && kind !== "TRANSFERENCIA"
+        ? sourceForEntry(capture, receiptCost)
         : { unitCost: null, costSource: "SIN_COSTO" as KardexCostSource };
     return {
       id: movement.id,
@@ -136,10 +143,13 @@ export function ledgerEvents(input: ReportInput) {
       warehouseId: movement.warehouse_id,
       delta,
       unitDelta: movement.unit_quantity,
-      kind: movementType(movement),
-      document: movement.reason,
+      kind,
+      document: receiptCost?.purchaseLabel ?? movement.reason,
       unitCost: cost.unitCost,
       costSource: cost.costSource,
+      requiresCostEvidence: kind === "COMPRA" || kind === "TRANSFERENCIA",
+      originMovementId: input.returnOrigins?.get(movement.id),
+      originLotId: movement.reentry_source_lot_id ?? undefined,
       transferKey: movement.transfer_id
         ? (transferKeys.get(`${movement.transfer_id}:${movement.lot_id}`) ??
           null)
@@ -151,6 +161,66 @@ export function ledgerEvents(input: ReportInput) {
 
 type VisibleBalance = { quantity: number; value: number | null };
 
+function addOpeningBalance(
+  balance: VisibleBalance,
+  row: KardexRow
+): VisibleBalance {
+  return {
+    quantity: balance.quantity + row.quantityIn,
+    value:
+      balance.value === null || hasPendingCost(row)
+        ? null
+        : balance.value + row.valueIn,
+  };
+}
+
+const argentinaDay = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Argentina/Buenos_Aires",
+});
+
+function kardexDay(timestamp: string) {
+  return argentinaDay.format(new Date(timestamp));
+}
+
+function hasPendingCost(row: KardexRow): boolean {
+  return (
+    row.costSource === "SIN_COSTO" &&
+    (row.quantityIn > 0 || row.quantityOut > 0)
+  );
+}
+
+function movementTotals(rows: KardexRow[]) {
+  let quantityIn = 0;
+  let quantityOut = 0;
+  let valueIn = 0;
+  let valueOut = 0;
+  let pendingIn = 0;
+  let pendingOut = 0;
+  let knownIn = 0;
+  let knownOut = 0;
+  for (const row of rows) {
+    quantityIn += row.quantityIn;
+    quantityOut += row.quantityOut;
+    if (hasPendingCost(row)) {
+      pendingIn += Number(row.quantityIn > 0);
+      pendingOut += Number(row.quantityOut > 0);
+    } else {
+      knownIn += Number(row.quantityIn > 0);
+      knownOut += Number(row.quantityOut > 0);
+      valueIn += row.valueIn;
+      valueOut += row.valueOut;
+    }
+  }
+  return {
+    quantityIn,
+    quantityOut,
+    valueIn: pendingIn && !knownIn ? null : Math.round(valueIn * 100) / 100,
+    valueOut: pendingOut && !knownOut ? null : Math.round(valueOut * 100) / 100,
+    pendingIn,
+    pendingOut,
+  };
+}
+
 export function rangeKardex(input: {
   rows: KardexRow[];
   from: string;
@@ -158,25 +228,12 @@ export function rangeKardex(input: {
   warehouseId: string | null;
   page: number;
   pageSize?: number;
-  incomplete: boolean;
-}): {
-  opening: VisibleBalance;
-  ending: VisibleBalance;
-  totals: {
-    quantityIn: number;
-    quantityOut: number;
-    valueIn: number;
-    valueOut: number;
-  };
-  rows: KardexRow[];
-  rowCount: number;
-} {
+  historyDiscrepancy?: boolean;
+}) {
   const scoped = input.warehouseId
     ? input.rows.filter((row) => row.warehouseId === input.warehouseId)
     : input.rows;
-  const openingRows = scoped.filter((row) => row.kind === "SALDO_INICIAL");
-  const movementRows = scoped.filter((row) => row.kind !== "SALDO_INICIAL");
-  const at = (row: KardexRow): VisibleBalance => {
+  const at = (row: KardexRow, balancePending: boolean): VisibleBalance => {
     const value = input.warehouseId
       ? row.warehouseBalanceValue
       : row.balanceValue;
@@ -184,31 +241,34 @@ export function rangeKardex(input: {
       quantity: input.warehouseId
         ? row.warehouseBalanceQuantity
         : row.balanceQuantity,
-      value: input.incomplete ? null : value,
+      value: balancePending ? null : value,
     };
   };
-  const before =
-    movementRows.filter((row) => row.date.slice(0, 10) < input.from).at(-1) ??
-    openingRows.at(-1);
-  const inside = movementRows.filter((row) => {
-    const day = row.date.slice(0, 10);
-    return day >= input.from && day <= input.to;
-  });
-  const last = inside.at(-1) ?? before;
-  const zero = { quantity: 0, value: input.incomplete ? null : 0 };
-  const totals = inside.reduce(
-    (sum, row) => ({
-      quantityIn: sum.quantityIn + row.quantityIn,
-      quantityOut: sum.quantityOut + row.quantityOut,
-      valueIn: sum.valueIn + row.valueIn,
-      valueOut: sum.valueOut + row.valueOut,
-    }),
-    { quantityIn: 0, quantityOut: 0, valueIn: 0, valueOut: 0 }
-  );
+  let pending = Boolean(input.historyDiscrepancy);
+  let opening: VisibleBalance = { quantity: 0, value: pending ? null : 0 };
+  let ending = opening;
+  const inside: Array<KardexRow & { visibleBalanceValue: number | null }> = [];
+  for (const row of scoped) {
+    const day = kardexDay(row.date);
+    if (day > input.to) {
+      break;
+    }
+    pending ||= hasPendingCost(row);
+    ending = at(row, pending);
+    if (day < input.from) {
+      opening = ending;
+    } else if (row.kind === "SALDO_INICIAL") {
+      // Baselines first evidenced during the range are not inventory movements.
+      opening = addOpeningBalance(opening, row);
+    } else {
+      inside.push({ ...row, visibleBalanceValue: ending.value });
+    }
+  }
   return {
-    opening: before ? at(before) : zero,
-    ending: last ? at(last) : zero,
-    totals,
+    opening,
+    ending,
+    incomplete: pending,
+    totals: movementTotals(inside),
     rowCount: inside.length,
     rows: inside.slice(
       (input.page - 1) * (input.pageSize ?? 100),

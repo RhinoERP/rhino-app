@@ -37,6 +37,14 @@ import {
 } from "@/modules/inventory/kardex/kardex.actions";
 import type { getKardexReport } from "@/modules/inventory/kardex/kardex.service";
 import {
+  formatKardexAmount as formatAmount,
+  formatKardexSubtotal,
+  KARDEX_METHOD_LABELS,
+  KARDEX_SOURCE_LABELS,
+  kardexMovementLabel,
+  PENDING_VALUATION,
+} from "@/modules/inventory/kardex/kardex-labels";
+import {
   type KardexCostSourceSelection,
   KardexInvoiceDialog,
 } from "./kardex-invoice-dialog";
@@ -82,14 +90,6 @@ const DATE_PRESETS = [
   { key: "anio", label: "Este año" },
 ] as const;
 
-const formatAmount = (value: number | null) =>
-  value === null
-    ? "Sin costo"
-    : new Intl.NumberFormat("es-AR", {
-        style: "currency",
-        currency: "ARS",
-        maximumFractionDigits: 2,
-      }).format(value);
 const formatQuantity = (value: number) =>
   new Intl.NumberFormat("es-AR", { maximumFractionDigits: 6 }).format(value);
 
@@ -181,7 +181,7 @@ function KardexToolbar({
           value={range.to}
         />
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-end gap-2">
         <ProductPicker
           fallbackProduct={fallbackProduct}
           onSelect={onProductSelect}
@@ -208,8 +208,8 @@ function KardexToolbar({
           </label>
         ) : null}
         {report ? (
-          <span className="text-muted-foreground text-sm">
-            Método oficial: {report.method}
+          <span className="flex h-10 items-center rounded-md border px-3 text-muted-foreground text-sm">
+            {KARDEX_METHOD_LABELS[report.method]}
           </span>
         ) : null}
         <div className="ml-auto flex gap-2">
@@ -260,7 +260,11 @@ function KardexReconciliationPanel({
   const pending = lots.reduce(
     (count, lot) =>
       count +
-      (lot.openingQuantity > 0 && !lot.openingCost.reconciled ? 1 : 0) +
+      (lot.openingQuantity > 0 &&
+      !lot.historicalOpening &&
+      !lot.openingCost.reconciled
+        ? 1
+        : 0) +
       lot.receipts.filter((receipt) => !receipt.reconciled).length,
     0
   );
@@ -274,7 +278,9 @@ function KardexReconciliationPanel({
           <span className="text-left">
             <span className="block font-semibold">Conciliaciones de costo</span>
             <span className="block text-muted-foreground text-xs">
-              {pending ? `${pending} pendientes` : "Todas conciliadas"}
+              {pending
+                ? `Facturas por revisar: ${pending}`
+                : "Detalle de apertura y recepciones"}
             </span>
           </span>
           <CaretDownIcon className="size-4 shrink-0" />
@@ -282,8 +288,8 @@ function KardexReconciliationPanel({
       </CollapsibleTrigger>
       <CollapsibleContent className="space-y-2 border-t p-3">
         <p className="text-muted-foreground text-sm">
-          La apertura se asigna manualmente; las recepciones comparten el costo
-          de su renglón de compra. Si falta una factura, cargala en{" "}
+          Conciliá cada recepción con su factura de proveedor. Si todavía no
+          está registrada, cargala en{" "}
           <Link
             className="underline"
             href={`/org/${orgSlug}/compras/facturas-proveedor`}
@@ -371,8 +377,7 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
       <div>
         <h1 className="font-heading text-2xl">Kardex</h1>
         <p className="text-muted-foreground text-sm">
-          Movimientos posteriores a la apertura, por producto y depósitos
-          accesibles.
+          Historial de stock y costos por producto y depósito.
         </p>
       </div>
       <KardexToolbar
@@ -411,40 +416,15 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
       />
       {report ? (
         <>
-          <p className="font-medium">{report.product.name}</p>
-          {report.incomplete ? (
-            <p className="rounded-lg border border-amber-500 p-3 text-sm">
-              Hay movimientos sin costo verificable. Las cantidades se muestran;
-              los saldos monetarios no son una valorización completa.
-            </p>
-          ) : null}
-          <div className="grid gap-3 sm:grid-cols-4">
-            <Metric
-              quantity={report.opening.quantity}
-              title="Saldo inicial"
-              value={report.opening.value}
-            />
-            <Metric
-              quantity={report.totals.quantityIn}
-              title="Entradas"
-              value={report.incomplete ? null : report.totals.valueIn}
-            />
-            <Metric
-              quantity={report.totals.quantityOut}
-              title="Salidas"
-              value={report.incomplete ? null : report.totals.valueOut}
-            />
-            <Metric
-              quantity={report.ending.quantity}
-              title="Saldo final"
-              value={report.ending.value}
-            />
-          </div>
+          <KardexSummary report={report} />
           {report.rowCount === 0 ? (
             <p className="rounded-xl border p-6 text-center text-muted-foreground text-sm">
               Sin movimientos en el período. Saldo:{" "}
-              {formatQuantity(report.ending.quantity)} {report.product.unit} por{" "}
-              {formatAmount(report.ending.value)}.
+              {formatQuantity(report.ending.quantity)} {report.product.unit}
+              {report.ending.value === null
+                ? ` · ${PENDING_VALUATION.toLocaleLowerCase("es-AR")}`
+                : ` por ${formatAmount(report.ending.value)}`}
+              .
             </p>
           ) : (
             <>
@@ -461,7 +441,7 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
                         "Salida",
                         "Costo/u",
                         "Saldo",
-                        "Valor",
+                        "Valor del saldo",
                         "Fuente",
                       ].map((heading) => (
                         <th className="px-3 py-2" key={heading}>
@@ -683,8 +663,11 @@ function KardexLotCosts({
   const openingCount = lot.openingQuantity > 0 ? 1 : 0;
   const sourceCount = openingCount + lot.receipts.length;
   const pendingCount =
-    (lot.openingQuantity > 0 && !lot.openingCost.reconciled ? 1 : 0) +
-    lot.receipts.filter((receipt) => !receipt.reconciled).length;
+    (lot.openingQuantity > 0 &&
+    !lot.historicalOpening &&
+    !lot.openingCost.reconciled
+      ? 1
+      : 0) + lot.receipts.filter((receipt) => !receipt.reconciled).length;
   return (
     <Collapsible className="rounded-lg border">
       <CollapsibleTrigger asChild>
@@ -699,9 +682,7 @@ function KardexLotCosts({
             </span>
             <span className="block text-muted-foreground text-xs">
               {sourceCount} {sourceCount === 1 ? "fuente" : "fuentes"}
-              {pendingCount
-                ? ` · ${pendingCount} sin conciliar`
-                : " · conciliado"}
+              {pendingCount ? ` · Facturas por revisar: ${pendingCount}` : ""}
             </span>
           </span>
           <CaretDownIcon className="size-4 shrink-0" />
@@ -710,8 +691,8 @@ function KardexLotCosts({
       <CollapsibleContent className="divide-y border-t px-3">
         {lot.openingQuantity > 0 ? (
           <KardexCostEntry
-            canReconcile={canReconcile}
-            label={`Apertura · ${formatQuantity(lot.openingQuantity)} ${unit}`}
+            canReconcile={canReconcile && !lot.historicalOpening}
+            label={`${lot.historicalOpening ? "Saldo anterior al primer movimiento" : "Apertura"} · ${formatQuantity(lot.openingQuantity)} ${unit}`}
             onReconcile={() =>
               onSelectSource({
                 type: "OPENING",
@@ -765,7 +746,7 @@ function KardexCostEntry({
   canReconcile: boolean;
   label: string;
   onReconcile: () => void;
-  source: string;
+  source: keyof typeof KARDEX_SOURCE_LABELS;
   unitCost: number | null;
   reconciled: boolean;
 }) {
@@ -774,8 +755,9 @@ function KardexCostEntry({
       <div>
         {label}
         <span className="block text-muted-foreground">
-          {reconciled ? "Conciliado" : "Sin conciliar"} · {source} ·{" "}
-          {formatAmount(unitCost)}
+          {unitCost === null
+            ? formatAmount(null)
+            : `${KARDEX_SOURCE_LABELS[source]} · ${formatAmount(unitCost)}`}
         </span>
       </div>
       {canReconcile ? (
@@ -799,7 +781,6 @@ function KardexTableRow({
   const quantity = warehouseId
     ? row.warehouseBalanceQuantity
     : row.balanceQuantity;
-  const value = warehouseId ? row.warehouseBalanceValue : row.balanceValue;
   const warehouse = report.warehouses.find(
     (item) => item.id === row.warehouseId
   );
@@ -807,10 +788,12 @@ function KardexTableRow({
   return (
     <tr className="border-t">
       <td className="px-3 py-2">
-        {new Date(row.date).toLocaleString("es-AR")}
+        {new Date(row.date).toLocaleString("es-AR", {
+          timeZone: "America/Argentina/Buenos_Aires",
+        })}
       </td>
       <td className="px-3 py-2">
-        {row.kind}
+        {kardexMovementLabel(row.kind)}
         <span
           className="block max-w-48 truncate text-muted-foreground text-xs"
           title={row.document ?? ""}
@@ -827,27 +810,101 @@ function KardexTableRow({
       </td>
       <td className="px-3 py-2">{formatQuantity(quantity)}</td>
       <td className="px-3 py-2">
-        {report.incomplete ? "—" : formatAmount(value)}
+        {row.visibleBalanceValue === null
+          ? "—"
+          : formatAmount(row.visibleBalanceValue)}
       </td>
-      <td className="px-3 py-2">{row.costSource}</td>
+      <td className="px-3 py-2">
+        {row.costSource === "SIN_COSTO" ? (
+          <span title={PENDING_VALUATION}>
+            <span aria-hidden="true">—</span>
+            <span className="sr-only">{PENDING_VALUATION}</span>
+          </span>
+        ) : (
+          KARDEX_SOURCE_LABELS[row.costSource]
+        )}
+      </td>
     </tr>
+  );
+}
+
+function KardexSummary({ report }: { report: Report }) {
+  const { product, opening, totals, ending, incomplete } = report;
+  const details = [product.sku, product.category, product.supplier]
+    .filter(Boolean)
+    .join(" · ");
+  const metrics = [
+    {
+      title: "Saldo inicial",
+      quantity: opening.quantity,
+      note: formatAmount(opening.value),
+    },
+    {
+      title: "Entradas",
+      quantity: totals.quantityIn,
+      note: formatKardexSubtotal(totals.valueIn, totals.pendingIn),
+    },
+    {
+      title: "Salidas (costo)",
+      quantity: totals.quantityOut,
+      note: formatKardexSubtotal(totals.valueOut, totals.pendingOut),
+    },
+    {
+      title: "Saldo final",
+      quantity: ending.quantity,
+      note: formatAmount(ending.value),
+    },
+  ];
+  let averageLabel = formatAmount(report.averageUnitCost);
+  if (ending.quantity <= 0) {
+    averageLabel = "—";
+  }
+  return (
+    <>
+      <div>
+        <p className="font-semibold text-lg">{product.name}</p>
+        {details && <p className="text-muted-foreground text-sm">{details}</p>}
+      </div>
+      {incomplete && (
+        <p className="rounded-lg border border-amber-500 p-3 text-sm">
+          {report.historyDiscrepancy
+            ? "Los movimientos registrados no coinciden con la foto de stock de activación. Las cantidades provienen del historial y la valorización queda incompleta."
+            : "Parte del saldo o de los movimientos no tiene un costo verificable. Los importes marcados como parciales suman solo los movimientos valorizados."}
+        </p>
+      )}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        {metrics.map(({ title, quantity, note }) => (
+          <Metric
+            key={title}
+            note={note}
+            primary={`${formatQuantity(quantity)} ${product.unit}`}
+            title={title}
+          />
+        ))}
+        <Metric
+          note={`Por ${product.unit.toLocaleLowerCase("es-AR")} del saldo final`}
+          primary={averageLabel}
+          title="Costo unitario promedio"
+        />
+      </div>
+    </>
   );
 }
 
 function Metric({
   title,
-  quantity,
-  value,
+  primary,
+  note,
 }: {
   title: string;
-  quantity: number;
-  value: number | null;
+  primary: string;
+  note: string;
 }) {
   return (
-    <div className="rounded-lg border p-3 text-sm">
+    <div className="rounded-xl border bg-card p-4 text-sm">
       <p className="text-muted-foreground">{title}</p>
-      <p className="font-semibold tabular-nums">{formatQuantity(quantity)}</p>
-      <p className="tabular-nums">{formatAmount(value)}</p>
+      <p className="mt-1 font-semibold text-lg tabular-nums">{primary}</p>
+      <p className="text-muted-foreground tabular-nums">{note}</p>
     </div>
   );
 }

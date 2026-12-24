@@ -1,6 +1,14 @@
 import "server-only";
 
 import type { getKardexReport } from "./kardex.service";
+import {
+  formatKardexAmount as amount,
+  formatKardexSubtotal,
+  KARDEX_METHOD_LABELS,
+  KARDEX_SOURCE_LABELS,
+  kardexMovementLabel,
+  PENDING_VALUATION,
+} from "./kardex-labels";
 
 type KardexExportReport = Awaited<ReturnType<typeof getKardexReport>>;
 type ExportCell = string | number | null;
@@ -8,53 +16,71 @@ type ExportCell = string | number | null;
 const quantityFormat = new Intl.NumberFormat("es-AR", {
   maximumFractionDigits: 6,
 });
-const moneyFormat = new Intl.NumberFormat("es-AR", {
-  style: "currency",
-  currency: "ARS",
-  maximumFractionDigits: 2,
-});
-
-function amount(value: number | null): string {
-  return value === null ? "Sin costo" : moneyFormat.format(value);
-}
 
 function quantity(value: number): string {
   return quantityFormat.format(value);
+}
+
+function valuationNotice(report: KardexExportReport): string {
+  return report.historyDiscrepancy
+    ? "Valorización incompleta: el historial no coincide con el stock de activación."
+    : "Los importes parciales suman solo los movimientos que se pudieron valorizar.";
+}
+
+function summaryRows(report: KardexExportReport): ExportCell[][] {
+  return [
+    ["Kardex", report.product.name],
+    ["Código", report.product.sku ?? ""],
+    ["Método", KARDEX_METHOD_LABELS[report.method]],
+    ["Unidad de stock", report.product.unit],
+    [
+      "Saldo inicial",
+      report.opening.quantity,
+      report.opening.value ?? PENDING_VALUATION,
+    ],
+    [
+      "Entradas",
+      report.totals.quantityIn,
+      report.totals.valueIn ?? PENDING_VALUATION,
+      report.totals.pendingIn && report.totals.valueIn !== null
+        ? "Parcial"
+        : null,
+    ],
+    [
+      "Salidas",
+      report.totals.quantityOut,
+      report.totals.valueOut ?? PENDING_VALUATION,
+      report.totals.pendingOut && report.totals.valueOut !== null
+        ? "Parcial"
+        : null,
+    ],
+    [
+      "Saldo final",
+      report.ending.quantity,
+      report.ending.value ?? PENDING_VALUATION,
+    ],
+    [
+      "Costo unitario promedio del saldo final",
+      report.ending.quantity > 0
+        ? (report.averageUnitCost ?? PENDING_VALUATION)
+        : "—",
+    ],
+    ...(report.incomplete
+      ? [["Aviso", valuationNotice(report)] as ExportCell[]]
+      : []),
+  ];
 }
 
 function exportRows(
   report: KardexExportReport,
   warehouseId: string | null
 ): ExportCell[][] {
-  const warehouseName = (id: string) =>
-    report.warehouses.find((warehouse) => warehouse.id === id)?.name ??
-    "Depósito";
-  const lotName = (id: string) =>
-    report.lots.find((lot) => lot.id === id)?.name ?? id;
+  const warehouses = new Map(
+    report.warehouses.map(({ id, name }) => [id, name])
+  );
+  const lots = new Map(report.lots.map(({ id, name }) => [id, name]));
   const rows: ExportCell[][] = [
-    ["Kardex", report.product.name],
-    ["Código", report.product.sku ?? ""],
-    ["Método oficial", report.method],
-    ["Saldo inicial", report.opening.quantity, report.opening.value],
-    [
-      "Entradas",
-      report.totals.quantityIn,
-      report.incomplete ? null : report.totals.valueIn,
-    ],
-    [
-      "Salidas",
-      report.totals.quantityOut,
-      report.incomplete ? null : report.totals.valueOut,
-    ],
-    ["Saldo final", report.ending.quantity, report.ending.value],
-    ...(report.incomplete
-      ? [
-          [
-            "Aviso",
-            "Hay movimientos sin costo verificable; la valorización está incompleta.",
-          ] as ExportCell[],
-        ]
-      : []),
+    ...summaryRows(report),
     [],
     [
       "Fecha",
@@ -70,23 +96,21 @@ function exportRows(
     ],
   ];
   for (const row of report.rows) {
-    let balanceValue: number | null = null;
-    if (!report.incomplete) {
-      balanceValue = warehouseId ? row.warehouseBalanceValue : row.balanceValue;
-    }
     rows.push([
       new Date(row.date).toLocaleString("es-AR", {
         timeZone: "America/Argentina/Buenos_Aires",
       }),
-      [row.kind, row.document].filter(Boolean).join(" · "),
-      warehouseName(row.warehouseId),
-      lotName(row.lotId),
+      [kardexMovementLabel(row.kind), row.document].filter(Boolean).join(" · "),
+      warehouses.get(row.warehouseId) ?? "Depósito",
+      lots.get(row.lotId) ?? row.lotId,
       row.quantityIn,
       row.quantityOut,
       row.costSource === "SIN_COSTO" ? null : row.unitCost,
       warehouseId ? row.warehouseBalanceQuantity : row.balanceQuantity,
-      balanceValue,
-      row.costSource,
+      row.visibleBalanceValue,
+      row.quantityIn || row.quantityOut
+        ? KARDEX_SOURCE_LABELS[row.costSource]
+        : "—",
     ]);
   }
   return rows;
@@ -147,7 +171,7 @@ export async function buildKardexPdf(
     new Date(row.date).toLocaleString("es-AR", {
       timeZone: "America/Argentina/Buenos_Aires",
     }),
-    [row.kind, row.document].filter(Boolean).join(" · "),
+    [kardexMovementLabel(row.kind), row.document].filter(Boolean).join(" · "),
     report.warehouses.find((warehouse) => warehouse.id === row.warehouseId)
       ?.name ?? "Depósito",
     report.lots.find((lot) => lot.id === row.lotId)?.name ?? row.lotId,
@@ -155,10 +179,10 @@ export async function buildKardexPdf(
     quantity(row.quantityOut),
     row.costSource === "SIN_COSTO" ? "—" : amount(row.unitCost),
     quantity(warehouseId ? row.warehouseBalanceQuantity : row.balanceQuantity),
-    report.incomplete
-      ? "—"
-      : amount(warehouseId ? row.warehouseBalanceValue : row.balanceValue),
-    row.costSource,
+    row.visibleBalanceValue === null ? "—" : amount(row.visibleBalanceValue),
+    row.quantityIn || row.quantityOut
+      ? KARDEX_SOURCE_LABELS[row.costSource]
+      : "—",
   ]);
   const drawTableHeader = (startY: number) => {
     doc.setFillColor(238, 242, 247);
@@ -184,27 +208,24 @@ export async function buildKardexPdf(
           ?.name
       : "Todos los depósitos accesibles";
     doc.text(
-      `${period.from} a ${period.to} · ${selectedWarehouse ?? "Depósito"} · Método ${report.method}`,
+      `${period.from} a ${period.to} · ${selectedWarehouse ?? "Depósito"} · ${KARDEX_METHOD_LABELS[report.method]} · ${report.product.unit}`,
       margin,
       23
     );
     doc.setFontSize(7);
     const summary = doc.splitTextToSize(
       `Inicial ${quantity(report.opening.quantity)} · ${amount(report.opening.value)}   ` +
-        `Entradas ${quantity(report.totals.quantityIn)} · ${amount(report.incomplete ? null : report.totals.valueIn)}   ` +
-        `Salidas ${quantity(report.totals.quantityOut)} · ${amount(report.incomplete ? null : report.totals.valueOut)}   ` +
-        `Final ${quantity(report.ending.quantity)} · ${amount(report.ending.value)}`,
+        `Entradas ${quantity(report.totals.quantityIn)} · ${formatKardexSubtotal(report.totals.valueIn, report.totals.pendingIn)}   ` +
+        `Salidas ${quantity(report.totals.quantityOut)} · ${formatKardexSubtotal(report.totals.valueOut, report.totals.pendingOut)}   ` +
+        `Final ${quantity(report.ending.quantity)} · ${amount(report.ending.value)}   ` +
+        `Costo unitario promedio: ${report.ending.quantity > 0 ? amount(report.averageUnitCost) : "—"}`,
       width - margin * 2
     );
     doc.text(summary, margin, 28);
     let tableTop = 28 + summary.length * 3.5;
     if (report.incomplete) {
       doc.setFontSize(6.5);
-      doc.text(
-        "Valorización incompleta: hay movimientos sin costo verificable.",
-        margin,
-        tableTop
-      );
+      doc.text(valuationNotice(report), margin, tableTop);
       tableTop += 4;
     }
     return drawTableHeader(tableTop + 2);
