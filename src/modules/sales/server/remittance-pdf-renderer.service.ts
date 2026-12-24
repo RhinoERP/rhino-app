@@ -24,6 +24,7 @@ export async function renderRemittancePdfDocument(params: {
   sale: SalesOrderDetail;
   type: "PRESUPUESTO" | "REMITO_FINAL";
   issuer: {
+    production_enabled?: boolean;
     businessName?: string | null;
     cuit?: string | null;
     logoUrl?: string | null;
@@ -50,7 +51,7 @@ export async function renderRemittancePdfDocument(params: {
     finalRemittanceVisibility,
   });
 
-  const html = generateRemittanceHTML(remittanceData);
+  const html = generateRemittanceHTML(remittanceData, issuer);
   const content = await renderHtmlToPdfBuffer(html);
 
   const saleNumber = sale.sale_number ?? "sin-numero";

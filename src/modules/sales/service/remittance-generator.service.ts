@@ -5,6 +5,12 @@ import { computeLineGross } from "@/lib/line-values";
 import { formatAmountInWords } from "@/lib/number-to-words";
 import type { FiscalRemittanceSnapshot } from "@/modules/arca/cai";
 import { splitCaseUnitQuantity } from "@/modules/inventory/utils/case-units";
+import { escapeHtml } from "./remittance-html";
+import {
+  isSafeDcRemittance,
+  type RemittanceOrganization,
+  renderSafeDcRemittance,
+} from "./safe-dc-remittance";
 import type { SalesOrderDetail } from "./sales.service";
 
 export type RemittanceFinalVisibility = {
@@ -29,6 +35,10 @@ export const REMITTANCE_FINAL_VISIBILITY_DEFAULTS: RemittanceFinalVisibility = {
  * Remittance data structure for PDF generation
  */
 export type RemittanceData = {
+  carrierName?: string | null;
+  purchaseOrderNumber?: string | null;
+  packageCount?: number | null;
+  declaredValue?: number | null;
   fiscal?: FiscalRemittanceSnapshot;
   transport?: { name: string; cuit: string; address: string };
   type: "PRESUPUESTO" | "REMITO_FINAL";
@@ -80,19 +90,6 @@ export type RemittanceData = {
   finalRemittanceVisibility?: RemittanceFinalVisibility;
 };
 
-const escapeHtml = (value: string | null | undefined): string => {
-  if (!value) {
-    return "";
-  }
-
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-};
-
 const displayValue = (value: string | null | undefined, fallback = "—") => {
   const trimmed = value?.trim();
   return escapeHtml(trimmed || fallback);
@@ -106,7 +103,13 @@ const TRAILING_ZERO_DECIMALS_REGEX = /\.00$/;
 const MAX_ITEMS_FOR_SINGLE_PAGE = 10;
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: composes the printable layouts and opted-in columns
-export function generateRemittanceHTML(data: RemittanceData): string {
+export function generateRemittanceHTML(
+  data: RemittanceData,
+  organization?: RemittanceOrganization | null
+): string {
+  if (isSafeDcRemittance(data, organization)) {
+    return renderSafeDcRemittance(data);
+  }
   const isFinalRemittance = data.type === "REMITO_FINAL";
   const fiscal = isFinalRemittance ? data.fiscal : undefined;
   const issuer = fiscal
@@ -630,6 +633,7 @@ export function buildRemittanceFromSale(
   return {
     type,
     documentNumber: sale.remittance_number ?? undefined,
+    carrierName: sale.carrier?.name,
     saleNumber: sale.sale_number,
     invoiceNumber:
       sale.arca_status === "authorized"

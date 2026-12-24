@@ -9,6 +9,7 @@ import { getRemittanceSettings } from "@/modules/organizations/actions/get-remit
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 import type { RemittanceData } from "@/modules/sales/service/remittance-generator.service";
+import { isSafeDcOrganization } from "@/modules/sales/service/safe-dc-remittance";
 import type { Database } from "@/types/supabase";
 import { getFiscalRemittanceContext } from "../server/fiscal-remittance-context.service";
 import {
@@ -27,6 +28,7 @@ const prepareSchema = z.object({
 });
 
 export type PreparedOrderRemittances = {
+  allowPurchaseOrderNumber: boolean;
   fiscalAuthorization?: Awaited<ReturnType<typeof getFiscalRemittanceContext>>;
   automaticNumbering: boolean;
   parentOrderId: string;
@@ -304,6 +306,7 @@ export async function prepareOrderRemittancesAction(
       success: true,
       data: {
         fiscalAuthorization,
+        allowPurchaseOrderNumber: isSafeDcOrganization(org),
         automaticNumbering: configuration.automaticNumbering,
         parentOrderId,
         childOrderIds: ids,
