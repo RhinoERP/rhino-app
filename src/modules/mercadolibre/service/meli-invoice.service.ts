@@ -2,7 +2,6 @@ import "server-only";
 
 import { z } from "zod";
 import { createTypedAdminClient } from "@/lib/supabase/admin-client";
-import { toArcaUserMessage } from "@/modules/arca/errors";
 import {
   type FiscalInvoicePrintableSale,
   generateFiscalInvoiceHtml,
@@ -10,10 +9,7 @@ import {
 import { renderHtmlToPdfDocument } from "@/modules/arca/server/html-to-pdf.service";
 import { getOrganizationArcaSettingsByOrganizationId } from "@/modules/arca/server/repository";
 import { emitSaleInvoice } from "@/modules/arca/server/sale-invoicing.service";
-import {
-  getOrganizationBySlug,
-  getOrganizationLayoutData,
-} from "@/modules/organizations/service/organizations.service";
+import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { meliReceiverSchema } from "../types";
 import { readMeliLineSnapshots } from "../utils/line-snapshots";
 import { sumMeliMoney } from "../utils/money";
@@ -24,29 +20,6 @@ import { getMeliSale } from "./meli-read.service";
 export function emitMercadoLibreInvoice(orgSlug: string, saleId: string) {
   z.uuid().parse(saleId);
   return emitSaleInvoice({ orgSlug, saleId, salesChannel: "MERCADO_LIBRE" });
-}
-
-/** A fiscal failure must never turn a completed commercial sale into a failed checkout. */
-export async function tryAutomaticMeliInvoice(
-  orgSlug: string,
-  saleId: string
-): Promise<string | null> {
-  try {
-    const layout = await getOrganizationLayoutData(orgSlug);
-    if (
-      !layout?.permissions.some(
-        (permission) =>
-          permission === "organization.admin" ||
-          permission === "mercadolibre.invoice"
-      )
-    ) {
-      return null;
-    }
-    await emitMercadoLibreInvoice(orgSlug, saleId);
-    return null;
-  } catch (error) {
-    return toArcaUserMessage(error);
-  }
 }
 
 export async function generateMeliInvoicePdfDocument(
