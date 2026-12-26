@@ -113,7 +113,9 @@ describe("reopenReceivableForRejectedCheck", () => {
       checkId: "check-1",
     });
 
-    const update = calls.find((c) => c.op === "update");
+    const update = calls.find(
+      (c) => c.op === "update" && c.table === "public.accounts_receivable"
+    );
     expect(update?.values).toMatchObject({
       pending_balance: "500.0000",
       status: "PARTIALLY_PAID",
@@ -144,7 +146,11 @@ describe("reopenReceivableForRejectedCheck", () => {
       checkId: "check-1",
     });
 
-    expect(calls.find((c) => c.op === "update")?.values).toMatchObject({
+    expect(
+      calls.find(
+        (c) => c.op === "update" && c.table === "public.accounts_receivable"
+      )?.values
+    ).toMatchObject({
       pending_balance: "400.0000",
       status: "PENDING",
     });
@@ -170,6 +176,82 @@ describe("reopenReceivableForRejectedCheck", () => {
 
     expect(result.accountingReversed).toBe(true);
     expect(calls.some((call) => call.op === "raw")).toBe(true);
+  });
+
+  it("keeps certificates and reopens only the rejected cheque amount when requested", async () => {
+    const { trx, calls } = createFakeTrx({
+      ...baseRows,
+      "public.receivable_payments": {
+        ...baseRows["public.receivable_payments"],
+        withholding_total: "100.0000",
+        amount_ars: "400.0000",
+      },
+      "public.accounts_receivable": {
+        id: "acc-1",
+        total_amount: "500.0000",
+        pending_balance: "0.0000",
+      },
+      "accounting.journal_entries": { id: "journal-1" },
+    });
+    await reopenReceivableForRejectedCheck({
+      trx,
+      orgId: "org",
+      receivablePaymentId: "pay-1",
+      checkId: "check-1",
+      preserveWithholdings: true,
+    });
+    expect(
+      calls.find(
+        (call) =>
+          call.table === "public.accounts_receivable" && call.op === "update"
+      )?.values
+    ).toMatchObject({ pending_balance: "400.0000", status: "PARTIALLY_PAID" });
+    expect(
+      calls.find(
+        (call) =>
+          call.table === "public.receivable_payments" && call.op === "update"
+      )?.values
+    ).toMatchObject({ amount: "0", amount_ars: "0", receipt_pdf_url: null });
+    expect(
+      calls.some(
+        (call) =>
+          call.table === "public.receivable_payments" && call.op === "delete"
+      )
+    ).toBe(false);
+  });
+
+  it("reverses the full collection when the withholding certificate was invalidated", async () => {
+    const { trx, calls } = createFakeTrx({
+      ...baseRows,
+      "public.receivable_payments": {
+        ...baseRows["public.receivable_payments"],
+        withholding_total: "100.0000",
+      },
+      "public.accounts_receivable": {
+        id: "acc-1",
+        total_amount: "500.0000",
+        pending_balance: "0.0000",
+      },
+    });
+    await reopenReceivableForRejectedCheck({
+      trx,
+      orgId: "org",
+      receivablePaymentId: "pay-1",
+      checkId: "check-1",
+      preserveWithholdings: false,
+    });
+    expect(
+      calls.find(
+        (call) =>
+          call.table === "public.accounts_receivable" && call.op === "update"
+      )?.values
+    ).toMatchObject({ pending_balance: "500.0000", status: "PENDING" });
+    expect(
+      calls.some(
+        (call) =>
+          call.table === "public.receivable_payments" && call.op === "delete"
+      )
+    ).toBe(true);
   });
 
   it("blocks rejection when the overpayment credit was already consumed", async () => {

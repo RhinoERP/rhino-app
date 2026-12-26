@@ -307,6 +307,7 @@ export type SalesPaginatedParams = {
   dateTo?: string;
   sellerId?: string;
   sellerIds?: string[];
+  supplierIds?: string[];
   customerId?: string;
   customerIds?: string[];
   invoiceType?: InvoiceType;

@@ -57,7 +57,8 @@ export async function downloadReceiptAction(
       };
     }
 
-    const receiptNumber = await claimReceiptNumber(organization.id);
+    const receiptNumber =
+      payment?.receipt_number ?? (await claimReceiptNumber(organization.id));
     const pdfDoc = await renderReceiptPdfDocument({
       orgId: organization.id,
       paymentId,

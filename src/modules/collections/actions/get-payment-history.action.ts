@@ -1,8 +1,14 @@
 "use server";
 
+import type { ReceivedCheck } from "@/lib/accounting-client";
 import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
+import { getEndorsedChecksByPayment } from "@/modules/collections/service/endorsed-payments.service";
 import { ensureCollectionsRead } from "@/modules/collections/utils/permissions";
+import {
+  readWithholdings,
+  type Withholding,
+} from "@/modules/collections/utils/withholdings";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import type { Database } from "@/types/supabase";
 
@@ -21,6 +27,10 @@ export type PaymentHistoryEntry = {
   receipt_pdf_url: string | null;
   invoice_pdf_url: string | null;
   invoice_filename: string | null;
+  endorsedChecks?: ReceivedCheck[];
+  withholdings?: Withholding[];
+  accountingPending?: boolean;
+  cancelled?: boolean;
 };
 
 type PaymentHistoryInput = {
@@ -79,6 +89,12 @@ function normalizePaymentRows(
   return rows.map((row) => ({
     id: String(row.id),
     amount: truncateMoney(Number(row.amount) || 0),
+    withholdings: readWithholdings(row.withholdings),
+    cancelled: Boolean(row.cancelled_at),
+    accountingPending:
+      row.accounting_pending === true &&
+      !row.accounting_journal_entry_id &&
+      !row.cancelled_at,
     currency: readNullableString(row, "currency"),
     exchange_rate: readNullableNumber(row, "exchange_rate"),
     amount_ars: readNullableNumber(row, "amount_ars"),
@@ -121,7 +137,7 @@ export async function getPaymentHistoryAction(
         await supabase
           .from("receivable_payments")
           .select(
-            "id, amount, currency, exchange_rate, amount_ars, payment_method, payment_date, reference_number, notes, created_at, receipt_number, receipt_pdf_url"
+            "id, amount, currency, exchange_rate, amount_ars, payment_method, payment_date, reference_number, notes, created_at, receipt_number, receipt_pdf_url, withholdings, accounting_pending, accounting_journal_entry_id, cancelled_at"
           )
           .eq("organization_id", orgId)
           .eq("account_receivable_id", input.accountId)
@@ -143,7 +159,7 @@ export async function getPaymentHistoryAction(
     const { data: payablePayments, error: payableError } = await supabase
       .from("payable_payments" as never)
       .select(
-        "id, amount, currency, exchange_rate, amount_ars, payment_method, payment_date, reference_number, notes, created_at, invoice_pdf_url, invoice_filename"
+        "id, amount, currency, exchange_rate, amount_ars, payment_method, payment_date, reference_number, notes, created_at, invoice_pdf_url, invoice_filename, cancelled_at, accounting_pending, accounting_journal_entry_id"
       )
       .eq("organization_id", orgId)
       .eq("account_payable_id", input.accountId)
@@ -156,9 +172,19 @@ export async function getPaymentHistoryAction(
       };
     }
 
+    const payments = normalizePaymentRows(payablePayments);
+    const checks = await getEndorsedChecksByPayment(
+      orgId,
+      payments
+        .filter((payment) => payment.payment_method === "cheque")
+        .map((payment) => payment.id)
+    );
     return {
       success: true,
-      data: normalizePaymentRows(payablePayments),
+      data: payments.map((payment) => ({
+        ...payment,
+        endorsedChecks: checks.get(payment.id),
+      })),
     };
   } catch (error) {
     return {

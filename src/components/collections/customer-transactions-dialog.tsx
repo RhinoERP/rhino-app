@@ -21,6 +21,10 @@ import {
   type CustomerPaymentEntry,
   getCustomerPaymentsAction,
 } from "@/modules/collections/actions/get-customer-payments.action";
+import {
+  withholdingLabel,
+  withholdingTotal,
+} from "@/modules/collections/utils/withholdings";
 
 type CustomerTransactionsDialogProps = {
   orgSlug: string;
@@ -387,6 +391,45 @@ export function CustomerTransactionsDialog({
                       </p>
                     </div>
                   </div>
+                  {payment.items.flatMap((item) =>
+                    (item.withholdings ?? []).map((retention, index) => (
+                      <p
+                        className="mt-1 text-muted-foreground text-xs"
+                        key={`${item.id}-${index}`}
+                      >
+                        {withholdingLabel(retention.type)}:{" "}
+                        {formatCurrency(
+                          retention.amount,
+                          item.currency ?? "ARS"
+                        )}
+                        {retention.certificateNumber
+                          ? ` · Cert. ${retention.certificateNumber}`
+                          : ""}
+                      </p>
+                    ))
+                  )}
+                  {payment.items.some((item) => item.withholdings?.length) && (
+                    <div className="mt-1 font-medium text-sm">
+                      Total aplicado:{" "}
+                      {Object.entries(
+                        payment.items.reduce<Record<string, number>>(
+                          (totals, item) => {
+                            const currency = item.currency ?? "ARS";
+                            totals[currency] =
+                              (totals[currency] ?? 0) +
+                              item.amount +
+                              withholdingTotal(item.withholdings);
+                            return totals;
+                          },
+                          {}
+                        )
+                      ).map(([currency, total]) => (
+                        <span key={currency}>
+                          {formatCurrency(total, currency)}{" "}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   {(payment.reference_number || payment.notes) && (
                     <div className="mt-2 text-muted-foreground text-xs">
                       {payment.reference_number ? (

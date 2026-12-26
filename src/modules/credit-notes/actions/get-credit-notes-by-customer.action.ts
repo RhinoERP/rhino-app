@@ -1,5 +1,6 @@
 "use server";
 
+import { getReceivablesByOrgSlug } from "@/modules/collections/service/collections.service";
 import { COLLECTIONS_READ_PERMISSIONS } from "@/modules/collections/utils/permissions";
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 import { getCreditNotesByCustomerId } from "../service/credit-notes.service";
@@ -17,7 +18,15 @@ export async function getCreditNotesByCustomerAction(
     orgSlug
   );
   try {
-    return await getCreditNotesByCustomerId(orgSlug, customerId);
+    const receivables = await getReceivablesByOrgSlug(orgSlug);
+    const accessibleSaleIds = receivables
+      .filter((account) => account.customer.id === customerId)
+      .map((account) => account.sales_order_id);
+    return await getCreditNotesByCustomerId(
+      orgSlug,
+      customerId,
+      accessibleSaleIds
+    );
   } catch {
     return [];
   }

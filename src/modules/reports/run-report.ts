@@ -4,7 +4,6 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin-client";
 import { createClient } from "@/lib/supabase/server";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
-import { organizationSettingsSchema } from "@/modules/organizations/types/organization-settings";
 import {
   aggregate,
   applyFilters,
@@ -20,6 +19,7 @@ import {
   PERIOD_PRESETS,
   type ReportSpec,
   sanitizeSpec,
+  withSalesDate,
 } from "./catalog";
 import { excludeReportRows, type ReportExclusions } from "./exclusions";
 import { createDatasetReader, type LoadResult, MAX_ROWS } from "./loaders";
@@ -29,6 +29,7 @@ import {
   previousRange,
   resolveRange,
 } from "./periods";
+import { readReportSettings } from "./report-settings";
 import { canUseReports, shouldScopeReportRows } from "./scope";
 import {
   addSellerGoalMeasures,
@@ -74,6 +75,7 @@ export type ReportAccess = {
   isManager: boolean;
   permissions: string[];
   sellerReportsEnabled: boolean;
+  reportSettings?: Awaited<ReturnType<typeof readReportSettings>>;
   /** El rol vendedor conserva su cartera aunque tenga permisos adicionales. */
   isSeller?: boolean;
 };
@@ -137,17 +139,8 @@ export async function resolveReportAccess(
   }
   const isSeller = role.key === "vendedor";
   const permissions = (permissionResult.data ?? []) as string[];
-  const { data: settingsRow, error: settingsError } = await createAdminClient()
-    .from("organization_settings")
-    .select("settings")
-    .eq("organization_id", organization.id)
-    .maybeSingle();
-  if (settingsError) {
-    throw new ReportError("No se pudo comprobar el acceso a los reportes.");
-  }
-  const sellerReportsEnabled =
-    organizationSettingsSchema.safeParse(settingsRow?.settings ?? {}).data
-      ?.seller_reports_enabled === true;
+  const reportSettings = await readReportSettings(organization.id);
+  const sellerReportsEnabled = reportSettings.seller_reports_enabled;
   if (!reportCanEnter(permissions, sellerReportsEnabled, isSeller)) {
     throw new ReportError("No tenés permiso para ver reportes.");
   }
@@ -162,6 +155,7 @@ export async function resolveReportAccess(
     isManager: !isSeller && permissions.includes("organization.admin"),
     permissions,
     sellerReportsEnabled,
+    reportSettings,
     isSeller,
   };
 }
@@ -204,11 +198,17 @@ function todayInArgentina(): string {
   }).format(new Date());
 }
 
-function periodText(spec: ReportSpec, range: DateRange): string {
+function periodText(
+  spec: ReportSpec,
+  range: DateRange,
+  dateLabel?: string
+): string {
   const preset = PERIOD_PRESETS.find((p) => p.key === spec.period);
-  return spec.period === "personalizado" || !preset
-    ? formatRange(range)
-    : `${preset.label} (${formatRange(range)})`;
+  const period =
+    spec.period === "personalizado" || !preset
+      ? formatRange(range)
+      : `${preset.label} (${formatRange(range)})`;
+  return dateLabel ? `${dateLabel}: ${period}` : period;
 }
 
 function defaultTitle(dataset: Dataset, spec: ReportSpec): string {
@@ -409,7 +409,7 @@ function resultNotes(current: LoadResult, scoped: boolean, spec: ReportSpec) {
   const notes = reportNotes(current, scoped);
   if (hasSellerGoals(spec)) {
     notes.push(
-      "Se suma la meta mensual completa de cada mes incluido, incluso si el período contiene días parciales. El cumplimiento usa el total del informe (fecha de venta y criterio de importe del reporte), que puede diferir de Mi progreso."
+      "Se suma la meta mensual completa de cada mes incluido, incluso si el período contiene días parciales. El cumplimiento usa la fecha y el importe del reporte, que pueden diferir de Mi progreso."
     );
   }
   return notes;
@@ -421,7 +421,10 @@ export async function runReport(
   input: Partial<ReportSpec>,
   options: { withoutSession?: boolean } = {}
 ): Promise<ReportResult> {
-  const { spec, dataset } = checkedSpec(access, input);
+  const { spec, dataset: source } = checkedSpec(access, input);
+  const settings =
+    access.reportSettings ?? (await readReportSettings(access.organizationId));
+  const dataset = withSalesDate(source, settings.report_sales_by_dispatch);
   const today = todayInArgentina();
   const scoped =
     (access.isSeller && dataset.sellerScoped) ||
@@ -440,6 +443,7 @@ export async function runReport(
       : await createClient()) as unknown as SupabaseClient,
     organizationId: access.organizationId,
     orgSlug: access.orgSlug,
+    salesByDispatch: settings.report_sales_by_dispatch,
     today,
     restrictToUserId: scoped ? access.userId : null,
   });
@@ -452,17 +456,6 @@ export async function runReport(
     prev,
   });
 
-  const { data: settingsRow, error: settingsError } = await createAdminClient()
-    .from("organization_settings")
-    .select("settings")
-    .eq("organization_id", access.organizationId)
-    .maybeSingle();
-  if (settingsError) {
-    throw new ReportError("No se pudieron leer las exclusiones de reportes.");
-  }
-  const settings = organizationSettingsSchema.parse(
-    settingsRow?.settings ?? {}
-  );
   const exclusions: ReportExclusions = settings;
   const visibleRows = excludeReportRows(current.rows, exclusions);
 
@@ -484,7 +477,7 @@ export async function runReport(
     spec,
     title: spec.title || defaultTitle(dataset, spec),
     datasetLabel: dataset.label,
-    periodLabel: range ? periodText(spec, range) : "Hoy",
+    periodLabel: range ? periodText(spec, range, dataset.dateLabel) : "Hoy",
     range,
     previousRange: prev,
     groupLabel:

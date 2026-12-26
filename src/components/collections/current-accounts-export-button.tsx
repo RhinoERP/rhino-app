@@ -1,6 +1,8 @@
 "use client";
 
 import { Download, FileSpreadsheet, FileText } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -9,6 +11,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { formatDateOnly } from "@/lib/format";
+import {
+  type CustomerCreditBalance,
+  type CustomerCreditNoteForExport,
+  getCustomerCreditBalancesAction,
+  getCustomerCreditNotesForExportAction,
+} from "@/modules/collections/actions/get-customer-credit-balances.action";
 import type { CustomerGroup, SupplierGroup } from "./current-accounts";
 
 type Group = CustomerGroup | SupplierGroup;
@@ -32,10 +40,78 @@ const formatNumberCell = (value: number | null | undefined): number | "" => {
   return Math.round(value * 100) / 100;
 };
 
-function buildReceivableRows(groups: Group[]): CellValue[][] {
+function buildBalanceRows(
+  group: CustomerGroup,
+  credits: CustomerCreditBalance[]
+): CellValue[][] {
+  const currencies = new Set([
+    ...group.items.map((item) => item.currency),
+    ...credits
+      .filter((credit) => credit.customerId === group.id)
+      .map((credit) => credit.currency),
+  ]);
+  return [...currencies].map((currency) => {
+    const pending = group.items
+      .filter((item) => item.currency === currency)
+      .reduce((sum, item) => sum + item.pending, 0);
+    const credit = credits
+      .filter(
+        (entry) => entry.customerId === group.id && entry.currency === currency
+      )
+      .reduce((sum, entry) => sum + entry.amount, 0);
+    return [
+      "Saldo cliente",
+      "",
+      "",
+      "",
+      formatNumberCell(pending),
+      currency,
+      formatNumberCell(credit),
+      formatNumberCell(pending - credit),
+      "",
+    ];
+  });
+}
+
+function buildInvoiceRows(
+  item: CustomerGroup["items"][number],
+  notes: CustomerCreditNoteForExport[]
+): CellValue[][] {
+  const invoice: CellValue[] = [
+    item.label,
+    item.sellerName ?? "",
+    item.dueDate ? formatDateOnly(item.dueDate) : "—",
+    formatNumberCell(item.total),
+    formatNumberCell(item.pending),
+    item.currency,
+    "",
+    "",
+    "",
+  ];
+  const creditNotes = notes
+    .filter((entry) => entry.salesOrderId === item.salesOrderId)
+    .map((note): CellValue[] => [
+      `NC ${note.number}${note.isReturn ? " (devolución)" : ""}`,
+      "",
+      formatDateOnly(note.issueDate),
+      formatNumberCell(-note.amount),
+      "",
+      item.currency,
+      "",
+      "",
+      note.isReturn ? "" : formatNumberCell(note.appliedAmount),
+    ]);
+  return [invoice, ...creditNotes];
+}
+
+export function buildReceivableRows(
+  groups: CustomerGroup[],
+  credits: CustomerCreditBalance[],
+  notes: CustomerCreditNoteForExport[] = []
+): CellValue[][] {
   const rows: CellValue[][] = [];
 
-  for (const group of groups as CustomerGroup[]) {
+  for (const group of groups) {
     rows.push([group.name]);
     rows.push([
       "Documento",
@@ -43,18 +119,17 @@ function buildReceivableRows(groups: Group[]): CellValue[][] {
       "Vencimiento",
       "Total factura",
       "Pendiente",
+      "Moneda",
+      "Crédito a favor",
+      "Saldo neto",
+      "Aplicado NC",
     ]);
 
     for (const item of group.items) {
-      rows.push([
-        item.label,
-        item.sellerName ?? "",
-        item.dueDate ? formatDateOnly(item.dueDate) : "—",
-        formatNumberCell(item.total),
-        formatNumberCell(item.pending),
-      ]);
+      rows.push(...buildInvoiceRows(item, notes));
     }
 
+    rows.push(...buildBalanceRows(group, credits));
     rows.push([]);
   }
 
@@ -85,10 +160,12 @@ function buildPayableRows(groups: Group[]): CellValue[][] {
 
 function buildFlatRows(
   groups: Group[],
-  type: "receivable" | "payable"
+  type: "receivable" | "payable",
+  credits: CustomerCreditBalance[],
+  notes: CustomerCreditNoteForExport[]
 ): CellValue[][] {
   return type === "receivable"
-    ? buildReceivableRows(groups)
+    ? buildReceivableRows(groups as CustomerGroup[], credits, notes)
     : buildPayableRows(groups);
 }
 
@@ -114,9 +191,13 @@ function estimateWidths(rows: CellValue[][]) {
 async function downloadCurrentAccounts(
   format: ExportFormat,
   groups: Group[],
-  type: "receivable" | "payable"
+  type: "receivable" | "payable",
+  financial: {
+    credits: CustomerCreditBalance[];
+    notes: CustomerCreditNoteForExport[];
+  }
 ) {
-  const rows = buildFlatRows(groups, type);
+  const rows = buildFlatRows(groups, type, financial.credits, financial.notes);
 
   if (rows.length <= 1) {
     return;
@@ -158,13 +239,42 @@ async function downloadCurrentAccounts(
 export function CurrentAccountsExportButton({
   groups,
   type,
+  orgSlug,
 }: CurrentAccountsExportButtonProps) {
   const hasData = groups.length > 0;
+  const [exporting, setExporting] = useState(false);
+  const handleExport = async (format: ExportFormat) => {
+    setExporting(true);
+    try {
+      const [credits, notes] =
+        type === "receivable"
+          ? await Promise.all([
+              getCustomerCreditBalancesAction(
+                orgSlug,
+                groups.map((group) => group.id)
+              ),
+              getCustomerCreditNotesForExportAction(
+                orgSlug,
+                (groups as CustomerGroup[]).flatMap((group) =>
+                  group.items.map((item) => item.salesOrderId)
+                )
+              ),
+            ])
+          : [[], []];
+      await downloadCurrentAccounts(format, groups, type, { credits, notes });
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "No se pudo exportar la cuenta"
+      );
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button disabled={!hasData} size="sm" variant="outline">
+        <Button disabled={!hasData || exporting} size="sm" variant="outline">
           <Download className="mr-2 h-4 w-4" />
           Exportar
         </Button>
@@ -172,14 +282,14 @@ export function CurrentAccountsExportButton({
       <DropdownMenuContent align="end">
         <DropdownMenuItem
           disabled={!hasData}
-          onSelect={() => downloadCurrentAccounts("csv", groups, type)}
+          onSelect={() => handleExport("csv")}
         >
           <FileText className="mr-2 h-4 w-4" />
           Exportar CSV
         </DropdownMenuItem>
         <DropdownMenuItem
           disabled={!hasData}
-          onSelect={() => downloadCurrentAccounts("xlsx", groups, type)}
+          onSelect={() => handleExport("xlsx")}
         >
           <FileSpreadsheet className="mr-2 h-4 w-4" />
           Exportar Excel

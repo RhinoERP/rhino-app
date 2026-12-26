@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import Decimal from "decimal.js";
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { db } from "../../db/client";
 import type {
   Database,
@@ -60,6 +60,7 @@ import type {
   RejectReceivedCheckInput,
   UpdateBankAccountInput,
 } from "./treasury.types";
+import { reopenPayablesForRejectedEndorsement } from "./treasury-endorsement-reversal";
 import {
   buildTreasuryJournalKey,
   runIdempotentTreasuryOperation,
@@ -604,6 +605,7 @@ async function executeReceivedCheckEndorsement(params: {
       reference_number: params.input.referenceNumber?.trim() || null,
       notes: params.input.notes?.trim() || null,
       status: "active",
+      accounting_pending: params.input.accountingPending ?? false,
     },
     params.trx
   );
@@ -1029,6 +1031,17 @@ export function createReceivedCheckService(input: CreateReceivedCheckInput) {
         });
       }
 
+      if (!input.receivablePaymentId && input.libradorId) {
+        const customer = await sql<{
+          id: string;
+        }>`select id from public.customers
+          where id = ${input.libradorId} and organization_id = ${input.orgId}`.execute(
+          trx
+        );
+        if (customer.rows.length === 0) {
+          throw AppError.notFound("Cliente de origen no encontrado");
+        }
+      }
       const check = await createReceivedCheck(
         { ...input, importe: normalizedAmount },
         operationId,
@@ -1216,6 +1229,81 @@ function getReceivedCheckRejectCounterpart(
   return configuredAccountCode ?? TREASURY_ACCOUNT_CHEQUES_RECHAZADOS;
 }
 
+export async function returnEndorsedCheckService(
+  id: string,
+  orgId: string,
+  expectedEndorsementId?: string
+) {
+  let query = db
+    .selectFrom("accounting.received_check_endorsements")
+    .selectAll()
+    .where("received_check_id", "=", id)
+    .where("org_id", "=", orgId);
+  if (expectedEndorsementId) {
+    query = query.where("id", "=", expectedEndorsementId);
+  }
+  const endorsement = await query
+    .orderBy(sql<boolean>`reversed_at IS NULL`, "desc")
+    .orderBy("created_at", "desc")
+    .limit(1)
+    .executeTakeFirst();
+  if (!endorsement || endorsement.reversal_reason === "RECHAZADO") {
+    throw AppError.conflict(
+      "El cheque no tiene un endoso vigente para devolver"
+    );
+  }
+  return runIdempotentTreasuryOperation({
+    orgId,
+    operationKey: `returned-endorsement:${endorsement.id}`,
+    operationType: "RECEIVED_CHECK_ENDORSEMENT",
+    payload: { checkId: id, endorsementId: endorsement.id },
+    loadExisting: async () => {
+      const check = await getReceivedCheckById(id, orgId);
+      if (!check) {
+        throw AppError.notFound("Cheque no encontrado");
+      }
+      return check;
+    },
+    execute: async (trx) => {
+      const check = await getReceivedCheckByIdForUpdate(id, orgId, trx);
+      if (!check || check.estado !== "ENDOSADO") {
+        throw AppError.conflict("El cheque ya no está endosado");
+      }
+      const active = await trx
+        .selectFrom("accounting.received_check_endorsements")
+        .select("id")
+        .where("received_check_id", "=", id)
+        .where("org_id", "=", orgId)
+        .where("reversed_at", "is", null)
+        .executeTakeFirst();
+      if (active?.id !== endorsement.id) {
+        throw AppError.conflict(
+          "El endoso cambió. Volvé a consultar la cartera"
+        );
+      }
+      await reopenPayablesForRejectedEndorsement({
+        trx,
+        orgId,
+        checkId: id,
+        reason: "DEVUELTO",
+      });
+      const updated = await updateReceivedCheckEstado(
+        id,
+        orgId,
+        { estado: "EN_CARTERA" },
+        trx
+      );
+      if (!updated) {
+        throw new AppError("No se pudo recuperar el cheque", 500);
+      }
+      return {
+        result: updated,
+        metadata: { resultTable: "received_checks", resultId: id },
+      };
+    },
+  });
+}
+
 export function rejectReceivedCheckService(
   id: string,
   orgId: string,
@@ -1225,6 +1313,7 @@ export function rejectReceivedCheckService(
   const today = new Date().toISOString().slice(0, 10);
   const payload = normalizeTreasuryPayload({
     checkId: id,
+    preserveWithholdings: input.preserveWithholdings !== false,
     cuentaContrapartidaCode:
       input.cuentaContrapartidaCode ?? TREASURY_ACCOUNT_CHEQUES_RECHAZADOS,
   });
@@ -1250,14 +1339,45 @@ export function rejectReceivedCheckService(
       }
       return check;
     },
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: reverse either an endorsed cheque or a bank deposit atomically.
     execute: async (trx, operationId) => {
       const check = await getReceivedCheckByIdForUpdate(id, orgId, trx);
       if (!check) {
         throw AppError.notFound(`Cheque recibido ${id} no encontrado`);
       }
+      if (check.estado === "ENDOSADO") {
+        await reopenPayablesForRejectedEndorsement({
+          trx,
+          orgId,
+          checkId: id,
+          creadoPor: input.creadoPor,
+        });
+        await reopenReceivableForRejectedCheck({
+          trx,
+          orgId,
+          receivablePaymentId: check.receivable_payment_id,
+          checkId: id,
+          creadoPor: input.creadoPor,
+          preserveWithholdings: input.preserveWithholdings,
+        });
+        const rejected = await updateReceivedCheckEstado(
+          id,
+          orgId,
+          { estado: "RECHAZADO" },
+          trx
+        );
+        if (!rejected) {
+          throw new AppError("No se pudo actualizar el cheque rechazado", 500);
+        }
+        return {
+          result: rejected,
+          metadata: { resultTable: "received_checks", resultId: rejected.id },
+        };
+      }
+
       if (check.estado !== "DEPOSITADO") {
         throw AppError.unprocessable(
-          "Solo se pueden rechazar cheques en estado DEPOSITADO"
+          "Solo se pueden rechazar cheques depositados o endosados"
         );
       }
 
@@ -1335,6 +1455,7 @@ export function rejectReceivedCheckService(
         receivablePaymentId: check.receivable_payment_id,
         checkId: id,
         creadoPor: input.creadoPor,
+        preserveWithholdings: input.preserveWithholdings,
       });
       if (check.receivable_payment_id && !reopenResult.reopened) {
         throw AppError.conflict(

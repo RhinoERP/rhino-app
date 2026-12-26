@@ -15,6 +15,7 @@ import { recalcParentOrderStatus } from "../service/orders.service";
 import { prepareOrderRemittancesAction } from "./prepare-order-remittances.action";
 
 const documentInputSchema = z.object({
+  purchaseOrderNumber: z.string().trim().max(60).optional(),
   number: z.string().trim().max(100).default(""),
   packageCount: z.number().int().min(0).max(2_147_483_647).nullable(),
   declaredValue: z
@@ -167,7 +168,9 @@ async function buildDocumentPayload(
           ...(input.transport ? { transport: input.transport } : {}),
         },
         carrierName: plan.carrierName,
-        purchaseOrderNumber: null,
+        purchaseOrderNumber: plan.allowPurchaseOrderNumber
+          ? input.documents[index].purchaseOrderNumber || null
+          : null,
       }),
       lines: document.lines,
     })),

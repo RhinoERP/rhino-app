@@ -27,6 +27,8 @@ export function paginateFiscalRemittanceDocument(): void {
     }
   }
   function paginateCopy(source: HTMLElement) {
+    // Constrain the sheet while measuring; the raw iframe preview can grow.
+    source.dataset.remittancePaginated = "measuring";
     const template = source.cloneNode(true) as HTMLElement;
     const rows = Array.from(
       source.querySelectorAll<HTMLTableRowElement>("tbody tr")
@@ -61,7 +63,7 @@ export function paginateFiscalRemittanceDocument(): void {
     numberPages(pages);
   }
   const copies = document.querySelectorAll<HTMLElement>(
-    ".document-copy--fiscal:not([data-remittance-paginated])"
+    ":is(.document-copy--fiscal, .safe-dc):not([data-remittance-paginated])"
   );
   for (const source of copies) {
     paginateCopy(source);

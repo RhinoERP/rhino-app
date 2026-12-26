@@ -74,13 +74,14 @@ function buyerLine(row: BuyerRow): string {
 const money = (n: number) => formatShort(n, "money");
 
 export function dashboardToWhatsApp(
-  data: DashboardResult,
+  data: DashboardResult & { salesByDispatch?: boolean },
   options: { title: string; link: string | null; supplier?: string | null }
 ): string {
   const [, month, day] = data.today.split("-").map(Number);
   const { calendar } = data;
   const lines = [
     `📈 *${options.title}*`,
+    ...(data.salesByDispatch ? ["Ventas por fecha de despacho"] : []),
     `_${MONTH_LONG[month - 1]} · al ${day}/${month} · día hábil ${calendar.worked} de ${calendar.total} (quedan ${calendar.remaining})_`,
     "",
     `• Unidades: ${progressText(data.units)}`,

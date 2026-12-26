@@ -75,7 +75,10 @@ import {
   getPreSaleReferencePrices,
 } from "./pre-sale-price-guard";
 import { getSaleStockOriginLedger } from "./sale-stock-origin.service";
-import { applySalesDateFilters } from "./sales-filters";
+import {
+  applySalesDateFilters,
+  applySalesSupplierFilter,
+} from "./sales-filters";
 import {
   getAuthorizedSaleFiscalUpdateFields,
   shouldUpdateSaleWarehouse,
@@ -1069,7 +1072,8 @@ function deriveItemQuantities(item: SalesOrderItemRaw): {
   }
 
   const product = item.product;
-  const unitOfMeasure = product?.unit_of_measure ?? "UN";
+  const unitOfMeasure =
+    item.product_unit_snapshot ?? product?.unit_of_measure ?? "UN";
   const quantity = item.quantity ?? null;
   const unitQuantity = item.unit_quantity ?? null;
   const subtotal =
@@ -2003,6 +2007,43 @@ function resolveCustomerIds(params: SalesPaginatedParams): string[] | null {
   return null;
 }
 
+async function resolveSaleIdsBySupplierIds(
+  supabase: SupabaseServerClient,
+  orgId: string,
+  supplierIds: string[]
+): Promise<string[]> {
+  if (supplierIds.length === 0) {
+    return [];
+  }
+
+  const saleIds = new Set<string>();
+  const pageSize = 1000;
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from("sales_order_items")
+      .select("sales_order_id")
+      .eq("organization_id", orgId)
+      .in("product_supplier_id_snapshot", supplierIds)
+      .range(from, from + pageSize - 1);
+
+    if (error) {
+      throw new Error(
+        `No se pudieron filtrar ventas por proveedor: ${error.message}`
+      );
+    }
+
+    const batch = data ?? [];
+    for (const item of batch) {
+      saleIds.add(item.sales_order_id);
+    }
+    if (batch.length < pageSize) {
+      break;
+    }
+  }
+
+  return [...saleIds];
+}
+
 function buildSearchOrFilter(
   search: string,
   opts: {
@@ -2106,6 +2147,7 @@ function buildSalesQuery(
     searchCustomerIds: string[];
     searchSaleIdsBySupplier: string[];
     searchSellerUserIds: string[];
+    supplierSaleIds: string[] | null;
     advanceSaleIds: string[];
   }
 ) {
@@ -2116,6 +2158,7 @@ function buildSalesQuery(
     searchCustomerIds,
     searchSaleIdsBySupplier,
     searchSellerUserIds,
+    supplierSaleIds,
     advanceSaleIds,
   } = opts;
 
@@ -2181,6 +2224,8 @@ function buildSalesQuery(
   }
 
   query = applyParamFilters(query, params) as typeof query;
+
+  query = applySalesSupplierFilter(query, supplierSaleIds) as typeof query;
 
   if (params.advance) {
     if (params.advance === "none") {
@@ -2374,6 +2419,9 @@ export async function getSalesPaginated(
   const advanceSaleIds = params.advance
     ? await resolveSalesAdvanceSaleIds(supabase, org.id, params.advance)
     : [];
+  const supplierSaleIds = params.supplierIds?.length
+    ? await resolveSaleIdsBySupplierIds(supabase, org.id, params.supplierIds)
+    : null;
 
   let query = buildSalesQuery(supabase, {
     orgId: org.id,
@@ -2382,6 +2430,7 @@ export async function getSalesPaginated(
     searchCustomerIds,
     searchSaleIdsBySupplier,
     searchSellerUserIds,
+    supplierSaleIds,
     advanceSaleIds,
   });
 
@@ -6327,22 +6376,14 @@ async function fetchReceivableRecord(params: {
     return null;
   }
 
-  const { data: payments } = await params.supabase
-    .from("receivable_payments")
-    .select("amount")
-    .eq("account_receivable_id", data.id)
-    .eq("organization_id", params.orgId);
-
-  const paidAmount =
-    payments && payments.length > 0
-      ? truncateMoney(
-          payments.reduce(
-            (total, payment) =>
-              truncateMoney(total + Number(payment.amount ?? 0)),
-            0
-          )
-        )
-      : null;
+  // The debt balance includes all settlements, including withheld taxes and
+  // applied customer credits. Amount received alone omits those settlements.
+  const paidAmount = truncateMoney(
+    Math.max(
+      0,
+      Number(data.total_amount ?? 0) - Number(data.pending_balance ?? 0)
+    )
+  );
 
   return {
     id: data.id,
@@ -6448,14 +6489,19 @@ async function updateExistingReceivable(params: {
     updatePayload.customer_id = params.context.customerId;
   }
 
-  const { error } = await params.supabase
+  const { data: updated, error } = await params.supabase
     .from("accounts_receivable")
     .update(updatePayload)
-    .eq("id", params.receivable.id);
+    .eq("id", params.receivable.id)
+    .eq("organization_id", params.orgId)
+    .eq("pending_balance", previousPending)
+    .eq("total_amount", previousTotal)
+    .select("id")
+    .maybeSingle();
 
-  if (error) {
+  if (error || !updated) {
     throw new Error(
-      `No se pudo actualizar la cuenta por cobrar: ${error.message}`
+      `No se pudo actualizar la cuenta por cobrar: ${error?.message ?? "El saldo cambió mientras se editaba la venta. Volvé a intentar."}`
     );
   }
 
@@ -7179,6 +7225,7 @@ export async function regenerateSaleLevelRemito(params: {
       sale,
       type,
       issuer: {
+        production_enabled: organization?.production_enabled,
         businessName: organization?.name,
         cuit: organization?.cuit,
         logoUrl: organization?.logo_url,

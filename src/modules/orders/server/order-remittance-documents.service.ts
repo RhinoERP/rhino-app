@@ -129,6 +129,10 @@ export function savedRemittanceData(document: SavedOrderRemittance): {
     purchaseOrderNumber: snapshot.purchaseOrderNumber ?? null,
     remittance: {
       ...snapshot.remittance,
+      carrierName: snapshot.carrierName,
+      purchaseOrderNumber: snapshot.purchaseOrderNumber,
+      packageCount: document.package_count,
+      declaredValue: document.declared_value,
       documentNumber: document.document_number,
       date: document.issue_date,
       currency: document.currency,

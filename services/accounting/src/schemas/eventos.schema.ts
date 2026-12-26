@@ -175,6 +175,10 @@ export const EventoCobroSchema = EventoBaseSchema.extend({
   referenciaTabla: z.literal("receivable_payments"),
   datos: z.object({
     montoCobrado: montoStr,
+    montoRetGanancias: montoStr.optional(),
+    montoRetIva: montoStr.optional(),
+    montoRetIibb: montoStr.optional(),
+    montoRetSeguridadSocial: montoStr.optional(),
     metodoPago: z.enum(["EFECTIVO", "TRANSFERENCIA", "CHEQUE", "E-CHEQ"]),
     clienteId: z.string().uuid(),
     facturaId: z.string().uuid().optional(),

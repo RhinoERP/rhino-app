@@ -229,6 +229,10 @@ export interface EventoCobro extends EventoBase {
   referenciaTabla: "receivable_payments";
   datos: {
     montoCobrado: string;
+    montoRetGanancias?: string;
+    montoRetIva?: string;
+    montoRetIibb?: string;
+    montoRetSeguridadSocial?: string;
     metodoPago: "EFECTIVO" | "TRANSFERENCIA" | "CHEQUE" | "E-CHEQ";
     clienteId: string;
     facturaId?: string;

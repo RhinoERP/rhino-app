@@ -1,10 +1,9 @@
 import { existsSync } from "node:fs";
 import { decodePDFRawStream, PDFDocument, PDFRawStream } from "pdf-lib";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ArcaValidationError } from "@/modules/arca/errors";
 import {
+  emitMercadoLibreInvoice,
   generateMeliInvoicePdfDocument,
-  tryAutomaticMeliInvoice,
 } from "./meli-invoice.service";
 
 const mocks = vi.hoisted(() => ({
@@ -12,7 +11,6 @@ const mocks = vi.hoisted(() => ({
   admin: vi.fn(),
   from: vi.fn(),
   row: vi.fn(),
-  layout: vi.fn(),
   emit: vi.fn(),
   eq: vi.fn(),
   renderPdf: vi.fn(),
@@ -32,7 +30,6 @@ vi.mock("@/modules/organizations/service/org-settings.service", () => ({
   getOrgSettings: () => Promise.resolve({ invoice_print_duplicate: true }),
 }));
 vi.mock("@/modules/organizations/service/organizations.service", () => ({
-  getOrganizationLayoutData: mocks.layout,
   getOrganizationBySlug: () =>
     Promise.resolve({ id: "org", name: "Emisor", cuit: "30711833397" }),
 }));
@@ -57,7 +54,7 @@ const chromePath =
   ].find(existsSync);
 const PDF_TEXT_OPERATOR = /\bBT\b/;
 let sale: Record<string, unknown>;
-describe("Meli invoice rendering and automatic issuance", () => {
+describe("Meli invoice rendering and manual issuance", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.renderPdf.mockImplementation((html: string) =>
@@ -156,7 +153,6 @@ describe("Meli invoice rendering and automatic issuance", () => {
         arca_status: sale.arca_status,
       })
     );
-    mocks.layout.mockResolvedValue({ permissions: ["mercadolibre.manage"] });
     mocks.row.mockImplementation(() =>
       Promise.resolve({ data: sale, error: null })
     );
@@ -299,19 +295,16 @@ describe("Meli invoice rendering and automatic issuance", () => {
     },
     30_000
   );
-  it("does not automatically issue on behalf of a user without the fiscal permission", async () => {
-    expect(await tryAutomaticMeliInvoice("org", saleId)).toBeNull();
-    expect(mocks.emit).not.toHaveBeenCalled();
-  });
-  it("returns a fiscal warning rather than losing the already recorded sale", async () => {
-    mocks.layout.mockResolvedValueOnce({
-      permissions: ["mercadolibre.invoice"],
+  it("keeps the explicit invoice emission available from the sale detail", async () => {
+    mocks.emit.mockResolvedValue({ status: "pending" });
+
+    await expect(emitMercadoLibreInvoice("org", saleId)).resolves.toEqual({
+      status: "pending",
     });
-    mocks.emit.mockRejectedValueOnce(
-      new ArcaValidationError("ARCA no disponible")
-    );
-    expect(await tryAutomaticMeliInvoice("org", saleId)).toBe(
-      "ARCA no disponible"
-    );
+    expect(mocks.emit).toHaveBeenCalledWith({
+      orgSlug: "org",
+      saleId,
+      salesChannel: "MERCADO_LIBRE",
+    });
   });
 });

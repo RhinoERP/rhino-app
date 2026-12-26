@@ -48,6 +48,7 @@ export const organizationSettingsSchema = z.object({
   report_dashboard_hidden_widgets: z
     .array(z.enum(DASHBOARD_WIDGETS))
     .default([]),
+  report_sales_by_dispatch: z.boolean().default(false),
   report_excluded_seller_ids: z.array(z.string().uuid()).max(500).default([]),
   report_excluded_customer_ids: z
     .array(z.string().uuid())
@@ -186,6 +187,7 @@ export const ORGANIZATION_SETTINGS_DEFAULTS: OrganizationSettingsData = {
   kardex_method: "LOTE",
   seller_reports_enabled: false,
   report_dashboard_hidden_widgets: [],
+  report_sales_by_dispatch: false,
   report_excluded_seller_ids: [],
   report_excluded_customer_ids: [],
   seller_progress_hidden_kpis: [],

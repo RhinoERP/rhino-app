@@ -1,9 +1,15 @@
+import {
+  type AccountingPaymentMethodInput,
+  buildCobro,
+} from "@/lib/accounting-client";
 import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
+import type { AnyEvento } from "@/modules/accounting/types";
 import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-method";
 import { generateCommissions } from "@/modules/commissions/service/commissions-generation.service";
 import type { GroupAccount } from "@/modules/customers/utils/customer-group-finances";
 import { getOrganizationMembersWithUsersAdmin } from "@/modules/organizations/service/members.service";
+import { getOrgSettings } from "@/modules/organizations/service/org-settings.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { isPosCashPaymentMethod } from "@/modules/pos/utils/payment-method";
 import type { Database } from "@/types/supabase";
@@ -27,6 +33,12 @@ import type {
 } from "../types";
 import { parsePayableInvoiceOrders } from "../utils/payable-reference";
 import { suppliersFromSaleItems } from "../utils/receivable-suppliers";
+import {
+  allocateBulkWithholdings,
+  readWithholdings,
+  withholdingsSchema,
+  withholdingTotal,
+} from "../utils/withholdings";
 import { getPayableInvoiceDocuments } from "./payable-documents.service";
 
 type ReceivableRow = Database["public"]["Tables"]["accounts_receivable"]["Row"];
@@ -1596,15 +1608,6 @@ function calculateDistributions(
 ) {
   let remainingAmount = truncateMoney(totalAmount);
   const distributions: BulkPaymentDistribution[] = [];
-  const accountsToUpdate: Array<{
-    id: string;
-    newBalance: number;
-    newStatus: CollectionAccountStatus;
-  }> = [];
-  const paymentsToInsert: Array<{
-    account_receivable_id: string;
-    amount: number;
-  }> = [];
 
   for (const account of pendingAccounts) {
     if (remainingAmount <= 0) {
@@ -1636,160 +1639,14 @@ function calculateDistributions(
       newStatus,
     });
 
-    accountsToUpdate.push({
-      id: account.id,
-      newBalance,
-      newStatus,
-    });
-
-    paymentsToInsert.push({
-      account_receivable_id: account.id,
-      amount: appliedAmount,
-    });
-
     remainingAmount = truncateMoney(remainingAmount - appliedAmount);
   }
 
   return {
     distributions,
-    accountsToUpdate,
-    paymentsToInsert,
     appliedAmount: truncateMoney(totalAmount - remainingAmount),
     creditBalance: truncateMoney(remainingAmount),
   };
-}
-
-function insertBulkPayments(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  params: {
-    orgId: string;
-    paymentsToInsert: Array<{ account_receivable_id: string; amount: number }>;
-    paymentMethodValue: Database["public"]["Enums"]["payment_method_type"];
-    paymentDateValue: string;
-    sanitizedReference: string | null;
-    sanitizedNotes: string | null;
-  }
-) {
-  const {
-    orgId,
-    paymentsToInsert,
-    paymentMethodValue,
-    paymentDateValue,
-    sanitizedReference,
-    sanitizedNotes,
-  } = params;
-
-  return supabase
-    .from("receivable_payments")
-    .insert(
-      paymentsToInsert.map((p) => ({
-        organization_id: orgId,
-        account_receivable_id: p.account_receivable_id,
-        amount: truncateMoney(p.amount),
-        currency: "ARS",
-        exchange_rate: null,
-        amount_ars: truncateMoney(p.amount),
-        payment_method: paymentMethodValue,
-        payment_date: paymentDateValue,
-        reference_number: sanitizedReference,
-        notes: sanitizedNotes,
-      }))
-    )
-    .select("id, account_receivable_id, amount");
-}
-
-async function updateReceivablesStatus(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  orgId: string,
-  accountsToUpdate: Array<{
-    id: string;
-    newBalance: number;
-    newStatus: CollectionAccountStatus;
-  }>
-) {
-  const statusMap: Record<
-    CollectionAccountStatus,
-    Database["public"]["Enums"]["receivable_status"]
-  > = {
-    PAID: "PAID",
-    PARTIAL: "PARTIALLY_PAID",
-    PENDING: "PENDING",
-  };
-
-  for (const update of accountsToUpdate) {
-    const { error } = await supabase
-      .from("accounts_receivable")
-      .update({
-        pending_balance: truncateMoney(update.newBalance),
-        status: statusMap[update.newStatus],
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", update.id)
-      .eq("organization_id", orgId);
-
-    if (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`Error al actualizar saldos: ${message}`);
-    }
-  }
-}
-
-async function rollbackBulkPayments(options: {
-  supabase: Awaited<ReturnType<typeof createClient>>;
-  orgId: string;
-  paymentsToInsert: Array<{ account_receivable_id: string; amount: number }>;
-  paymentDateValue: string;
-  paymentMethodValue: Database["public"]["Enums"]["payment_method_type"];
-}) {
-  const {
-    supabase,
-    orgId,
-    paymentsToInsert,
-    paymentDateValue,
-    paymentMethodValue,
-  } = options;
-
-  await supabase
-    .from("receivable_payments")
-    .delete()
-    .eq("organization_id", orgId)
-    .in(
-      "account_receivable_id",
-      paymentsToInsert.map((p) => p.account_receivable_id)
-    )
-    .eq("payment_date", paymentDateValue)
-    .eq("payment_method", paymentMethodValue);
-}
-
-async function saveCreditBalance(options: {
-  supabase: Awaited<ReturnType<typeof createClient>>;
-  orgId: string;
-  customerId: string;
-  creditBalance: number;
-  notes: string | null;
-  supplierId?: string | null;
-}) {
-  const { supabase, orgId, customerId, creditBalance, notes, supplierId } =
-    options;
-
-  const creditNotes = notes
-    ? `Crédito generado por pago masivo. ${notes}`
-    : "Crédito generado por pago masivo";
-
-  const { error } = await supabase.from("customer_credits").insert({
-    organization_id: orgId,
-    customer_id: customerId,
-    amount: truncateMoney(creditBalance),
-    remaining_amount: truncateMoney(creditBalance),
-    currency: "ARS",
-    source_payment_id: null,
-    notes: creditNotes,
-    supplier_id: supplierId ?? null,
-  });
-
-  if (error) {
-    console.error("Error al guardar crédito:", error);
-  }
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: borderline, refactor in follow-up
@@ -1806,7 +1663,16 @@ export async function processBulkPayment(
     notes,
   } = input;
 
-  const normalizedTotalAmount = truncateMoney(totalAmount);
+  const parsed = withholdingsSchema.safeParse(input.withholdings ?? []);
+  if (!(parsed.success && Number.isFinite(totalAmount)) || totalAmount < 0) {
+    return {
+      success: false,
+      error: "Retenciones o monto inválidos",
+      code: "invalid_amount",
+    };
+  }
+  const withheld = withholdingTotal(parsed.data);
+  const normalizedTotalAmount = truncateMoney(totalAmount + withheld);
 
   if (normalizedTotalAmount <= 0) {
     return {
@@ -1890,13 +1756,8 @@ export async function processBulkPayment(
   }
 
   // Calculate distribution (FIFO) solo sobre cuentas ARS
-  const {
-    distributions,
-    accountsToUpdate,
-    paymentsToInsert,
-    appliedAmount,
-    creditBalance,
-  } = calculateDistributions(arsAccounts, normalizedTotalAmount);
+  const { distributions, appliedAmount, creditBalance } =
+    calculateDistributions(arsAccounts, normalizedTotalAmount);
 
   // Payment method mapping
   const paymentMethodMap: Record<
@@ -1919,71 +1780,136 @@ export async function processBulkPayment(
   const sanitizedReference = referenceNumber?.trim() || null;
   const sanitizedNotes = notes?.trim() || null;
 
-  // Insert payments
-  const { data: insertedPayments, error: paymentsError } =
-    await insertBulkPayments(supabase, {
-      orgId: org.id,
-      paymentsToInsert,
-      paymentMethodValue,
-      paymentDateValue,
-      sanitizedReference,
-      sanitizedNotes,
-    });
-
-  if (paymentsError) {
+  if (withheld > 0 && creditBalance > 0) {
     return {
       success: false,
-      error: `Error al registrar pagos: ${paymentsError.message}`,
+      error:
+        "El importe recibido y las retenciones superan las deudas pendientes",
+      code: "invalid_amount",
     };
   }
-
-  // Update receivables status and generate commissions
-  try {
-    await updateReceivablesStatus(supabase, org.id, accountsToUpdate);
-
-    if (
-      insertedPayments &&
-      insertedPayments.length > 0 &&
-      org.commissions_enabled
-    ) {
-      await generateCommissions(supabase, org.id, insertedPayments);
+  const allocations = allocateBulkWithholdings(
+    distributions,
+    Math.min(totalAmount, appliedAmount),
+    parsed.data
+  );
+  const settings = await getOrgSettings(orgSlug);
+  const { data, error: registrationError } = await supabase.rpc(
+    "register_bulk_withholding_payments",
+    {
+      p_org_id: org.id,
+      p_customer_id: customerId,
+      p_group_id: input.operationId ?? crypto.randomUUID(),
+      p_excess_amount: creditBalance,
+      p_notes: sanitizedNotes,
+      p_payments: allocations.map((allocation) => ({
+        accountId: allocation.accountId,
+        paymentId: crypto.randomUUID(),
+        expectedPending: allocation.pendingBalance,
+        payment: {
+          accounting_pending: settings.accounting_integration_enabled,
+          amount: allocation.cash,
+          amount_ars: allocation.cash,
+          currency: "ARS",
+          exchange_rate: null,
+          payment_method: paymentMethodValue,
+          payment_date: paymentDateValue,
+          reference_number: sanitizedReference,
+          notes: sanitizedNotes,
+          withholdings: allocation.withholdings,
+        },
+      })),
     }
-  } catch (error) {
-    // Rollback: delete all inserted payments
-    await rollbackBulkPayments({
-      supabase,
-      orgId: org.id,
-      paymentsToInsert,
-      paymentDateValue,
-      paymentMethodValue,
-    });
-
-    const errorMessage =
-      error instanceof Error ? error.message : "Error desconocido";
+  );
+  if (registrationError || !Array.isArray(data)) {
     return {
       success: false,
-      error: `Error al actualizar saldos: ${errorMessage}`,
+      error:
+        registrationError?.message ?? "No se pudo guardar la cobranza masiva",
     };
   }
-
-  // If there's a credit balance, store it in customer_credits table
-  if (creditBalance > 0) {
-    await saveCreditBalance({
-      supabase,
-      orgId: org.id,
-      customerId,
-      creditBalance,
-      notes: sanitizedNotes,
-    });
+  const registeredPayments = data as unknown as Array<{
+    id: string;
+    organization_id: string;
+    account_receivable_id: string;
+    amount: number;
+    payment_method: string;
+    payment_date: string;
+    reference_number: string | null;
+    withholdings: unknown;
+  }>;
+  if (org.commissions_enabled) {
+    try {
+      await generateCommissions(
+        supabase,
+        org.id,
+        registeredPayments.map((payment) => ({
+          ...payment,
+          amount:
+            payment.amount +
+            withholdingTotal(readWithholdings(payment.withholdings)),
+        }))
+      );
+    } catch (accountingError) {
+      console.error(
+        "No se pudieron calcular las comisiones de la cobranza masiva",
+        accountingError
+      );
+    }
   }
-
+  const accountingEvents: AnyEvento[] = [];
+  if (settings.accounting_integration_enabled) {
+    const { confirmAccountingEvent, previewAccountingEvent } = await import(
+      "@/lib/accounting-server"
+    );
+    for (const payment of registeredPayments) {
+      const account = arsAccounts.find(
+        (candidate) => candidate.id === payment.account_receivable_id
+      );
+      const event = buildCobro(
+        {
+          ...payment,
+          payment_method: paymentMethodValue.replaceAll(
+            " ",
+            "_"
+          ) as AccountingPaymentMethodInput,
+        },
+        {
+          customer_id: customerId,
+          sales_order_id: account?.sales_order_id ?? null,
+        },
+        { withholdings: readWithholdings(payment.withholdings) }
+      );
+      try {
+        if (
+          settings.automatic_accounting_enabled &&
+          (await previewAccountingEvent(event)).estadoImputacion === "COMPLETO"
+        ) {
+          const journalId = await confirmAccountingEvent(event);
+          await supabase
+            .from("receivable_payments")
+            .update({ accounting_journal_entry_id: journalId })
+            .eq("id", payment.id)
+            .eq("organization_id", org.id);
+          continue;
+        }
+      } catch (accountingError) {
+        console.error(
+          "No se pudo contabilizar automáticamente la cobranza",
+          accountingError
+        );
+      }
+      accountingEvents.push(event);
+    }
+  }
   return {
     success: true,
     appliedAmount,
     creditBalance,
     affectedAccounts: distributions.length,
     distributions,
-    excludedUsdCount: excludedUsdCount > 0 ? excludedUsdCount : undefined,
+    excludedUsdCount,
+    accountingEvents,
   };
 }
 

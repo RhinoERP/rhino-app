@@ -1084,7 +1084,8 @@ export async function getCreditNotesByOrgSlug(
 
 export async function getCreditNotesByCustomerId(
   orgSlug: string,
-  customerId: string
+  customerId: string,
+  accessibleSaleIds?: string[]
 ): Promise<CreditNote[]> {
   const org = await getOrganizationBySlug(orgSlug);
   if (!org?.id) {
@@ -1100,6 +1101,7 @@ export async function getCreditNotesByCustomerId(
     .select(
       `
       id,
+      created_by,
       organization_id,
       sales_order_id,
       customer_id,
@@ -1148,7 +1150,11 @@ export async function getCreditNotesByCustomerId(
     .eq("organization_id", org.id)
     .eq("customer_id", customerId);
 
-  if (accessContext.scope === "own" && accessContext.userId) {
+  if (
+    accessContext.scope === "own" &&
+    accessContext.userId &&
+    accessibleSaleIds === undefined
+  ) {
     query = query.eq("created_by", accessContext.userId);
   }
 
@@ -1158,20 +1164,37 @@ export async function getCreditNotesByCustomerId(
     return [];
   }
 
+  const allowedSales = new Set(accessibleSaleIds ?? []);
   // biome-ignore lint/suspicious/noExplicitAny: raw Supabase join shape
-  return (data as any[]).map((row) => {
-    const remaining = (row.customer_credits ?? []).reduce(
-      // biome-ignore lint/suspicious/noExplicitAny: raw Supabase aggregate shape
-      (sum: number, c: any) => sum + Number(c.remaining_amount ?? 0),
-      0
-    );
+  return (data as any[])
+    .filter((row) => {
+      if (accessContext.scope !== "own") {
+        return true;
+      }
+      if (row.created_by === accessContext.userId) {
+        return true;
+      }
+      return (
+        allowedSales.has(row.sales_order_id) ||
+        (row.credit_note_source_documents ?? []).some(
+          (source: { sales_order_id: string | null }) =>
+            source.sales_order_id && allowedSales.has(source.sales_order_id)
+        )
+      );
+    })
+    .map((row) => {
+      const remaining = (row.customer_credits ?? []).reduce(
+        // biome-ignore lint/suspicious/noExplicitAny: raw Supabase aggregate shape
+        (sum: number, c: any) => sum + Number(c.remaining_amount ?? 0),
+        0
+      );
 
-    return {
-      ...mapCreditNoteRow(row),
-      remainingAmount: truncateMoney(remaining),
-      supplierName: row.suppliers?.name ?? null,
-    };
-  });
+      return {
+        ...mapCreditNoteRow(row),
+        remainingAmount: truncateMoney(remaining),
+        supplierName: row.suppliers?.name ?? null,
+      };
+    });
 }
 
 export async function getCreditNoteById(

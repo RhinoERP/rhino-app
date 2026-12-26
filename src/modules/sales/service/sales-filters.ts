@@ -40,3 +40,18 @@ export function applySalesDateFilters<T extends QueryBuilder>(
 
   return q as T;
 }
+
+export function applySalesSupplierFilter<T extends QueryBuilder>(
+  query: T,
+  supplierSaleIds: string[] | null
+): T {
+  if (supplierSaleIds === null) {
+    return query;
+  }
+
+  if (supplierSaleIds.length === 0) {
+    return query.eq("id", "00000000-0000-0000-0000-000000000000") as T;
+  }
+
+  return query.in("id", supplierSaleIds) as T;
+}

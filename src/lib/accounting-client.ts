@@ -15,6 +15,10 @@ import type {
   InformalEntryWithLines,
   PreviewResponse,
 } from "@/modules/accounting/types";
+import {
+  type Withholding,
+  withholdingAmountForType,
+} from "@/modules/collections/utils/withholdings";
 
 const BASE_URL = "/api/contabilidad";
 const TIMEOUT_MS = 10_000;
@@ -855,9 +859,20 @@ export function buildCobro(
     customer_id: string;
     sales_order_id?: string | null;
   },
-  options: CurrencyFields & { bancoAccountCode?: string | null } = {}
+  options: CurrencyFields & {
+    bancoAccountCode?: string | null;
+    withholdings?: Withholding[];
+  } = {}
 ): EventoCobro {
   const reference = payment.reference_number?.trim();
+  const retentionAmount = (type: Withholding["type"]) =>
+    toAccountingStr(
+      withholdingAmountForType(
+        options.withholdings ?? [],
+        type,
+        options.moneda === "USD" ? Number(options.tipoCambio) : 1
+      )
+    );
 
   return {
     tipoEvento: "COBRO",
@@ -869,6 +884,14 @@ export function buildCobro(
     idempotencyKey: `COBRO_${payment.id}`,
     datos: {
       montoCobrado: toAccountingStr(payment.amount),
+      ...(options.withholdings?.length
+        ? {
+            montoRetGanancias: retentionAmount("ganancias"),
+            montoRetIva: retentionAmount("iva"),
+            montoRetIibb: retentionAmount("iibb"),
+            montoRetSeguridadSocial: retentionAmount("seguridad_social"),
+          }
+        : {}),
       metodoPago: normalizePaymentMethod(payment.payment_method),
       clienteId: receivable.customer_id,
       facturaId: receivable.sales_order_id ?? undefined,
@@ -1621,6 +1644,10 @@ export type ReceivedCheck = {
   tipo: "CDF" | "ECH";
   librador: string | null;
   librador_id: string | null;
+  origin_customer_name?: string | null;
+  endorsement_allocated_amount?: string | null;
+  endorsement_reversal_reason?: "RECHAZADO" | "DEVUELTO" | null;
+  endorsement_record_id?: string | null;
   notas: string | null;
   estado: ReceivedCheckEstado;
   receivable_payment_id?: string | null;
@@ -1641,6 +1668,7 @@ export type EndorseReceivedChecksForPayableInput = {
   supplierId: string;
   receivedCheckIds: string[];
   creditAmount?: string;
+  accountingPending?: boolean;
   paymentDate: string;
   referenceNumber?: string;
   notes?: string;

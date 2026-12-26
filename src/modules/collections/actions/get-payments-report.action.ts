@@ -4,6 +4,11 @@ import { truncateMoney } from "@/lib/decimal";
 import { createAdminClient } from "@/lib/supabase/admin-client";
 import { createClient } from "@/lib/supabase/server";
 import { ensureCollectionsRead } from "@/modules/collections/utils/permissions";
+import {
+  readWithholdings,
+  type Withholding,
+  withholdingTotal,
+} from "@/modules/collections/utils/withholdings";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 
 export type PaymentReportEntry = {
@@ -17,6 +22,9 @@ export type PaymentReportEntry = {
   amount: number;
   currency: string;
   amountArs: number;
+  withheldAmount: number;
+  appliedAmount: number;
+  withholdings: Withholding[];
 };
 
 type GetPaymentsReportInput = {
@@ -31,6 +39,7 @@ type RawPayment = {
   amount: number;
   currency: string;
   amount_ars: number | null;
+  withholdings?: unknown;
   payment_method: string;
   payment_date: string;
   reference_number: string | null;
@@ -166,6 +175,8 @@ function buildEntries(
     const sale = salesMap.get(p.account_receivable.sales_order_id);
     const customerName = buildCustomerName(sale?.customer);
 
+    const withholdings = readWithholdings(p.withholdings);
+    const withheldAmount = withholdingTotal(withholdings);
     return {
       paymentDate: p.payment_date,
       customerName,
@@ -178,6 +189,9 @@ function buildEntries(
       amount: truncateMoney(Number(p.amount)),
       currency: p.currency ?? "ARS",
       amountArs: truncateMoney(Number(p.amount_ars ?? p.amount)),
+      withheldAmount,
+      appliedAmount: truncateMoney(Number(p.amount) + withheldAmount),
+      withholdings,
     };
   });
 }
@@ -203,7 +217,7 @@ export async function getPaymentsReportAction({
     let query = supabase
       .from("receivable_payments")
       .select(
-        "id, amount, currency, amount_ars, payment_method, payment_date, reference_number, notes, account_receivable:accounts_receivable!inner(sales_order_id, customer_id)"
+        "id, amount, currency, amount_ars, withholdings, payment_method, payment_date, reference_number, notes, account_receivable:accounts_receivable!inner(sales_order_id, customer_id)"
       )
       .eq("organization_id", org.id)
       .order("payment_date", { ascending: false });

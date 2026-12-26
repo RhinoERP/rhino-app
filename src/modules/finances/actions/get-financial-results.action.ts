@@ -59,6 +59,7 @@ export async function getFinancialResultsAction(
       .from("payable_payments")
       .select("amount, amount_ars")
       .eq("organization_id", orgId)
+      .is("cancelled_at", null)
       .gte("payment_date", from)
       .lte("payment_date", to),
 

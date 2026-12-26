@@ -31,7 +31,18 @@ const TIPOS_EVENTO = [
   { value: "ND_VENTA", label: "ND Venta" },
   { value: "NC_COMPRA", label: "NC Compra" },
   { value: "COBRO", label: "Cobro" },
+  {
+    value: "COBRO_RETENCION_AJUSTE",
+    label: "Ajuste de cobranza y retenciones",
+  },
+  { value: "COBRO_CHEQUE_RECHAZADO", label: "Rechazo de cheque de cobranza" },
   { value: "ORDEN_PAGO", label: "Orden de Pago" },
+  { value: "ORDEN_PAGO_AJUSTE", label: "Ajuste de pago" },
+  { value: "ORDEN_PAGO_ENDOSO_RECHAZADO", label: "Rechazo de cheque endosado" },
+  {
+    value: "ORDEN_PAGO_ENDOSO_DEVUELTO",
+    label: "Devolución de cheque endosado",
+  },
   { value: "ASIENTO_MANUAL", label: "Asiento Manual" },
   { value: "CONTRA_ASIENTO", label: "Contra Asiento" },
 ];
@@ -114,7 +125,10 @@ function DiarioRow({
           <div className="space-y-1">
             <span className="font-medium">{row.descripcion ?? "—"}</span>
             <p className="text-muted-foreground text-xs">
-              {row.tipo_evento ?? "Sin tipo"}
+              {TIPOS_EVENTO.find((event) => event.value === row.tipo_evento)
+                ?.label ??
+                row.tipo_evento ??
+                "Sin tipo"}
             </p>
           </div>
         ) : null}

@@ -56,6 +56,7 @@ import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-
 import { formatPayableReference } from "@/modules/collections/utils/payable-reference";
 import { useCustomerCreditNotes } from "@/modules/credit-notes/hooks/use-credit-notes";
 import type { CreditNote } from "@/modules/credit-notes/types";
+import { BulkPaymentDialog } from "./bulk-payment-dialog";
 import { CollectionActionsMenu } from "./collection-actions-menu";
 import { CurrentAccountsExportButton } from "./current-accounts-export-button";
 import { CustomerBalanceDisplay } from "./customer-balance-display";
@@ -335,6 +336,14 @@ function SaleRow({
   const hasExpandable =
     ncs.length > 0 || credits.length > 0 || payments.length > 0;
   const isReceivable = type === "receivable";
+  const appliedNcAmount = ncs.reduce(
+    (sum, nc) =>
+      sum +
+      (nc.status === "CANCELLED" || nc.salesOrderId !== item.salesOrderId
+        ? 0
+        : nc.appliedToReceivableAmount),
+    0
+  );
 
   return (
     <>
@@ -381,6 +390,11 @@ function SaleRow({
         )}
         <TableCell className="text-right text-sm">
           {formatCurrency(item.total, item.currency)}
+          {appliedNcAmount > 0 && (
+            <p className="text-blue-700 text-xs">
+              NC aplicada: -{formatCurrency(appliedNcAmount, item.currency)}
+            </p>
+          )}
         </TableCell>
         <TableCell className="text-right font-semibold">
           {formatCurrency(item.pending, item.currency)}
@@ -433,7 +447,12 @@ function SaleRow({
         ))}
       {isSaleExpanded &&
         ncs.map((nc) => (
-          <NcSubRow currency={item.currency} key={`nc-${nc.id}`} nc={nc} />
+          <NcSubRow
+            appliedToThisSale={nc.salesOrderId === item.salesOrderId}
+            currency={item.currency}
+            key={`nc-${nc.id}`}
+            nc={nc}
+          />
         ))}
       {isSaleExpanded &&
         credits.map((credit) => (
@@ -614,6 +633,14 @@ function PaymentSubRow({
 }
 
 const NC_STATUS_BADGE: Record<string, { label: string; className: string }> = {
+  APPLIED: {
+    label: "Aplicada",
+    className: "border-blue-200 bg-blue-50 text-blue-700",
+  },
+  ADJUSTED: {
+    label: "Devolución",
+    className: "border-blue-200 bg-blue-50 text-blue-700",
+  },
   CANCELLED: {
     label: "Cancelada",
     className: "border-gray-200 bg-gray-50 text-gray-500 line-through",
@@ -632,18 +659,43 @@ function getNcStatusKey(nc: CreditNote): string {
   if (nc.status === "CANCELLED") {
     return "CANCELLED";
   }
+  if (nc.salesReturnId) {
+    return "ADJUSTED";
+  }
+  if (nc.appliedToReceivableAmount > 0) {
+    return "APPLIED";
+  }
   if ((nc.remainingAmount ?? 0) === 0) {
     return "EXHAUSTED";
   }
   return "CONFIRMED";
 }
 
+function ncApplicationLabel(
+  nc: CreditNote,
+  currency: string,
+  appliedToThisSale: boolean
+): string {
+  if (nc.salesReturnId) {
+    return "Devolución: saldo ajustado";
+  }
+  if (nc.appliedToReceivableAmount > 0) {
+    if (!appliedToThisSale) {
+      return "Asociada; aplicada a otra factura";
+    }
+    return `Aplicada a factura: ${formatCurrency(nc.appliedToReceivableAmount, currency)}`;
+  }
+  return "No aplicada a factura";
+}
+
 function NcSubRow({
   nc,
   currency = "ARS",
+  appliedToThisSale = true,
 }: {
   nc: CreditNote;
   currency?: string;
+  appliedToThisSale?: boolean;
 }) {
   const statusKey = getNcStatusKey(nc);
   const statusInfo = NC_STATUS_BADGE[statusKey];
@@ -654,7 +706,8 @@ function NcSubRow({
       className={isExhausted ? "bg-muted/30 opacity-50" : "bg-muted/30"}
     >
       <TableCell className="pl-8 font-medium text-muted-foreground text-xs">
-        NC-{nc.creditNoteNumber ?? nc.id.slice(0, 6)}
+        <p>{nc.creditNoteNumber ?? `NC-${nc.id.slice(0, 6)}`}</p>
+        <p>{ncApplicationLabel(nc, currency, appliedToThisSale)}</p>
       </TableCell>
       <TableCell className="text-muted-foreground text-xs">
         {formatDateOnly(nc.issueDate)}
@@ -676,9 +729,9 @@ function NcSubRow({
         </span>
       </TableCell>
       <TableCell className="text-right text-muted-foreground text-xs">
-        {nc.status === "CANCELLED"
+        {nc.status === "CANCELLED" || nc.salesReturnId
           ? "—"
-          : formatCurrency(nc.remainingAmount ?? 0, currency)}
+          : `Crédito disponible: ${formatCurrency(nc.remainingAmount ?? 0, currency)}`}
       </TableCell>
       <TableCell />
     </TableRow>
@@ -846,6 +899,9 @@ function GroupList({
   type: "receivable" | "payable";
 }) {
   const [query, setQuery] = useState("");
+  const [bulkPaymentCustomerId, setBulkPaymentCustomerId] = useState<
+    string | null
+  >(null);
   const [selectedSeller, setSelectedSeller] = useState<string>("all");
   const [selectedSupplier, setSelectedSupplier] = useState<string>("all");
   const [expandedSaleRowIds, setExpandedSaleRowIds] = useState<Set<string>>(
@@ -1040,6 +1096,18 @@ function GroupList({
           type={type}
         />
       </div>
+      {type === "receivable" && (
+        <BulkPaymentDialog
+          onOpenChange={(open) => {
+            if (!open) {
+              setBulkPaymentCustomerId(null);
+            }
+          }}
+          open={bulkPaymentCustomerId !== null}
+          orgSlug={orgSlug}
+          preselectedCustomerId={bulkPaymentCustomerId ?? undefined}
+        />
+      )}
 
       {type === "receivable" &&
         [...expandedCustomerIds].map((customerId) => (
@@ -1116,22 +1184,31 @@ function GroupList({
                 </div>
                 <div className="flex w-full min-w-0 flex-wrap gap-2 sm:w-auto xl:flex-nowrap">
                   {type === "receivable" ? (
-                    <CustomerTransactionsDialog
-                      customerId={group.id}
-                      customerName={group.name}
-                      orgSlug={orgSlug}
-                      trigger={
-                        <Button
-                          className="h-auto min-h-8 min-w-0 flex-1 whitespace-normal sm:flex-none"
-                          onClick={(event) => event.stopPropagation()}
-                          onPointerDown={(event) => event.stopPropagation()}
-                          size="sm"
-                          variant="outline"
-                        >
-                          Ver transacciones
-                        </Button>
-                      }
-                    />
+                    <>
+                      <Button
+                        className="h-auto min-h-8 min-w-0 flex-1 whitespace-normal sm:flex-none"
+                        onClick={() => setBulkPaymentCustomerId(group.id)}
+                        size="sm"
+                      >
+                        Pago Masivo
+                      </Button>
+                      <CustomerTransactionsDialog
+                        customerId={group.id}
+                        customerName={group.name}
+                        orgSlug={orgSlug}
+                        trigger={
+                          <Button
+                            className="h-auto min-h-8 min-w-0 flex-1 whitespace-normal sm:flex-none"
+                            onClick={(event) => event.stopPropagation()}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            size="sm"
+                            variant="outline"
+                          >
+                            Ver transacciones
+                          </Button>
+                        }
+                      />
+                    </>
                   ) : (
                     <SupplierTransactionsDialog
                       orgSlug={orgSlug}
@@ -1194,7 +1271,13 @@ function GroupList({
                           type === "receivable"
                             ? (customerNcs.get(group.id) ?? []).filter(
                                 (nc) =>
-                                  nc.salesOrderId === customerItem.salesOrderId
+                                  nc.salesOrderId ===
+                                    customerItem.salesOrderId ||
+                                  nc.sourceDocuments.some(
+                                    (source) =>
+                                      source.salesOrderId ===
+                                      customerItem.salesOrderId
+                                  )
                               )
                             : [];
                         const credits =
@@ -1238,9 +1321,20 @@ function GroupList({
                             customerNcs.get(group.id) ?? []
                           ).filter(
                             (nc) =>
-                              !nc.salesOrderId &&
+                              !group.items.some((item) => {
+                                const saleId = (
+                                  item as CustomerGroup["items"][number]
+                                ).salesOrderId;
+                                return (
+                                  nc.salesOrderId === saleId ||
+                                  nc.sourceDocuments.some(
+                                    (source) => source.salesOrderId === saleId
+                                  )
+                                );
+                              }) &&
                               nc.status !== "CANCELLED" &&
-                              (nc.remainingAmount ?? 0) > 0
+                              ((nc.remainingAmount ?? 0) > 0 ||
+                                nc.appliedToReceivableAmount > 0)
                           );
                           if (standaloneNcs.length === 0) {
                             return null;
@@ -1252,7 +1346,8 @@ function GroupList({
                                   className="py-2 text-muted-foreground text-xs"
                                   colSpan={9}
                                 >
-                                  Notas de crédito sin venta asociada
+                                  Notas de crédito sin deuda pendiente en esta
+                                  vista
                                 </TableCell>
                               </TableRow>
                               {standaloneNcs.map((nc) => (

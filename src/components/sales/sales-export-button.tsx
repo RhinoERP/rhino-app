@@ -141,9 +141,16 @@ function calculateSaleSubtotal(sale: SalesOrderWithCustomer): number | "" {
 function getVisibleExportColumns(
   table: Table<SalesOrderWithCustomer>
 ): ExportColumn[] {
+  // The export has one row per item and already includes its own "Kg" column.
+  // Repeating a sale-level total on every item would duplicate the weight.
   return table
     .getVisibleLeafColumns()
-    .filter((column) => column.id !== "actions" && column.id !== "supplier")
+    .filter(
+      (column) =>
+        column.id !== "actions" &&
+        column.id !== "supplier" &&
+        column.id !== "total_kilograms"
+    )
     .map((column) => ({
       id: column.id,
       label:

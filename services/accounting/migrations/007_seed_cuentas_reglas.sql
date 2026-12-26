@@ -70,6 +70,9 @@ BEGIN
     (v_org_id, '1.1.02', 'IVA Crédito Fiscal',       'IVA_CREDITO_FISCAL',       'ACTIVO',  'DEUDORA',   true),
     (v_org_id, '1.1.03', 'Percepciones IIBB',        'PERCEPCIONES_IIBB',        'ACTIVO',  'DEUDORA',   true),
     (v_org_id, '1.1.04', 'Retenciones IIBB',         'RETENCIONES_IIBB',         'ACTIVO',  'DEUDORA',   true),
+    (v_org_id, '1.1.04.01', 'Retenciones sufridas de Ganancias', 'RETENCIONES_GANANCIAS', 'ACTIVO', 'DEUDORA', true),
+    (v_org_id, '1.1.04.02', 'Retenciones sufridas de IVA', 'RETENCIONES_IVA', 'ACTIVO', 'DEUDORA', true),
+    (v_org_id, '1.1.04.04', 'Retenciones sufridas de Seguridad Social', 'RETENCIONES_SEGURIDAD_SOCIAL', 'ACTIVO', 'DEUDORA', true),
     (v_org_id, '1.1.10', 'Caja Pesos',               'CAJA_PESOS',               'ACTIVO',  'DEUDORA',   true),
     (v_org_id, '1.1.11', 'Banco BBVA Francés',       'BANCO_BBVA_PESOS',         'ACTIVO',  'DEUDORA',   true),
     (v_org_id, '1.1.12', 'Banco Supervielle Pesos',  'BANCO_SUPERVIELLE_PESOS',  'ACTIVO',  'DEUDORA',   true),
@@ -264,7 +267,11 @@ BEGIN
     (rule_id, account_code, lado, formula, es_seleccionable, opciones_cuenta)
   VALUES
     (id_rule_cobro, NULL,                  'DEBE',  'datos.montoCobrado', true,  v_opciones_banco),
-    (id_rule_cobro, 'AR_DEUDORES_VENTAS',  'HABER', 'datos.montoCobrado', false, NULL);
+    (id_rule_cobro, 'AR_DEUDORES_VENTAS', 'HABER', 'datos.montoCobrado+datos.montoRetGanancias+datos.montoRetIva+datos.montoRetIibb+datos.montoRetSeguridadSocial', false, NULL),
+    (id_rule_cobro, 'RETENCIONES_GANANCIAS', 'DEBE', 'datos.montoRetGanancias', false, NULL),
+    (id_rule_cobro, 'RETENCIONES_IVA', 'DEBE', 'datos.montoRetIva', false, NULL),
+    (id_rule_cobro, 'RETENCIONES_IIBB', 'DEBE', 'datos.montoRetIibb', false, NULL),
+    (id_rule_cobro, 'RETENCIONES_SEGURIDAD_SOCIAL', 'DEBE', 'datos.montoRetSeguridadSocial', false, NULL);
 
   -- ORDEN_PAGO
   INSERT INTO accounting.accounting_rule_lines

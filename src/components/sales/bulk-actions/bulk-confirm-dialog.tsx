@@ -24,7 +24,7 @@ type BulkConfirmDialogProps = {
   onOpenChange: (open: boolean) => void;
   orgSlug: string;
   selectedSales: SalesOrderWithCustomer[];
-  onSuccess: () => void;
+  onSuccess: (confirmedSales: SalesOrderWithCustomer[]) => void;
 };
 
 export function BulkConfirmDialog({
@@ -37,6 +37,9 @@ export function BulkConfirmDialog({
   const queryClient = useQueryClient();
   const [isPending, setIsPending] = useState(false);
   const [results, setResults] = useState<BulkSaleResult[] | null>(null);
+  const [confirmedSales, setConfirmedSales] = useState<
+    SalesOrderWithCustomer[]
+  >([]);
 
   const saleLabel = (s: SalesOrderWithCustomer) =>
     s.sale_number ? `#${s.sale_number}` : s.id;
@@ -59,7 +62,13 @@ export function BulkConfirmDialog({
     const successCount = result.results.filter((r) => r.ok).length;
     if (successCount > 0) {
       queryClient.invalidateQueries({ queryKey: salesQueryKey(orgSlug) });
-      onSuccess();
+      setConfirmedSales(
+        selectedSales
+          .filter((sale) =>
+            result.results.some((entry) => entry.saleId === sale.id && entry.ok)
+          )
+          .map((sale) => ({ ...sale, status: "CONFIRMED" }))
+      );
     }
   };
 
@@ -108,7 +117,13 @@ export function BulkConfirmDialog({
       {results && (
         <BulkResultsDialog
           actionLabel="Confirmar"
-          onClose={() => setResults(null)}
+          onClose={() => {
+            setResults(null);
+            if (confirmedSales.length > 0) {
+              onSuccess(confirmedSales);
+              setConfirmedSales([]);
+            }
+          }}
           open={true}
           results={results}
         />

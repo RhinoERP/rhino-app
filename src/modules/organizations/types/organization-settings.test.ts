@@ -6,6 +6,20 @@ import {
 } from "./organization-settings";
 
 describe("diseño del tablero comercial", () => {
+  it("mantiene la fecha de venta por defecto y conserva el despacho al editar otros ajustes", () => {
+    expect(organizationSettingsSchema.parse({}).report_sales_by_dispatch).toBe(
+      false
+    );
+    expect(ORGANIZATION_SETTINGS_DEFAULTS.report_sales_by_dispatch).toBe(false);
+    const settings = OrgSettingsSchema.parse({
+      report_sales_by_dispatch: true,
+    });
+    expect(
+      OrgSettingsSchema.parse({ ...settings, due_days_enabled: true })
+        .report_sales_by_dispatch
+    ).toBe(true);
+  });
+
   it("muestra todos los bloques por defecto y conserva las preferencias al actualizar otros ajustes", () => {
     expect(
       organizationSettingsSchema.parse({}).report_dashboard_hidden_widgets

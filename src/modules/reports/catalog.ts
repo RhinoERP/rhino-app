@@ -45,6 +45,13 @@ export type DatasetGroup =
   | "Finanzas"
   | "Stock";
 
+export function withSalesDate(dataset: Dataset, byDispatch: boolean): Dataset {
+  return byDispatch &&
+    (dataset.id === "ventas" || dataset.id === "ventas_productos")
+    ? { ...dataset, dateLabel: "Fecha de despacho" }
+    : dataset;
+}
+
 export type Dataset = {
   id: string;
   label: string;
@@ -479,6 +486,18 @@ export const DATASETS: Dataset[] = [
         label: "Cobrado",
         format: "money",
         agg: sum("cobrado"),
+      },
+      {
+        key: "retenido",
+        label: "Retenciones sufridas",
+        format: "money",
+        agg: sum("retenido"),
+      },
+      {
+        key: "total_cancelado",
+        label: "Total aplicado a la deuda",
+        format: "money",
+        agg: sum("total_cancelado"),
       },
       {
         key: "cobros",
