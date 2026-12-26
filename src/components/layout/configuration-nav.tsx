@@ -4,6 +4,7 @@ import type { Icon } from "@phosphor-icons/react";
 import {
   BuildingIcon,
   CalendarCheckIcon,
+  ChartLineUpIcon,
   EnvelopeSimpleIcon,
   FoldersIcon,
   LightningIcon,
@@ -83,6 +84,12 @@ const configNavItems: ConfigNavItem[] = [
     title: "Descuentos",
     url: (slug: string) => `/org/${slug}/configuracion/descuentos`,
     icon: PercentIcon,
+    requiredPermission: ADMIN_PERMISSION,
+  },
+  {
+    title: "Kardex",
+    url: (slug: string) => `/org/${slug}/configuracion/kardex`,
+    icon: ChartLineUpIcon,
     requiredPermission: ADMIN_PERMISSION,
   },
   {

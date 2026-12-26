@@ -36,6 +36,10 @@ import {
 } from "@/components/ui/sidebar";
 import { getCollectionsSectionsAccess } from "@/modules/collections/utils/sections-access";
 import {
+  canReadKardex as hasKardexReadPermission,
+  KARDEX_READ_PERMISSIONS,
+} from "@/modules/inventory/kardex/kardex-permissions";
+import {
   MELI_PAYMENT_READ_PERMISSIONS,
   MELI_READ_PERMISSIONS,
 } from "@/modules/mercadolibre/permissions";
@@ -132,7 +136,13 @@ export function AppSidebar({
   const isAdmin = can("organization.admin");
   const canReadCosts =
     isAdmin || LOT_COST_READ_PERMISSIONS.some((permission) => can(permission));
-  const { data: settings } = useOrgSettings(orgSlug, canReadCosts);
+  const canReadKardex = hasKardexReadPermission(
+    KARDEX_READ_PERMISSIONS.filter((permission) => can(permission))
+  );
+  const { data: settings } = useOrgSettings(
+    orgSlug,
+    canReadCosts || canReadKardex
+  );
   const currentOrganization = organizations.find((org) => org.slug === orgSlug);
 
   const navCategories: NavCategory[] = [
@@ -459,6 +469,16 @@ export function AppSidebar({
             "mercadolibre.access",
           ],
         },
+        ...(settings?.kardex_enabled && canReadKardex
+          ? [
+              {
+                title: "Kardex",
+                url: `/org/${orgSlug}/stock/kardex`,
+                icon: <ChartLineUpIcon weight="duotone" />,
+                requiredPermission: [...KARDEX_READ_PERMISSIONS],
+              },
+            ]
+          : []),
       ],
     },
     {

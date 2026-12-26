@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
+import type { Database } from "@/types/supabase";
+import {
+  type ManualAdjustmentCostInput,
+  manualAdjustmentCostSchema,
+} from "../kardex/manual-adjustment-cost";
+import { manualAdjustmentDb } from "../kardex/manual-adjustment-db";
 import { getAvailableWarehouses } from "./warehouse-stock.service";
 
 export async function resolveInventoryWarehouseId(
@@ -122,7 +128,7 @@ export async function setVariantWarehouseStock(input: {
   return variant.product_id;
 }
 
-export async function applyWarehouseStockMovement(input: {
+type StockMovementInput = {
   orgSlug: string;
   warehouseId?: string;
   productId: string;
@@ -132,7 +138,10 @@ export async function applyWarehouseStockMovement(input: {
   unitQuantity?: number | null;
   reason?: string | null;
   source?: "MANUAL" | "IMPORT";
-}) {
+  manualCost?: ManualAdjustmentCostInput;
+};
+
+export async function applyWarehouseStockMovement(input: StockMovementInput) {
   const org = await getOrganizationBySlug(input.orgSlug);
   if (!org) {
     throw new Error("Organización no encontrada");
@@ -166,19 +175,61 @@ export async function applyWarehouseStockMovement(input: {
   ) {
     throw new Error("El stock por caja debe expresarse en unidades enteras");
   }
-  const { data, error } = await supabase.rpc("apply_warehouse_stock_movement", {
+  const common = {
     p_org_id: org.id,
     p_warehouse_id: lot.warehouse_id,
     p_product_id: input.productId,
     p_lot_id: input.lotId,
-    p_type: input.type,
     p_quantity: input.quantity,
     p_unit_quantity: input.unitQuantity ?? undefined,
     p_reason: input.reason ?? undefined,
-    p_source: input.source ?? "MANUAL",
-  });
+  };
+  const { data, error } = await registerWarehouseMovement(
+    supabase,
+    input,
+    common
+  );
   if (error || !data) {
     throw new Error(error?.message ?? "No se pudo registrar el movimiento");
   }
   return { id: data };
+}
+
+function registerWarehouseMovement(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  input: StockMovementInput,
+  args: Omit<
+    Database["public"]["Functions"]["apply_warehouse_stock_movement"]["Args"],
+    "p_type" | "p_source"
+  >
+) {
+  const cost = validateManualCost(input);
+  if (cost) {
+    return manualAdjustmentDb(supabase).rpc("apply_kardex_costed_adjustment", {
+      ...args,
+      p_unit_cost_ars: cost.unitCost,
+      p_cost_reason: cost.reason,
+    });
+  }
+  return supabase.rpc("apply_warehouse_stock_movement", {
+    ...args,
+    p_type: input.type,
+    p_source: input.source ?? "MANUAL",
+  });
+}
+
+function validateManualCost(input: StockMovementInput) {
+  if (input.manualCost === undefined) {
+    return null;
+  }
+  if (
+    input.type !== "ADJUSTMENT" ||
+    input.source === "IMPORT" ||
+    !(input.quantity > 0)
+  ) {
+    throw new Error(
+      "El costo manual solo se puede informar en un ajuste de entrada"
+    );
+  }
+  return manualAdjustmentCostSchema.parse(input.manualCost);
 }
