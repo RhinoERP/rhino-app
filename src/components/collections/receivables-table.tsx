@@ -276,7 +276,7 @@ export function ReceivablesTable({
         <DataTableSkeleton columnCount={7} filterCount={1} rowCount={8} />
       ) : (
         <DataTable
-          className="min-w-0 [&_[data-slot=table]]:min-w-[1500px]"
+          className="min-w-0 max-w-full overflow-x-hidden [&_[data-slot=frame]]:min-w-0 [&_[data-slot=table-container]]:max-w-full [&_[data-slot=table]]:min-w-full"
           table={table}
         >
           <DataTableToolbar
