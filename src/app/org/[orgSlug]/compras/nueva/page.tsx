@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { useProductGoalAlerts } from "@/components/product-goals/product-goal-alert";
 import {
   DirectReceiveCard,
   type DirectReceiveValues,
@@ -85,6 +86,7 @@ function NewPurchaseContent() {
   const params = useParams();
   const router = useRouter();
   const orgSlug = params.orgSlug as string;
+  const productGoalAlerts = useProductGoalAlerts(orgSlug, "purchase");
 
   const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(
     null
@@ -364,7 +366,15 @@ function NewPurchaseContent() {
             <CardContent className="pt-6">
               <PurchaseForm
                 onFormChange={handleFormChange}
-                onSupplierChange={setSelectedSupplierId}
+                onSupplierChange={(supplierId) => {
+                  setSelectedSupplierId(supplierId);
+                  if (supplierId) {
+                    productGoalAlerts.notify({
+                      source: "supplier",
+                      supplierId,
+                    });
+                  }
+                }}
                 onTaxesChange={setSelectedTaxIds}
                 orgSlug={orgSlug}
                 selectedSupplierId={selectedSupplierId}
@@ -374,6 +384,7 @@ function NewPurchaseContent() {
               />
             </CardContent>
           </Card>
+          {productGoalAlerts.alert}
 
           <DirectReceiveCard
             onChange={setDirectReceive}
@@ -389,6 +400,14 @@ function NewPurchaseContent() {
             isLoadingProducts={isLoadingProducts}
             items={purchaseItems}
             onAddItem={handleAddItem}
+            onProductGoalSelection={(selection) =>
+              productGoalAlerts.notify({
+                ...selection,
+                ...(selection.source === "category" && selectedSupplierId
+                  ? { supplierId: selectedSupplierId }
+                  : {}),
+              })
+            }
             onRemoveItem={handleRemoveItem}
             onUpdateItem={handleUpdateItem}
             orgSlug={orgSlug}

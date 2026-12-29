@@ -11,6 +11,9 @@ const data = vi.hoisted(() => ({
   mutation: { isPending: false, mutateAsync: vi.fn() },
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("@/modules/product-goals/goals.actions", () => ({
+  getActiveProductGoalsAction: async () => [],
+}));
 vi.mock("@/modules/organizations/hooks/use-org-settings", () => ({
   useOrgSettings: () => ({ data: data.settings }),
 }));
