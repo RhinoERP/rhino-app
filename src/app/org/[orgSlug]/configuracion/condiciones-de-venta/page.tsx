@@ -9,6 +9,8 @@ type CondicionesDeVentaPageProps = {
   }>;
 };
 
+export const metadata = { title: "Condiciones de Venta" };
+
 export default async function CondicionesDeVentaPage({
   params,
 }: CondicionesDeVentaPageProps) {

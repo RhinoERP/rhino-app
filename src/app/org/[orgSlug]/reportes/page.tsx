@@ -6,6 +6,8 @@ import {
   resolveReportAccess,
 } from "@/modules/reports/run-report";
 
+export const metadata = { title: "Reportes" };
+
 export default async function ReportesPage({
   params,
 }: {

@@ -7,6 +7,8 @@ type PageProps = {
   }>;
 };
 
+export const metadata = { title: "Precios de venta directa" };
+
 export default async function VentaDirectaPage({ params }: PageProps) {
   const { orgSlug } = await params;
 

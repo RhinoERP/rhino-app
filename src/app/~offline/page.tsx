@@ -59,7 +59,7 @@ export default function OfflinePage() {
           className="mx-auto mb-8"
           height={88}
           priority
-          src="/icons/pwa-192x192.png"
+          src="/icons/pwa-v2-192x192.png"
           unoptimized
           width={88}
         />

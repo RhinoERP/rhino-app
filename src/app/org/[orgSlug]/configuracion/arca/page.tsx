@@ -12,6 +12,8 @@ type ArcaConfigurationPageProps = {
   }>;
 };
 
+export const metadata = { title: "Configuración de ARCA" };
+
 export default async function ArcaConfigurationPage({
   params,
 }: ArcaConfigurationPageProps) {

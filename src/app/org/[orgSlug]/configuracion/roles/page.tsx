@@ -10,6 +10,8 @@ type RolesPageProps = {
   }>;
 };
 
+export const metadata = { title: "Roles" };
+
 export default async function RolesPage({ params }: RolesPageProps) {
   const { orgSlug } = await params;
   const [roles, permissions] = await Promise.all([

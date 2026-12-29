@@ -1,7 +1,10 @@
 import { notFound } from "next/navigation";
 import { ConfigurationNav } from "@/components/layout/configuration-nav";
+import { sectionTitle } from "@/lib/section-title";
 import { guardOrganizationPermissionAccess } from "@/modules/organizations/service/module-access.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
+
+export const metadata = { title: sectionTitle("Configuración") };
 
 type ConfiguracionLayoutProps = {
   children: React.ReactNode;

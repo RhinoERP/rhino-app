@@ -7,7 +7,7 @@ import {
 } from "@/lib/legal";
 
 export const metadata: Metadata = {
-  title: "Eliminación de datos personales | RhinosApp",
+  title: "Eliminación de datos personales",
   description:
     "Cómo solicitar la eliminación de tus datos personales de RhinosApp y de las conversaciones con su asistente de WhatsApp.",
 };

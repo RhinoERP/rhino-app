@@ -7,6 +7,8 @@ type AssignCustomersPageProps = {
   }>;
 };
 
+export const metadata = { title: "Asignar clientes a una lista" };
+
 export default async function AssignCustomersPage({
   params,
 }: AssignCustomersPageProps) {

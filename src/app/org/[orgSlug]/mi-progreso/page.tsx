@@ -5,6 +5,8 @@ import {
   SellerProgressAccessError,
 } from "@/modules/seller-progress/progress.service";
 
+export const metadata = { title: "Progreso comercial" };
+
 export default async function MyProgressPage({
   params,
   searchParams,

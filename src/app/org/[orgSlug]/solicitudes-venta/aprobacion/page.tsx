@@ -6,6 +6,8 @@ type SalesQuoteRequestsApprovalPageProps = {
   params: Promise<{ orgSlug: string }>;
 };
 
+export const metadata = { title: "Aprobación de cotizaciones" };
+
 export default async function SalesQuoteRequestsApprovalPage({
   params,
 }: SalesQuoteRequestsApprovalPageProps) {

@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { BrandLogo } from "@/components/layout/brand-logo";
 
 type WelcomeHomeProps = {
   userName: string;
@@ -7,13 +7,7 @@ type WelcomeHomeProps = {
 export function WelcomeHome({ userName }: WelcomeHomeProps) {
   return (
     <div className="flex min-h-[60vh] flex-col items-center justify-center gap-6">
-      <Image
-        alt="Rhino ERP"
-        className="h-20 w-20"
-        height={80}
-        src="/images/logo.svg"
-        width={80}
-      />
+      <BrandLogo className="w-56" />
       <div className="space-y-1 text-center">
         <h1 className="font-heading font-semibold text-2xl">
           Bienvenido, {userName}

@@ -5,6 +5,8 @@ import { getOrganizationBySlug } from "@/modules/organizations/service/organizat
 
 type Props = { params: Promise<{ orgSlug: string }> };
 
+export const metadata = { title: "Tesorería" };
+
 export default async function TesoreriaPage({ params }: Props) {
   const { orgSlug } = await params;
   await guardOrganizationPermissionAccess(orgSlug, "treasury.manage");

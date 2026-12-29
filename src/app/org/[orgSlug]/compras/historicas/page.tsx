@@ -1,4 +1,3 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { GroupedHistorySection } from "@/components/history/grouped-history-section";
@@ -8,8 +7,6 @@ import { Button } from "@/components/ui/button";
 import { parseSearchParams } from "@/lib/parse-search-params";
 import { purchaseHistoryFiltersSchema } from "@/modules/purchases/historical/chess-history";
 import { getPurchaseHistoryPage } from "@/modules/purchases/historical/service/chess-purchase-history.service";
-
-export const metadata: Metadata = { title: "Compras históricas CHESS" };
 
 export default async function HistoricalPurchasesPage({
   params,

@@ -5,6 +5,7 @@ import { PwaProvider } from "@/components/pwa/pwa-provider";
 import { SerwistProvider } from "@/components/serwist/serwist-provider";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import { Toaster } from "@/components/ui/toaster";
+import { sectionTitle } from "@/lib/section-title";
 import "./globals.css";
 import Providers from "@/components/providers";
 
@@ -14,11 +15,11 @@ const defaultUrl = process.env.VERCEL_URL
 
 export const metadata: Metadata = {
   metadataBase: new URL(defaultUrl),
-  title: "Rhinos",
+  title: sectionTitle("Rhinos"),
   description: "Tu plataforma de gestión de distribución",
   icons: {
-    icon: "/images/logo_solo.svg",
-    apple: "/icons/pwa-192x192.png",
+    icon: { url: "/images/rhinosapp-favicon-v2.svg", type: "image/svg+xml" },
+    apple: "/icons/pwa-v2-192x192.png",
   },
   manifest: "/manifest.webmanifest",
 };

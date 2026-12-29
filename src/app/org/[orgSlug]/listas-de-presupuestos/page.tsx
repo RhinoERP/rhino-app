@@ -28,6 +28,8 @@ type QuotesPageProps = {
   }>;
 };
 
+export const metadata = { title: "Presupuestos" };
+
 export default async function QuotesListPage({
   params,
   searchParams,

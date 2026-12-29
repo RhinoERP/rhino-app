@@ -6,6 +6,8 @@ type PreSaleConfigPageProps = {
   }>;
 };
 
+export const metadata = { title: "Configuración de preventa" };
+
 export default async function PreSaleConfigPage({
   params,
 }: PreSaleConfigPageProps) {

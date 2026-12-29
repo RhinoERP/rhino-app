@@ -30,6 +30,8 @@ type SalesAdvancesPageProps = {
 
 export const dynamic = "force-dynamic";
 
+export const metadata = { title: "Anticipos" };
+
 export default async function SalesAdvancesPage({
   params,
   searchParams,

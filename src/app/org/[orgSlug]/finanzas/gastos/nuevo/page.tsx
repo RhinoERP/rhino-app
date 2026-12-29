@@ -5,6 +5,8 @@ type Props = {
   params: Promise<{ orgSlug: string }>;
 };
 
+export const metadata = { title: "Nuevo gasto" };
+
 export default async function NuevoGastoPage({ params }: Props) {
   const { orgSlug } = await params;
   const categories = await getExpenseCategoriesAction(orgSlug);

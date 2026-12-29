@@ -21,6 +21,8 @@ type PreSalePageProps = {
   searchParams: Promise<{ customerId?: string }>;
 };
 
+export const metadata = { title: "Nueva preventa" };
+
 export default async function PreSalePage({
   params,
   searchParams,

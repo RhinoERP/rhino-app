@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { sectionTitle } from "@/lib/section-title";
 import {
   hasMeliAccess,
   MELI_READ_PERMISSIONS,
@@ -13,6 +14,8 @@ import {
 } from "@/modules/organizations/service/organizations.service";
 import { isOrganizationModuleEnabled } from "@/modules/organizations/utils/module-flags";
 import { READ_PERMISSIONS } from "@/modules/organizations/utils/permission-groups";
+
+export const metadata = { title: sectionTitle("Venta directa") };
 
 type PosModuleLayoutProps = {
   children: React.ReactNode;

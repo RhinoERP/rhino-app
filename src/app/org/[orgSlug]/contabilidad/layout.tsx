@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { sectionTitle } from "@/lib/section-title";
 import {
   guardOrganizationModuleAccess,
   guardOrganizationPermissionAccess,
 } from "@/modules/organizations/service/module-access.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { READ_PERMISSIONS } from "@/modules/organizations/utils/permission-groups";
+
+export const metadata = { title: sectionTitle("Contabilidad") };
 
 type ContabilidadLayoutProps = {
   children: React.ReactNode;

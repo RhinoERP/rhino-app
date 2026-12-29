@@ -14,6 +14,8 @@ type MiembrosPageProps = {
   }>;
 };
 
+export const metadata = { title: "Miembros" };
+
 export default async function MiembrosPage({ params }: MiembrosPageProps) {
   const { orgSlug } = await params;
   await ensure("organization.admin", orgSlug);

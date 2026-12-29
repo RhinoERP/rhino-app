@@ -9,6 +9,8 @@ type ComprobantesPageProps = {
   }>;
 };
 
+export const metadata = { title: "Comprobantes" };
+
 export default async function ComprobantesPage({
   params,
 }: ComprobantesPageProps) {

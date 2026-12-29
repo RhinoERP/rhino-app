@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
+import { sectionTitle } from "@/lib/section-title";
 import { guardOrganizationPermissionAccess } from "@/modules/organizations/service/module-access.service";
 import { READ_PERMISSIONS } from "@/modules/organizations/utils/permission-groups";
+
+export const metadata = { title: sectionTitle("Notas de Crédito") };
 
 type CreditNotesLayoutProps = {
   children: ReactNode;

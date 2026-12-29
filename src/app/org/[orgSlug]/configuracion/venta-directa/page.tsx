@@ -15,6 +15,8 @@ type DirectSaleConfigPageProps = {
   }>;
 };
 
+export const metadata = { title: "Configuración de venta directa" };
+
 export default async function DirectSaleConfigPage({
   params,
 }: DirectSaleConfigPageProps) {

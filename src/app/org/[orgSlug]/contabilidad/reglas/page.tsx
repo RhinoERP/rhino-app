@@ -4,6 +4,8 @@ import { getOrganizationBySlug } from "@/modules/organizations/service/organizat
 
 type Props = { params: Promise<{ orgSlug: string }> };
 
+export const metadata = { title: "Reglas contables" };
+
 export default async function ReglasContablesPage({ params }: Props) {
   const { orgSlug } = await params;
   const org = await getOrganizationBySlug(orgSlug);

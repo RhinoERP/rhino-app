@@ -20,6 +20,8 @@ type NewQuotePageProps = {
   }>;
 };
 
+export const metadata = { title: "Nuevo presupuesto" };
+
 export default async function NewQuotePage({ params }: NewQuotePageProps) {
   const { orgSlug } = await params;
 
