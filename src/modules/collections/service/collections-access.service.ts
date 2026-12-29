@@ -1,13 +1,16 @@
 import "server-only";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { getOrganizationLayoutData } from "@/modules/organizations/service/organizations.service";
 import { getCollectionsSectionsAccess } from "../utils/sections-access";
+
+const getRequestLayout = cache(getOrganizationLayoutData);
 
 export async function getCollectionsPageAccess(
   orgSlug: string,
   section?: "currentAccounts" | "mercadoLibre"
 ) {
-  const layout = await getOrganizationLayoutData(orgSlug);
+  const layout = await getRequestLayout(orgSlug);
   if (!layout) {
     redirect("/auth/login");
   }

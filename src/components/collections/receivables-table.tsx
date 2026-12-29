@@ -37,6 +37,7 @@ import { createReceivableColumns } from "./collection-columns";
 import { CollectionsExportButton } from "./collections-export-button";
 import { DownloadPaymentsReportButton } from "./download-payments-report-button";
 import { RegisterPaymentDialog } from "./register-payment-dialog";
+import { useCollectionFilters } from "./use-collection-filters";
 
 type Option = { value: string; label: string };
 
@@ -127,15 +128,8 @@ export function ReceivablesTable({
   const [bulkPaymentOpen, setBulkPaymentOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
-  const [search, setSearch] = useQueryState(
-    "search",
-    parseAsString.withOptions({ shallow: false }).withDefault("")
-  );
-
-  const [status, setStatus] = useQueryState(
-    "status",
-    parseAsString.withOptions({ shallow: false }).withDefault("")
-  );
+  const { isSearching, search, setSearch, status, setStatus, clearFilters } =
+    useCollectionFilters();
   const [supplier] = useQueryState(
     "supplier",
     parseAsString.withOptions({ shallow: false }).withDefault("")
@@ -153,7 +147,7 @@ export function ReceivablesTable({
 
   const handleStatusChange = (value: string) => {
     startTransition(() => {
-      setStatus(value === "ALL" ? null : value);
+      setStatus(value);
     });
   };
 
@@ -209,8 +203,7 @@ export function ReceivablesTable({
   });
 
   const handleClearFilters = () => {
-    setSearch(null);
-    setStatus(null);
+    clearFilters();
     table.resetColumnFilters();
   };
 
@@ -260,6 +253,7 @@ export function ReceivablesTable({
       ) : (
         <DataTable
           className="min-w-0 [&_[data-slot=table]]:min-w-[1500px]"
+          loading={isSearching}
           table={table}
         >
           <DataTableToolbar
@@ -271,7 +265,7 @@ export function ReceivablesTable({
                   <Input
                     className="h-8 w-full pl-8 sm:w-48 lg:w-72"
                     onChange={(event) => {
-                      setSearch(event.target.value || null);
+                      setSearch(event.target.value);
                     }}
                     placeholder="Buscar cliente..."
                     value={search}

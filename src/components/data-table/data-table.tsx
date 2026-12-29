@@ -6,6 +6,7 @@ import {
 import { Fragment, type ComponentProps, type ReactNode } from "react";
 
 import { DataTablePagination } from "@/components/data-table/data-table-pagination";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -22,6 +23,7 @@ interface DataTableProps<TData> extends ComponentProps<"div"> {
   table: TanstackTable<TData>;
   actionBar?: ReactNode;
   hidePagination?: boolean;
+  loading?: boolean;
   fixedHeight?: boolean;
   tableFixed?: boolean;
   renderSubComponent?: (props: { row: Row<TData> }) => ReactNode;
@@ -33,6 +35,7 @@ export function DataTable<TData>({
   table,
   actionBar,
   hidePagination = false,
+  loading = false,
   fixedHeight = false,
   tableFixed = false,
   renderSubComponent,
@@ -77,8 +80,18 @@ export function DataTable<TData>({
               </TableRow>
             ))}
           </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows?.length ? (
+          <TableBody aria-busy={loading}>
+            {loading ? (
+              Array.from({ length: 8 }, (_, index) => (
+                <TableRow aria-hidden="true" key={`loading-${index}`}>
+                  {table.getVisibleLeafColumns().map((column) => (
+                    <TableCell className="h-[52px]" key={column.id}>
+                      <Skeleton className="h-5 w-full" />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))
+            ) : table.getRowModel().rows?.length ? (
               <>
                 {table.getRowModel().rows.map((row) => (
                   <Fragment key={row.id}>
@@ -160,7 +173,12 @@ export function DataTable<TData>({
           </TableBody>
         </Table>
       </Frame>
-      {!hidePagination && (
+      {loading && (
+        <span className="sr-only" role="status">
+          Buscando…
+        </span>
+      )}
+      {!hidePagination && !loading && (
         <div className="flex flex-col gap-2.5">
           <DataTablePagination table={table} />
           {actionBar &&
