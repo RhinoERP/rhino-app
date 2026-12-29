@@ -132,6 +132,28 @@ describe("mantenimiento de stock por depósito", () => {
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
 
+  it("convierte el costo de caja con el empaque del producto y conserva la cantidad de stock", async () => {
+    mocks.from
+      .mockReturnValueOnce(query({ warehouse_id: warehouseId }))
+      .mockReturnValueOnce(
+        query({ unit_of_measure: "CAJA", units_per_box: 6 })
+      );
+
+    await applyWarehouseStockMovement({
+      orgSlug: "org-a",
+      warehouseId,
+      productId: "product-a",
+      lotId: "lot-a",
+      type: "ADJUSTMENT",
+      quantity: 30,
+      manualCost: { unitCost: 12_000.25, reason: "Inventario", basis: "box" },
+    });
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(
+      "apply_kardex_costed_adjustment",
+      expect.objectContaining({ p_quantity: 30, p_unit_cost_ars: 2000.0417 })
+    );
+  });
+
   it("el saldo absoluto conserva la identidad completa y no calcula un delta en JS", async () => {
     await setWarehouseStockBalance({
       orgSlug: "org-a",

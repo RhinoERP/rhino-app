@@ -5,6 +5,7 @@ import type { Database } from "@/types/supabase";
 import {
   type ManualAdjustmentCostInput,
   manualAdjustmentCostSchema,
+  manualCostPerStockUnit,
 } from "../kardex/manual-adjustment-cost";
 import { manualAdjustmentDb } from "../kardex/manual-adjustment-db";
 import { getAvailableWarehouses } from "./warehouse-stock.service";
@@ -162,7 +163,7 @@ export async function applyWarehouseStockMovement(input: StockMovementInput) {
   }
   const { data: product, error: productError } = await supabase
     .from("products")
-    .select("unit_of_measure")
+    .select("unit_of_measure,units_per_box")
     .eq("organization_id", org.id)
     .eq("id", input.productId)
     .maybeSingle();
@@ -187,7 +188,8 @@ export async function applyWarehouseStockMovement(input: StockMovementInput) {
   const { data, error } = await registerWarehouseMovement(
     supabase,
     input,
-    common
+    common,
+    product
   );
   if (error || !data) {
     throw new Error(error?.message ?? "No se pudo registrar el movimiento");
@@ -201,13 +203,17 @@ function registerWarehouseMovement(
   args: Omit<
     Database["public"]["Functions"]["apply_warehouse_stock_movement"]["Args"],
     "p_type" | "p_source"
+  >,
+  product: Pick<
+    Database["public"]["Tables"]["products"]["Row"],
+    "unit_of_measure" | "units_per_box"
   >
 ) {
   const cost = validateManualCost(input);
   if (cost) {
     return manualAdjustmentDb(supabase).rpc("apply_kardex_costed_adjustment", {
       ...args,
-      p_unit_cost_ars: cost.unitCost,
+      p_unit_cost_ars: manualCostPerStockUnit(cost, product),
       p_cost_reason: cost.reason,
     });
   }

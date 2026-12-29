@@ -120,6 +120,7 @@ export async function getKardexReport(input: {
       name: product.name,
       sku: product.sku,
       unit: product.unit_of_measure,
+      unitsPerBox: product.units_per_box,
       category: product.categories?.name ?? null,
       supplier: product.suppliers?.name ?? null,
     },

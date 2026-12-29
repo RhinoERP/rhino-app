@@ -10,6 +10,7 @@ it("exports known movement costs as numeric amounts and labels partial subtotals
       name: "Campari",
       sku: "CAM-001",
       unit: "CAJA",
+      unitsPerBox: 6,
       category: null,
       supplier: null,
     },

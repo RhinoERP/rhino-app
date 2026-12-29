@@ -13,10 +13,14 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { recordKardexManualAdjustmentCostAction } from "@/modules/inventory/kardex/kardex.actions";
-import { parseManualAdjustmentCost } from "@/modules/inventory/kardex/manual-adjustment-cost";
+import {
+  type ManualCostBasis,
+  parseManualAdjustmentCost,
+} from "@/modules/inventory/kardex/manual-adjustment-cost";
 import { ManualAdjustmentCostFields } from "./manual-adjustment-cost-fields";
 
 export function KardexAdjustmentCostDialog({
+  boxSize,
   current,
   lot,
   movementId,
@@ -24,6 +28,7 @@ export function KardexAdjustmentCostDialog({
   orgSlug,
   stockUnit,
 }: {
+  boxSize: number | null;
   current: {
     unit_cost_ars: number;
     revision_id: string;
@@ -36,6 +41,7 @@ export function KardexAdjustmentCostDialog({
   stockUnit: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [basis, setBasis] = useState<ManualCostBasis>("unit");
   const [cost, setCost] = useState("");
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
@@ -45,7 +51,7 @@ export function KardexAdjustmentCostDialog({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const parsed = parseManualAdjustmentCost(cost, reason);
+    const parsed = parseManualAdjustmentCost(cost, reason, basis);
     if (!parsed.success) {
       setError(
         "Ingresá un costo en ARS de hasta cuatro decimales y su motivo o referencia."
@@ -81,6 +87,7 @@ export function KardexAdjustmentCostDialog({
           return;
         }
         if (next) {
+          setBasis(!current && boxSize !== null ? "box" : "unit");
           setCost(current ? String(current.unit_cost_ars) : "");
           setReason("");
           setError("");
@@ -91,7 +98,7 @@ export function KardexAdjustmentCostDialog({
       open={open}
     >
       <DialogTrigger asChild>
-        <Button size="sm" variant="link">
+        <Button className="h-auto p-0" size="sm" type="button" variant="link">
           {title}
         </Button>
       </DialogTrigger>
@@ -109,8 +116,15 @@ export function KardexAdjustmentCostDialog({
             </p>
           )}
           <ManualAdjustmentCostFields
+            basis={basis}
+            boxSize={boxSize}
             cost={cost}
             disabled={saving}
+            onBasisChange={(next) => {
+              setBasis(next);
+              setCost("");
+              setError("");
+            }}
             onCostChange={setCost}
             onReasonChange={setReason}
             reason={reason}

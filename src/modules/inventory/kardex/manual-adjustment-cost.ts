@@ -1,7 +1,15 @@
 import { z } from "zod";
+import { getPricePerIndividualUnit } from "../utils/case-units";
 import type { Movement } from "./kardex-data.service";
 
 const decimal = /^\d+(?:[.,]\d{1,4})?$/;
+const costBasisSchema = z.enum(["unit", "box"]);
+export type ManualCostBasis = z.infer<typeof costBasisSchema>;
+
+type CostProduct = {
+  unit_of_measure: string | null;
+  units_per_box: number | null;
+};
 
 export const manualAdjustmentCostSchema = z.object({
   unitCost: z
@@ -13,18 +21,65 @@ export const manualAdjustmentCostSchema = z.object({
       "El costo admite hasta cuatro decimales"
     ),
   reason: z.string().trim().min(1, "Indicá de dónde sale el costo").max(500),
+  basis: costBasisSchema.optional(),
 });
 
 export type ManualAdjustmentCostInput = z.infer<
   typeof manualAdjustmentCostSchema
 >;
 
-export function parseManualAdjustmentCost(unitCost: string, reason: string) {
-  const text = unitCost.trim();
+function parseAmount(value: string) {
+  const text = value.trim();
+  return decimal.test(text) ? Number(text.replace(",", ".")) : Number.NaN;
+}
+
+export function parseManualAdjustmentCost(
+  unitCost: string,
+  reason: string,
+  basis: ManualCostBasis = "unit"
+) {
   return manualAdjustmentCostSchema.safeParse({
-    unitCost: decimal.test(text) ? Number(text.replace(",", ".")) : Number.NaN,
+    unitCost: parseAmount(unitCost),
     reason,
+    basis,
   });
+}
+
+export function manualCostBoxSize(product: CostProduct): number | null {
+  const size = product.units_per_box;
+  return product.unit_of_measure === "CAJA" &&
+    size !== null &&
+    Number.isSafeInteger(size) &&
+    size > 0
+    ? size
+    : null;
+}
+
+export function manualCostPerStockUnit(
+  cost: ManualAdjustmentCostInput,
+  product: CostProduct
+) {
+  if (cost.basis !== "box") {
+    return cost.unitCost;
+  }
+  const boxSize = manualCostBoxSize(product);
+  if (boxSize === null) {
+    throw new Error(
+      "No hay una cantidad válida de unidades por caja para este producto."
+    );
+  }
+  return roundBoxCostPerUnit(cost.unitCost, boxSize);
+}
+
+function roundBoxCostPerUnit(amount: number, boxSize: number) {
+  return Number(getPricePerIndividualUnit(amount, boxSize).toFixed(4));
+}
+
+export function previewManualCostPerUnit(value: string, boxSize: number) {
+  const amount = manualAdjustmentCostSchema.shape.unitCost.safeParse(
+    parseAmount(value)
+  );
+  return amount.success ? roundBoxCostPerUnit(amount.data, boxSize) : null;
 }
 
 export function isManualAdjustmentEntry(movement: Movement): boolean {

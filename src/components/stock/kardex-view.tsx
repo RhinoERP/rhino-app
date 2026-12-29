@@ -6,9 +6,9 @@ import {
   FilePdfIcon,
   FileXlsIcon,
 } from "@phosphor-icons/react";
-import { Check } from "lucide-react";
+import { Check, X } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,6 +44,7 @@ import {
   kardexMovementLabel,
   PENDING_VALUATION,
 } from "@/modules/inventory/kardex/kardex-labels";
+import { manualCostBoxSize } from "@/modules/inventory/kardex/manual-adjustment-cost";
 import { KardexAdjustmentCostDialog } from "./kardex-adjustment-cost-dialog";
 import {
   type KardexCostSourceSelection,
@@ -51,6 +52,7 @@ import {
 } from "./kardex-invoice-dialog";
 
 type Report = Awaited<ReturnType<typeof getKardexReport>>;
+type ReportScope = Pick<Report, "method" | "warehouses">;
 type ProductOption = { id: string; name: string; sku: string | null };
 type DateRange = { from: string; to: string };
 
@@ -110,38 +112,32 @@ function KardexToolbar({
   range,
   activePreset,
   productId,
-  selectedProduct,
+  selectedProducts,
   warehouseId,
-  report,
-  loading,
+  scope,
+  exportQuery,
   onPreset,
   onRangeChange,
   onProductSelect,
+  onProductActivate,
+  onProductRemove,
   onWarehouseSelect,
-  onExport,
 }: {
   orgSlug: string;
   range: DateRange;
   activePreset: string;
   productId: string;
-  selectedProduct: ProductOption | null;
+  selectedProducts: ProductOption[];
   warehouseId: string;
-  report: Report | null;
-  loading: boolean;
+  scope: ReportScope | null;
+  exportQuery: string | null;
   onPreset: (key: string) => void;
   onRangeChange: (range: DateRange) => void;
   onProductSelect: (product: ProductOption) => void;
+  onProductActivate: (productId: string) => void;
+  onProductRemove: (productId: string) => void;
   onWarehouseSelect: (warehouseId: string) => void;
-  onExport: (format: "xlsx" | "pdf") => void;
 }) {
-  const fallbackProduct =
-    report?.product.id === productId
-      ? {
-          id: report.product.id,
-          name: report.product.name,
-          sku: report.product.sku,
-        }
-      : null;
   return (
     <div className="space-y-3 rounded-xl border bg-card p-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -184,13 +180,11 @@ function KardexToolbar({
       </div>
       <div className="flex flex-wrap items-end gap-2">
         <ProductPicker
-          fallbackProduct={fallbackProduct}
           onSelect={onProductSelect}
           orgSlug={orgSlug}
-          productId={productId}
-          selectedProduct={selectedProduct}
+          selectedProducts={selectedProducts}
         />
-        {report && report.warehouses.length > 1 ? (
+        {scope && scope.warehouses.length > 1 ? (
           <label className="space-y-1 text-sm" htmlFor="kardex-warehouse">
             <span className="sr-only">Depósito</span>
             <select
@@ -200,7 +194,7 @@ function KardexToolbar({
               value={warehouseId}
             >
               <option value="">Todos los depósitos</option>
-              {report.warehouses.map((warehouse) => (
+              {scope.warehouses.map((warehouse) => (
                 <option key={warehouse.id} value={warehouse.id}>
                   {warehouse.name}
                 </option>
@@ -208,31 +202,66 @@ function KardexToolbar({
             </select>
           </label>
         ) : null}
-        {report ? (
+        {scope ? (
           <span className="flex h-10 items-center rounded-md border px-3 text-muted-foreground text-sm">
-            {KARDEX_METHOD_LABELS[report.method]}
+            {KARDEX_METHOD_LABELS[scope.method]}
           </span>
         ) : null}
         <div className="ml-auto flex gap-2">
-          <Button
-            disabled={!report || loading}
-            onClick={() => onExport("xlsx")}
-            size="sm"
-            variant="outline"
-          >
-            <FileXlsIcon /> Excel
-          </Button>
-          <Button
-            disabled={!report || loading}
-            onClick={() => onExport("pdf")}
-            size="sm"
-            variant="outline"
-          >
-            <FilePdfIcon /> PDF
-          </Button>
+          <KardexExportButton
+            format="xlsx"
+            orgSlug={orgSlug}
+            query={exportQuery}
+          />
+          <KardexExportButton
+            format="pdf"
+            orgSlug={orgSlug}
+            query={exportQuery}
+          />
         </div>
       </div>
+      <KardexProductChips
+        activeId={productId}
+        onActivate={onProductActivate}
+        onRemove={onProductRemove}
+        products={selectedProducts}
+      />
     </div>
+  );
+}
+
+function KardexExportButton({
+  format,
+  orgSlug,
+  query,
+}: {
+  format: "xlsx" | "pdf";
+  orgSlug: string;
+  query: string | null;
+}) {
+  const content =
+    format === "xlsx" ? (
+      <>
+        <FileXlsIcon /> Excel
+      </>
+    ) : (
+      <>
+        <FilePdfIcon /> PDF
+      </>
+    );
+  if (query === null) {
+    return (
+      <Button disabled size="sm" type="button" variant="outline">
+        {content}
+      </Button>
+    );
+  }
+  return (
+    <Button asChild size="sm" variant="outline">
+      <a href={`/org/${orgSlug}/stock/kardex/export?${query}&format=${format}`}>
+        {content}
+      </a>
+    </Button>
   );
 }
 
@@ -313,65 +342,141 @@ function KardexReconciliationPanel({
   );
 }
 
-export function KardexView({ orgSlug }: { orgSlug: string }) {
-  const requestSequence = useRef(0);
-  const [selectedProduct, setSelectedProduct] = useState<ProductOption | null>(
-    null
+function useKardexReport({
+  orgSlug,
+  productId,
+  warehouseId,
+  range,
+  page,
+}: {
+  orgSlug: string;
+  productId: string;
+  warehouseId: string;
+  range: DateRange;
+  page: number;
+}) {
+  const [version, setVersion] = useState(0);
+  const request = useMemo(
+    () => ({
+      orgSlug,
+      productId,
+      warehouseId: warehouseId || null,
+      ...range,
+      page,
+      version,
+    }),
+    [orgSlug, productId, warehouseId, range, page, version]
   );
+  const [response, setResponse] = useState<{
+    request: typeof request;
+    report: Report | null;
+  } | null>(null);
+  const [scope, setScope] = useState<
+    (ReportScope & { orgSlug: string }) | null
+  >(null);
+
+  useEffect(() => {
+    if (!request.productId) {
+      return;
+    }
+    let active = true;
+    const fail = (message: string) => {
+      if (active) {
+        setResponse({ request, report: null });
+        toast.error(message);
+      }
+    };
+    const load = async () => {
+      const result = await getKardexAction(request.orgSlug, {
+        productId: request.productId,
+        warehouseId: request.warehouseId,
+        from: request.from,
+        to: request.to,
+        page: request.page,
+      });
+      if (!active) {
+        return;
+      }
+      if (!result.success) {
+        fail(result.error);
+        return;
+      }
+      setResponse({ request, report: result.report });
+      setScope({
+        orgSlug: request.orgSlug,
+        method: result.report.method,
+        warehouses: result.report.warehouses,
+      });
+    };
+    load().catch(() => fail("No se pudo consultar el Kardex."));
+    return () => {
+      active = false;
+    };
+  }, [request]);
+
+  return {
+    report: response?.request === request ? response.report : null,
+    loading: Boolean(productId) && response?.request !== request,
+    scope: scope?.orgSlug === orgSlug ? scope : null,
+    reload: () => setVersion((current) => current + 1),
+  };
+}
+
+export function KardexView({ orgSlug }: { orgSlug: string }) {
+  const [selectedProducts, setSelectedProducts] = useState<ProductOption[]>([]);
   const [productId, setProductId] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
   const [range, setRange] = useState<DateRange>(() => rangeForPreset("mes"));
   const [activePreset, setActivePreset] = useState("mes");
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(false);
-  const [report, setReport] = useState<Report | null>(null);
   const [selectedCost, setSelectedCost] = useState<{
     lot: Report["lots"][number];
     source: KardexCostSourceSelection;
   } | null>(null);
-
-  const load = useCallback(async () => {
-    if (!productId) {
-      return;
+  const { report, loading, scope, reload } = useKardexReport({
+    orgSlug,
+    productId,
+    warehouseId,
+    range,
+    page,
+  });
+  const activateProduct = (id: string) => {
+    if (id !== productId) {
+      setProductId(id);
+      setPage(1);
+      setSelectedCost(null);
     }
-    requestSequence.current += 1;
-    const sequence = requestSequence.current;
-    setLoading(true);
-    const result = await getKardexAction(orgSlug, {
-      productId,
-      warehouseId: warehouseId || null,
-      from: range.from,
-      to: range.to,
-      page,
-    });
-    if (sequence !== requestSequence.current) {
-      return;
-    }
-    setLoading(false);
-    if (result.success) {
-      setReport(result.report);
-    } else {
-      setReport(null);
-      toast.error(result.error);
-    }
-  }, [orgSlug, productId, warehouseId, range, page]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-  const pageCount = report ? Math.max(1, Math.ceil(report.rowCount / 100)) : 1;
-  const downloadKardex = (format: "xlsx" | "pdf") => {
-    const params = new URLSearchParams({
-      productId,
-      from: range.from,
-      to: range.to,
-      format,
-    });
-    if (warehouseId) {
-      params.set("warehouseId", warehouseId);
-    }
-    window.location.assign(`/org/${orgSlug}/stock/kardex/export?${params}`);
   };
+  const selectProduct = (product: ProductOption) => {
+    setSelectedProducts((current) =>
+      current.some(({ id }) => id === product.id)
+        ? current
+        : [...current, product]
+    );
+    activateProduct(product.id);
+  };
+  const removeProduct = (id: string) => {
+    const index = selectedProducts.findIndex((product) => product.id === id);
+    const remaining = selectedProducts.filter((product) => product.id !== id);
+    setSelectedProducts(remaining);
+    if (id === productId) {
+      activateProduct((remaining[index] ?? remaining.at(-1))?.id ?? "");
+    }
+  };
+  const pageCount = report ? Math.max(1, Math.ceil(report.rowCount / 100)) : 1;
+  let emptyMessage = "Elegí un producto para consultar sus movimientos.";
+  if (loading) {
+    emptyMessage = "Consultando Kardex…";
+  } else if (productId) {
+    emptyMessage = "No se pudo consultar el Kardex de este producto.";
+  }
+  const exportQuery = report
+    ? new URLSearchParams({
+        productId,
+        ...range,
+        ...(warehouseId && { warehouseId }),
+      }).toString()
+    : null;
 
   return (
     <div className="space-y-5 p-4 md:p-6">
@@ -383,36 +488,32 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
       </div>
       <KardexToolbar
         activePreset={activePreset}
-        loading={loading}
-        onExport={downloadKardex}
+        exportQuery={exportQuery}
         onPreset={(key) => {
           setRange(rangeForPreset(key));
           setActivePreset(key);
           setPage(1);
-          setReport(null);
+          setSelectedCost(null);
         }}
-        onProductSelect={(product) => {
-          setProductId(product.id);
-          setSelectedProduct(product);
-          setWarehouseId("");
-          setReport(null);
-          setPage(1);
-        }}
+        onProductActivate={activateProduct}
+        onProductRemove={removeProduct}
+        onProductSelect={selectProduct}
         onRangeChange={(nextRange) => {
           setRange(nextRange);
           setActivePreset("");
           setPage(1);
-          setReport(null);
+          setSelectedCost(null);
         }}
         onWarehouseSelect={(id) => {
           setWarehouseId(id);
           setPage(1);
+          setSelectedCost(null);
         }}
         orgSlug={orgSlug}
         productId={productId}
         range={range}
-        report={report}
-        selectedProduct={selectedProduct}
+        scope={scope}
+        selectedProducts={selectedProducts}
         warehouseId={warehouseId}
       />
       {report ? (
@@ -455,7 +556,7 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
                     {report.rows.map((row) => (
                       <KardexTableRow
                         key={row.id}
-                        onCostSaved={load}
+                        onCostSaved={reload}
                         orgSlug={orgSlug}
                         report={report}
                         row={row}
@@ -492,11 +593,9 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
           />
         </>
       ) : (
-        <p className="text-muted-foreground text-sm">
-          {loading
-            ? "Consultando Kardex…"
-            : "Elegí un producto para consultar sus movimientos."}
-        </p>
+        <output className="block text-muted-foreground text-sm">
+          {emptyMessage}
+        </output>
       )}
       {selectedCost ? (
         <KardexInvoiceDialog
@@ -508,7 +607,7 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
           onClose={() => setSelectedCost(null)}
           onSaved={() => {
             setSelectedCost(null);
-            load();
+            reload();
           }}
           orgSlug={orgSlug}
           source={selectedCost.source}
@@ -518,17 +617,72 @@ export function KardexView({ orgSlug }: { orgSlug: string }) {
   );
 }
 
+function productLabel(product: ProductOption) {
+  return [product.name, product.sku].filter(Boolean).join(" · ");
+}
+
+function KardexProductChips({
+  activeId,
+  onActivate,
+  onRemove,
+  products,
+}: {
+  activeId: string;
+  onActivate: (id: string) => void;
+  onRemove: (id: string) => void;
+  products: ProductOption[];
+}) {
+  if (!products.length) {
+    return null;
+  }
+  return (
+    <ul aria-label="Productos seleccionados" className="flex flex-wrap gap-2">
+      {products.map((product) => {
+        const active = activeId === product.id;
+        const label = productLabel(product);
+        return (
+          <li
+            className={cn(
+              "flex min-w-0 max-w-full items-center rounded-full border",
+              active ? "border-primary bg-primary/10" : "bg-background"
+            )}
+            key={product.id}
+          >
+            <Button
+              aria-pressed={active}
+              className="h-8 min-w-0 rounded-r-none rounded-l-full px-3"
+              onClick={() => onActivate(product.id)}
+              size="sm"
+              title={label}
+              type="button"
+              variant="ghost"
+            >
+              <span className="truncate">{label}</span>
+            </Button>
+            <Button
+              aria-label={`Quitar ${label}`}
+              className="size-8 shrink-0 rounded-r-full rounded-l-none"
+              onClick={() => onRemove(product.id)}
+              size="icon"
+              type="button"
+              variant="ghost"
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function ProductPicker({
   orgSlug,
-  productId,
-  selectedProduct,
-  fallbackProduct,
+  selectedProducts,
   onSelect,
 }: {
   orgSlug: string;
-  productId: string;
-  selectedProduct: ProductOption | null;
-  fallbackProduct: ProductOption | null;
+  selectedProducts: ProductOption[];
   onSelect: (product: ProductOption) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -573,10 +727,7 @@ function ProductPicker({
     };
   }, [open, orgSlug, search]);
 
-  const currentProduct = selectedProduct ?? fallbackProduct;
-  const triggerLabel = currentProduct
-    ? [currentProduct.name, currentProduct.sku].filter(Boolean).join(" · ")
-    : "Buscar producto por nombre o SKU…";
+  const selectedIds = new Set(selectedProducts.map(({ id }) => id));
   let commandContent = (
     <CommandEmpty>No se encontraron productos.</CommandEmpty>
   );
@@ -599,7 +750,7 @@ function ProductPicker({
             <Check
               className={cn(
                 "size-4 shrink-0",
-                productId === product.id ? "opacity-100" : "opacity-0"
+                selectedIds.has(product.id) ? "opacity-100" : "opacity-0"
               )}
             />
             <span className="min-w-0 flex-1">
@@ -619,7 +770,7 @@ function ProductPicker({
   return (
     <div className="space-y-1 text-sm">
       <label className="font-medium" htmlFor="kardex-product-picker">
-        Producto
+        Productos
       </label>
       <Popover onOpenChange={setOpen} open={open}>
         <PopoverTrigger asChild>
@@ -630,7 +781,7 @@ function ProductPicker({
             role="combobox"
             variant="outline"
           >
-            <span className="truncate">{triggerLabel}</span>
+            <span className="truncate">Buscar producto por nombre o SKU…</span>
             <CaretUpDownIcon className="ml-2 size-4 shrink-0 opacity-50" />
           </Button>
         </PopoverTrigger>
@@ -822,17 +973,21 @@ function KardexTableRow({
           : formatAmount(row.visibleBalanceValue)}
       </td>
       <td className="px-3 py-2">
-        {row.costSource === "SIN_COSTO" ? (
-          <span title={PENDING_VALUATION}>
-            <span aria-hidden="true">—</span>
-            <span className="sr-only">{PENDING_VALUATION}</span>
-          </span>
-        ) : (
-          KARDEX_SOURCE_LABELS[row.costSource]
-        )}
-        {row.manualAdjustment && (
-          <div>
+        <div className="flex items-center gap-2">
+          {row.costSource === "SIN_COSTO"
+            ? !row.manualAdjustment && (
+                <span title={PENDING_VALUATION}>
+                  <span aria-hidden="true">—</span>
+                  <span className="sr-only">{PENDING_VALUATION}</span>
+                </span>
+              )
+            : KARDEX_SOURCE_LABELS[row.costSource]}
+          {row.manualAdjustment && (
             <KardexAdjustmentCostDialog
+              boxSize={manualCostBoxSize({
+                unit_of_measure: report.product.unit,
+                units_per_box: report.product.unitsPerBox,
+              })}
               current={row.manualAdjustment.current}
               lot={lot?.name ?? row.lotId}
               movementId={row.id}
@@ -840,8 +995,8 @@ function KardexTableRow({
               orgSlug={orgSlug}
               stockUnit={report.product.unit}
             />
-          </div>
-        )}
+          )}
+        </div>
       </td>
     </tr>
   );

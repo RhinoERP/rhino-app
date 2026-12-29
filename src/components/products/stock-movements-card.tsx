@@ -56,7 +56,11 @@ import {
 } from "@/modules/inventory/actions/stock.actions";
 import { useInventoryWarehouse } from "@/modules/inventory/hooks/use-inventory-warehouse";
 import { useStockMovementsByVariant } from "@/modules/inventory/hooks/use-stock-movements-by-variant";
-import { parseManualAdjustmentCost } from "@/modules/inventory/kardex/manual-adjustment-cost";
+import {
+  type ManualCostBasis,
+  manualCostBoxSize,
+  parseManualAdjustmentCost,
+} from "@/modules/inventory/kardex/manual-adjustment-cost";
 import type { ProductVariantRow } from "@/modules/inventory/service/inventory.service";
 import type {
   Product,
@@ -176,6 +180,8 @@ export function StockMovementsCard({
   const [reason, setReason] = useState("");
   const [manualCost, setManualCost] = useState("");
   const [manualCostReason, setManualCostReason] = useState("");
+  const [manualCostBasis, setManualCostBasis] =
+    useState<ManualCostBasis>("box");
   const [inboundLotNumber, setInboundLotNumber] = useState("");
   const [inboundExpiration, setInboundExpiration] = useState("");
   const [noExpiry, setNoExpiry] = useState(false);
@@ -191,6 +197,8 @@ export function StockMovementsCard({
     product.unit_of_measure === "KG" || product.unit_of_measure === "LT";
   const tracksUnits = isWeightBased && Boolean(product.tracks_stock_units);
   const isCaseProduct = product.unit_of_measure === "CAJA";
+  const boxSize = manualCostBoxSize(product);
+  const costBasis = boxSize === null ? "unit" : manualCostBasis;
   const showManualCost =
     kardexEnabled &&
     type === "ADJUSTMENT" &&
@@ -346,7 +354,7 @@ export function StockMovementsCard({
         : normalizedQuantity;
     const cost =
       showManualCost && manualCost.trim()
-        ? parseManualAdjustmentCost(manualCost, manualCostReason)
+        ? parseManualAdjustmentCost(manualCost, manualCostReason, costBasis)
         : null;
     if (cost && !cost.success) {
       setError(
@@ -416,6 +424,7 @@ export function StockMovementsCard({
       setReason("");
       setManualCost("");
       setManualCostReason("");
+      setManualCostBasis("box");
       setInboundLotNumber("");
       setInboundExpiration("");
       setNoExpiry(false);
@@ -838,8 +847,15 @@ export function StockMovementsCard({
 
                       {showManualCost && (
                         <ManualAdjustmentCostFields
+                          basis={costBasis}
+                          boxSize={boxSize}
                           cost={manualCost}
                           disabled={isPending}
+                          onBasisChange={(next) => {
+                            setManualCostBasis(next);
+                            setManualCost("");
+                            setError(null);
+                          }}
                           onCostChange={setManualCost}
                           onReasonChange={setManualCostReason}
                           optional
@@ -867,6 +883,7 @@ export function StockMovementsCard({
                         setReason("");
                         setManualCost("");
                         setManualCostReason("");
+                        setManualCostBasis("box");
                         setInboundLotNumber("");
                         setInboundExpiration("");
                         setNoExpiry(false);

@@ -22,7 +22,10 @@ import {
   canReconcileKardex,
   canRecordManualAdjustmentCost,
 } from "./kardex-permissions";
-import { manualAdjustmentCostSchema } from "./manual-adjustment-cost";
+import {
+  manualAdjustmentCostSchema,
+  manualCostPerStockUnit,
+} from "./manual-adjustment-cost";
 import { manualAdjustmentDb } from "./manual-adjustment-db";
 
 const uuid = z.uuid();
@@ -99,12 +102,17 @@ export async function recordKardexManualAdjustmentCostAction(
     if (!canRecordManualAdjustmentCost(context.permissions)) {
       throw new Error("Sin permiso para informar costos de ajustes");
     }
-    const { error } = await manualAdjustmentDb(await createClient()).rpc(
+    const db = await createClient();
+    const unitCost =
+      values.basis === "box"
+        ? await resolveBoxAdjustmentCost(db, context, values)
+        : values.unitCost;
+    const { error } = await manualAdjustmentDb(db).rpc(
       "record_kardex_manual_adjustment_cost",
       {
         p_org_id: context.orgId,
         p_movement_id: values.movementId,
-        p_unit_cost_ars: values.unitCost,
+        p_unit_cost_ars: unitCost,
         p_reason: values.reason,
         p_expected_revision: values.expectedRevision ?? undefined,
       }
@@ -117,6 +125,25 @@ export async function recordKardexManualAdjustmentCostAction(
   } catch (error) {
     return failure(error);
   }
+}
+
+async function resolveBoxAdjustmentCost(
+  db: Awaited<ReturnType<typeof createClient>>,
+  context: Awaited<ReturnType<typeof requireKardexAccess>>,
+  values: z.infer<typeof manualAdjustmentCostSchema> & { movementId: string }
+) {
+  const { data, error } = await db
+    .from("stock_movements")
+    .select("lot:product_lots!stock_movements_lot_id_fkey!inner(product_id)")
+    .eq("id", values.movementId)
+    .eq("organization_id", context.orgId)
+    .eq("lot.organization_id", context.orgId)
+    .maybeSingle();
+  if (error || !data?.lot) {
+    throw new Error("No se encontró el ajuste para este producto y depósito.");
+  }
+  const product = await findVisibleProduct(context, data.lot.product_id);
+  return manualCostPerStockUnit(values, product);
 }
 
 export async function activateKardexAction(orgSlug: string, selected: unknown) {

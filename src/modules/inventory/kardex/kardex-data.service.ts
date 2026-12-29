@@ -69,7 +69,7 @@ export async function findVisibleProduct(
   const { data, error } = await userDb
     .from("products")
     .select(
-      "id,name,sku,unit_of_measure,categories!products_category_id_fkey(name),suppliers!products_supplier_id_fkey(name)"
+      "id,name,sku,unit_of_measure,units_per_box,categories!products_category_id_fkey(name),suppliers!products_supplier_id_fkey(name)"
     )
     .eq("organization_id", context.orgId)
     .eq("id", productId)
