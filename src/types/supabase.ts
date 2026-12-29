@@ -17163,6 +17163,16 @@ export type Database = {
             };
         };
         Functions: {
+            get_collections_page: {
+                Args: {
+                    p_org_id: string;
+                    p_kind: string;
+                    p_filters: Json;
+                    p_page: number;
+                    p_size: number;
+                };
+                Returns: { ids: string[]; total_count: number }[];
+            };
             register_bulk_withholding_payments: {
                 Args: {
                     p_org_id: string;

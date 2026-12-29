@@ -9,7 +9,6 @@ import {
   ShoppingBagIcon,
   XIcon,
 } from "@phosphor-icons/react";
-import { parseAsString, useQueryState } from "nuqs";
 import {
   type ReactNode,
   useMemo,
@@ -35,6 +34,7 @@ import { useDataTable } from "@/hooks/use-data-table";
 import type { PayableAccount } from "@/modules/collections/types";
 import { createPayableColumns } from "./collection-columns";
 import { CollectionsExportButton } from "./collections-export-button";
+import { useCollectionFilters } from "./use-collection-filters";
 
 const STATUS_CONFIG: Record<
   string,
@@ -78,28 +78,21 @@ export function PayablesTable({
   const [bulkPaymentDialogOpen, setBulkPaymentDialogOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
-  const [search, setSearch] = useQueryState(
-    "search",
-    parseAsString.withOptions({ shallow: false }).withDefault("")
-  );
-
-  const [status, setStatus] = useQueryState(
-    "status",
-    parseAsString.withOptions({ shallow: false }).withDefault("")
-  );
+  const { isSearching, search, setSearch, status, setStatus, clearFilters } =
+    useCollectionFilters();
 
   const currentStatus = status || "ALL";
   const hasActiveFilters = search || status;
 
   const handleStatusChange = (value: string) => {
     startTransition(() => {
-      setStatus(value === "ALL" ? null : value);
+      setStatus(value);
     });
   };
 
   const handleClearFilters = () => {
-    setSearch(null);
-    setStatus(null);
+    clearFilters();
+    table.resetColumnFilters();
   };
 
   const everHadData = useRef(false);
@@ -186,6 +179,7 @@ export function PayablesTable({
       ) : (
         <DataTable
           className="min-w-0 [&_[data-slot=table]]:min-w-[1100px]"
+          loading={isSearching}
           table={table}
         >
           <DataTableToolbar
@@ -197,7 +191,7 @@ export function PayablesTable({
                   <Input
                     className="h-8 w-full pl-8 sm:w-48 lg:w-72"
                     onChange={(event) => {
-                      setSearch(event.target.value || null);
+                      setSearch(event.target.value);
                     }}
                     placeholder="Buscar proveedor..."
                     value={search}
