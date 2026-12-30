@@ -2,6 +2,11 @@
 
 import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
+import {
+  canReadCollectionCustomerById,
+  resolveCollectionsAccessContext,
+} from "@/modules/collections/service/collections.service";
+import { canAccessCollectionReceivable } from "@/modules/collections/utils/customer-access";
 import { ensureCollectionsRead } from "@/modules/collections/utils/permissions";
 import {
   readWithholdings,
@@ -211,6 +216,20 @@ export async function getCustomerPaymentsAction(
     }
 
     const supabase = await createClient();
+    const access = await resolveCollectionsAccessContext(
+      supabase,
+      input.orgSlug
+    );
+    if (
+      !(await canReadCollectionCustomerById(
+        supabase,
+        org.id,
+        input.customerId,
+        access
+      ))
+    ) {
+      return { success: true, data: [] };
+    }
 
     const { data, error } = await supabase
       .from("receivable_payments")
@@ -231,7 +250,9 @@ export async function getCustomerPaymentsAction(
         withholdings,
         accounts_receivable!inner(
           customer_id,
-          sale:sales_orders(invoice_number, sale_number)
+          sale:sales_orders(invoice_number, sale_number, user_id),
+          customer:customers(assigned_seller_id),
+          manual_invoice:manual_fiscal_invoices(created_by)
         )
       `
       )
@@ -259,7 +280,9 @@ export async function getCustomerPaymentsAction(
         created_at,
         accounts_receivable(
           currency,
-          sale:sales_orders(invoice_number, sale_number)
+          sale:sales_orders(invoice_number, sale_number, user_id),
+          customer:customers(assigned_seller_id),
+          manual_invoice:manual_fiscal_invoices(created_by)
         )
       `
       )
@@ -274,10 +297,18 @@ export async function getCustomerPaymentsAction(
       };
     }
 
-    const payments = normalizePaymentRows(data as Record<string, unknown>[]);
-    const credits = normalizeCreditRows(
-      creditData as Record<string, unknown>[] | null
-    );
+    const visible = (row: {
+      accounts_receivable:
+        | Parameters<typeof canAccessCollectionReceivable>[0]
+        | null;
+    }) =>
+      access.scope === "all" ||
+      Boolean(
+        row.accounts_receivable &&
+          canAccessCollectionReceivable(row.accounts_receivable, access)
+      );
+    const payments = normalizePaymentRows((data ?? []).filter(visible));
+    const credits = normalizeCreditRows((creditData ?? []).filter(visible));
 
     return {
       success: true,

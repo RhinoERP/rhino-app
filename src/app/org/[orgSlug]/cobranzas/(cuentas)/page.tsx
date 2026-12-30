@@ -1,14 +1,16 @@
+import { headers } from "next/headers";
 import { CollectionsTabs } from "@/components/collections/collections-tabs";
 import {
   parseDateRangeFilter,
   parseSearchParams,
 } from "@/lib/parse-search-params";
 import {
-  getCollectionsData,
-  getCreditOnlyCustomers,
+  getPayablesByOrgSlug,
   getPayablesPaginated,
   getReceivableSupplierOptions,
+  getReceivablesByOrgSlug,
   getReceivablesPaginated,
+  loadCreditOnlyCustomers,
 } from "@/modules/collections/service/collections.service";
 import { getCollectionsPageAccess } from "@/modules/collections/service/collections-access.service";
 import type { CollectionTabValue } from "@/modules/collections/types";
@@ -105,9 +107,10 @@ export default async function CollectionsPage({
   let fullReceivables: import("@/modules/collections/types").ReceivableAccount[] =
     [];
   let fullPayables: import("@/modules/collections/types").PayableAccount[] = [];
-  let receivableCustomerIds = new Set<string>();
-  let creditOnlyCustomers: Awaited<ReturnType<typeof getCreditOnlyCustomers>> =
-    [];
+  let creditSummary: Awaited<ReturnType<typeof loadCreditOnlyCustomers>> = {
+    customers: [],
+    incomplete: false,
+  };
   let receivableSupplierOptions: Array<{ value: string; label: string }> = [];
 
   if (currentTab === "receivables") {
@@ -157,27 +160,31 @@ export default async function CollectionsPage({
     };
     fullPayables = paginated.data;
   } else if (currentTab === "current-customers") {
-    const collectionsData = await getCollectionsData(orgSlug);
-    fullReceivables = collectionsData.receivables;
-    fullPayables = collectionsData.payables;
-    receivableCustomerIds = new Set(
+    const requestId =
+      (await headers()).get("x-vercel-id") ?? crypto.randomUUID();
+    fullReceivables = await getReceivablesByOrgSlug(orgSlug, {
+      onlyDispatchedCustomerSales: true,
+      requestId,
+    });
+    const receivableCustomerIds = new Set(
       fullReceivables
         .filter((r) => r.status !== "PAID")
         .map((r) => r.customer.id)
         .filter(Boolean)
     );
-    creditOnlyCustomers = await getCreditOnlyCustomers(
+    creditSummary = await loadCreditOnlyCustomers(
       orgSlug,
-      receivableCustomerIds
+      receivableCustomerIds,
+      requestId
     );
   } else if (currentTab === "current-suppliers") {
-    const collectionsData = await getCollectionsData(orgSlug);
-    fullPayables = collectionsData.payables;
+    fullPayables = await getPayablesByOrgSlug(orgSlug);
   }
 
   return (
     <CollectionsTabs
-      creditOnlyCustomers={creditOnlyCustomers}
+      creditOnlyCustomers={creditSummary.customers}
+      creditSummaryIncomplete={creditSummary.incomplete}
       currentTab={currentTab}
       fullPayables={fullPayables}
       fullReceivables={fullReceivables}

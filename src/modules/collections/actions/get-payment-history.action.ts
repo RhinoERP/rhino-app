@@ -3,7 +3,12 @@
 import type { ReceivedCheck } from "@/lib/accounting-client";
 import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
+import {
+  COLLECTION_RECEIVABLE_ACCESS_SELECT,
+  resolveCollectionsAccessContext,
+} from "@/modules/collections/service/collections.service";
 import { getEndorsedChecksByPayment } from "@/modules/collections/service/endorsed-payments.service";
+import { canAccessCollectionReceivable } from "@/modules/collections/utils/customer-access";
 import { ensureCollectionsRead } from "@/modules/collections/utils/permissions";
 import {
   readWithholdings,
@@ -112,6 +117,27 @@ function normalizePaymentRows(
   }));
 }
 
+async function canReadReceivableHistory(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  orgId: string,
+  input: PaymentHistoryInput
+) {
+  const access = await resolveCollectionsAccessContext(supabase, input.orgSlug);
+  if (access.scope === "all") {
+    return true;
+  }
+  const { data: account, error } = await supabase
+    .from("accounts_receivable")
+    .select(COLLECTION_RECEIVABLE_ACCESS_SELECT)
+    .eq("organization_id", orgId)
+    .eq("id", input.accountId)
+    .maybeSingle();
+  if (error) {
+    throw new Error("No se pudo verificar el acceso al comprobante");
+  }
+  return Boolean(account && canAccessCollectionReceivable(account, access));
+}
+
 export async function getPaymentHistoryAction(
   input: PaymentHistoryInput
 ): Promise<{
@@ -121,18 +147,18 @@ export async function getPaymentHistoryAction(
 }> {
   await ensureCollectionsRead(input.orgSlug);
   try {
-    let orgId = input.orgId;
-    if (!orgId) {
-      const org = await getOrganizationBySlug(input.orgSlug);
-      if (!org?.id) {
-        return { success: false, error: "Organización no encontrada" };
-      }
-      orgId = org.id;
+    const org = await getOrganizationBySlug(input.orgSlug);
+    if (!org?.id) {
+      return { success: false, error: "Organización no encontrada" };
     }
+    const orgId = org.id;
 
     const supabase = await createClient();
 
     if (input.type === "receivable") {
+      if (!(await canReadReceivableHistory(supabase, orgId, input))) {
+        return { success: true, data: [] };
+      }
       const { data: receivablePayments, error: receivableError } =
         await supabase
           .from("receivable_payments")

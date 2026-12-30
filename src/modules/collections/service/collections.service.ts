@@ -35,6 +35,11 @@ import type {
   ReceivablesMetrics,
   ReceivablesPaginatedParams,
 } from "../types";
+import {
+  type CollectionsAccessContext,
+  canAccessCollectionCustomer,
+  canAccessCollectionReceivable as canAccessReceivable,
+} from "../utils/customer-access";
 import { parsePayableInvoiceOrders } from "../utils/payable-reference";
 import { suppliersFromSaleItems } from "../utils/receivable-suppliers";
 import {
@@ -56,12 +61,14 @@ type ReceivableWithRelations = ReceivableRow & {
         business_name?: string | null;
         fantasy_name?: string | null;
         city?: string | null;
+        assigned_seller_id?: string | null;
       }
     | Array<{
         id?: string | null;
         business_name?: string | null;
         fantasy_name?: string | null;
         city?: string | null;
+        assigned_seller_id?: string | null;
       }>
     | null;
   sale:
@@ -110,16 +117,17 @@ type ReceivableWithRelations = ReceivableRow & {
     | null;
 };
 
-type CollectionsScope = "all" | "own";
-
-type CollectionsAccessContext = {
-  scope: CollectionsScope;
-  userId: string | null;
-};
-
 type CollectionsQueryOptions = {
   accessContext?: CollectionsAccessContext;
+  requestId?: string;
 };
+
+function logCollectionsLookup(
+  stage: string,
+  details: { requestId?: string; count: number; code?: string }
+) {
+  console.warn("[collections:lookup]", { stage, ...details });
+}
 
 type ProductWithSupplierRaw = {
   id?: string | null;
@@ -274,7 +282,7 @@ function canViewAllCollections(permissions: string[]): boolean {
   );
 }
 
-async function resolveCollectionsAccessContext(
+export async function resolveCollectionsAccessContext(
   supabase: Awaited<ReturnType<typeof createClient>>,
   orgSlug: string
 ): Promise<CollectionsAccessContext> {
@@ -310,29 +318,25 @@ function getSaleUserId(sale: ReceivableWithRelations["sale"]): string | null {
   return typeof rawSale.user_id === "string" ? rawSale.user_id : null;
 }
 
-function getManualInvoiceUserId(
-  invoice: ReceivableWithRelations["manual_invoice"]
-): string | null {
-  const raw = Array.isArray(invoice) ? invoice[0] : invoice;
-  return typeof raw?.created_by === "string" ? raw.created_by : null;
-}
+export const COLLECTION_RECEIVABLE_ACCESS_SELECT =
+  "customer:customers(assigned_seller_id), sale:sales_orders(user_id), manual_invoice:manual_fiscal_invoices(created_by)";
 
-function canAccessReceivable(
-  receivable: ReceivableWithRelations,
-  accessContext: CollectionsAccessContext
-): boolean {
-  if (accessContext.scope === "all") {
-    return true;
+export async function canReadCollectionCustomerById(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  organizationId: string,
+  customerId: string,
+  access: CollectionsAccessContext
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("customers")
+    .select("assigned_seller_id")
+    .eq("organization_id", organizationId)
+    .eq("id", customerId)
+    .maybeSingle();
+  if (error) {
+    throw new Error("No se pudo verificar el acceso al cliente");
   }
-
-  if (!accessContext.userId) {
-    return false;
-  }
-
-  return (
-    getSaleUserId(receivable.sale) === accessContext.userId ||
-    getManualInvoiceUserId(receivable.manual_invoice) === accessContext.userId
-  );
+  return Boolean(data && canAccessCollectionCustomer(data, access));
 }
 
 async function fetchLastPayablePaymentDates(
@@ -908,7 +912,8 @@ function applyItemEnrichment(
 
 async function enrichReceivablesWithItems(
   supabase: Awaited<ReturnType<typeof createClient>>,
-  receivables: ReceivableAccount[]
+  receivables: ReceivableAccount[],
+  requestId?: string
 ): Promise<void> {
   const salesOrderIds = [
     ...new Set(receivables.map((r) => r.sales_order_id).filter(Boolean)),
@@ -956,6 +961,11 @@ async function enrichReceivablesWithItems(
   const itemsData = results.flatMap((r) => r.data ?? []);
   const firstError = results.find((r) => r.error);
   if (firstError?.error) {
+    logCollectionsLookup("sale-items", {
+      requestId,
+      count: salesOrderIds.length,
+      code: firstError.error.code || "transport",
+    });
     throw new Error(
       `Error obteniendo items de ventas: ${firstError.error.message}`
     );
@@ -1142,7 +1152,7 @@ function mapReceivableAccount(
 
 const RECEIVABLES_SELECT = `
   *,
-  customer:customers(id, business_name, fantasy_name, city),
+  customer:customers(id, business_name, fantasy_name, city, assigned_seller_id),
   sale:sales_orders(
     status,
     user_id,
@@ -1168,7 +1178,7 @@ type GroupReceivableRow = Pick<
   | "currency"
   | "due_date"
 > &
-  Pick<ReceivableWithRelations, "sale" | "manual_invoice">;
+  Pick<ReceivableWithRelations, "customer" | "sale" | "manual_invoice">;
 
 async function fetchGroupReceivableRows(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -1187,6 +1197,7 @@ async function fetchGroupReceivableRows(
         .from("accounts_receivable")
         .select(
           `id, customer_id, total_amount, pending_balance, currency, due_date,
+           customer:customers(assigned_seller_id),
            sale:sales_orders(status, user_id, invoice_number, sale_number),
            manual_invoice:manual_fiscal_invoices(created_by)`
         )
@@ -1242,9 +1253,7 @@ export async function getGroupReceivablesByOrgSlug(
   );
 
   const visible = rows.filter(
-    (row) =>
-      !isCancelledSale(row.sale) &&
-      canAccessReceivable(row as ReceivableWithRelations, access)
+    (row) => !isCancelledSale(row.sale) && canAccessReceivable(row, access)
   );
   const paymentDates = options.includeLastPayment
     ? await fetchLastReceivablePaymentDates(
@@ -1334,7 +1343,7 @@ export async function getReceivablesByOrgSlug(
     mapReceivableAccount(row, lastPaymentDatesMap, supplierMap, sellersByUserId)
   );
 
-  await enrichReceivablesWithItems(supabase, mapped);
+  await enrichReceivablesWithItems(supabase, mapped, options.requestId);
   await enrichSalesAdvanceLabels(supabase, mapped);
 
   return mapped;
@@ -1476,24 +1485,6 @@ export async function getPayablesByOrgSlug(
   );
 
   return payablesData.map((row) => mapPayableAccount(row, lastPaymentDatesMap));
-}
-
-export async function getCollectionsData(orgSlug: string) {
-  const supabase = await createClient();
-  const accessContext = await resolveCollectionsAccessContext(
-    supabase,
-    orgSlug
-  );
-
-  const [receivables, payables] = await Promise.all([
-    getReceivablesByOrgSlug(orgSlug, {
-      accessContext,
-      onlyDispatchedCustomerSales: true,
-    }),
-    getPayablesByOrgSlug(orgSlug, { accessContext }),
-  ]);
-
-  return { receivables, payables };
 }
 
 type DirectSaleMetricsRow = {
@@ -2142,6 +2133,12 @@ export async function getCustomerCreditBalance(
   }
 
   const supabase = await createClient();
+  const access = await resolveCollectionsAccessContext(supabase, orgSlug);
+  if (
+    !(await canReadCollectionCustomerById(supabase, org.id, customerId, access))
+  ) {
+    return 0;
+  }
 
   let query = supabase
     .from("customer_credits")
@@ -2182,6 +2179,12 @@ export async function getCustomerCreditBreakdown(
   }
 
   const supabase = await createClient();
+  const access = await resolveCollectionsAccessContext(supabase, orgSlug);
+  if (
+    !(await canReadCollectionCustomerById(supabase, org.id, customerId, access))
+  ) {
+    return { total: 0, bySupplier: [] };
+  }
 
   const { data, error } = await supabase
     .from("customer_credits")
@@ -2294,6 +2297,7 @@ type LightReceivableRow = {
     business_name: string | null;
     fantasy_name: string | null;
     city?: string | null;
+    assigned_seller_id?: string | null;
   } | null;
   sale: {
     status: string | null;
@@ -2527,6 +2531,7 @@ export async function getReceivablesMetrics(
       total_amount,
       currency,
       due_date,
+      customer:customers(assigned_seller_id),
       sale:sales_orders(status, user_id, document_type),
       manual_invoice:manual_fiscal_invoices(created_by)
     `
@@ -2542,10 +2547,7 @@ export async function getReceivablesMetrics(
   const visible = ((lightRows ?? []) as unknown as LightReceivableRow[]).filter(
     (r) =>
       !isCancelledSale(r.sale as ReceivableWithRelations["sale"]) &&
-      canAccessReceivable(
-        r as unknown as ReceivableWithRelations,
-        accessContext
-      ) &&
+      canAccessReceivable(r, accessContext) &&
       isDispatchedCustomerSale(r.sale)
   );
 
@@ -2657,57 +2659,149 @@ export async function getCreditOnlyCustomers(
   orgSlug: string,
   receivableCustomerIds: Set<string>
 ): Promise<CustomerCreditEntry[]> {
+  return (await loadCreditOnlyCustomers(orgSlug, receivableCustomerIds))
+    .customers;
+}
+
+export async function loadCreditOnlyCustomers(
+  orgSlug: string,
+  receivableCustomerIds: Set<string>,
+  requestId?: string
+): Promise<{ customers: CustomerCreditEntry[]; incomplete: boolean }> {
   const org = await getOrganizationBySlug(orgSlug);
   if (!org?.id) {
-    return [];
+    return { customers: [], incomplete: false };
   }
 
   const supabase = await createClient();
-
-  const { data: credits, error } = await supabase
-    .from("customer_credits")
-    .select("customer_id, remaining_amount")
-    .eq("organization_id", org.id)
-    .gt("remaining_amount", 0);
-
-  if (error || !credits?.length) {
-    return [];
+  const access = await resolveCollectionsAccessContext(supabase, orgSlug);
+  if (!access.userId) {
+    return { customers: [], incomplete: false };
   }
 
-  const customerIds = [
-    ...new Set(credits.map((c) => c.customer_id).filter(Boolean)),
-  ];
+  const balances = await fetchCreditOnlyBalances(
+    supabase,
+    org.id,
+    receivableCustomerIds,
+    requestId
+  );
+  if (!balances) {
+    return { customers: [], incomplete: true };
+  }
+  return resolveCreditCustomerNames(supabase, balances, {
+    organizationId: org.id,
+    access,
+    requestId,
+  });
+}
 
-  const { data: customers } = await supabase
-    .from("customers")
-    .select("id, fantasy_name, business_name")
-    .in("id", customerIds);
+async function fetchCreditOnlyBalances(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  organizationId: string,
+  receivableCustomerIds: Set<string>,
+  requestId?: string
+) {
+  const balances = new Map<string, number>();
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase
+      .from("customer_credits")
+      .select("customer_id, remaining_amount")
+      .eq("organization_id", organizationId)
+      .gt("remaining_amount", 0)
+      .order("id")
+      .range(offset, offset + pageSize - 1);
+    if (error) {
+      logCollectionsLookup("credit-balances", {
+        requestId,
+        count: balances.size,
+        code: error.code || "transport",
+      });
+      // Do not display partial balances for individual customers.
+      return null;
+    }
+    for (const row of data ?? []) {
+      if (!receivableCustomerIds.has(row.customer_id)) {
+        const amount = truncateMoney(Number(row.remaining_amount ?? 0));
+        balances.set(
+          row.customer_id,
+          truncateMoney((balances.get(row.customer_id) ?? 0) + amount)
+        );
+      }
+    }
+    if ((data?.length ?? 0) < pageSize) {
+      break;
+    }
+  }
 
-  const customerMap = new Map((customers ?? []).map((c) => [c.id, c]));
+  return balances;
+}
 
-  const creditByCustomer = new Map<string, CustomerCreditEntry>();
-  for (const row of credits) {
-    if (!row.customer_id || receivableCustomerIds.has(row.customer_id)) {
+async function resolveCreditCustomerNames(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  balances: Map<string, number>,
+  {
+    organizationId,
+    access,
+    requestId,
+  }: {
+    organizationId: string;
+    access: CollectionsAccessContext;
+    requestId?: string;
+  }
+): Promise<{ customers: CustomerCreditEntry[]; incomplete: boolean }> {
+  const customers: CustomerCreditEntry[] = [];
+  const ids = [...balances.keys()];
+  let unresolved = 0;
+  let failed = false;
+  for (let index = 0; index < ids.length; index += 100) {
+    const batch = ids.slice(index, index + 100);
+    const { data, error } = await supabase
+      .from("customers")
+      .select("id, fantasy_name, business_name, assigned_seller_id")
+      .eq("organization_id", organizationId)
+      .in("id", batch);
+    if (error) {
+      logCollectionsLookup("credit-customer-names", {
+        requestId,
+        count: batch.length,
+        code: error.code || "transport",
+      });
+      failed = true;
       continue;
     }
-    const customer = customerMap.get(row.customer_id);
-    const amount = truncateMoney(Number(row.remaining_amount ?? 0));
-    const existing = creditByCustomer.get(row.customer_id);
-    if (existing) {
-      existing.creditBalance = truncateMoney(existing.creditBalance + amount);
-    } else {
-      creditByCustomer.set(row.customer_id, {
-        customerId: row.customer_id,
-        name: customer?.fantasy_name ?? customer?.business_name ?? "Cliente",
-        fantasyName: customer?.fantasy_name ?? null,
-        creditBalance: amount,
-      });
-    }
+    const rows = data ?? [];
+    unresolved += batch.length - rows.length;
+    const visible = rows.filter((customer) =>
+      canAccessCollectionCustomer(customer, access)
+    );
+    const named = visible.flatMap((customer) => {
+      const fantasyName = customer.fantasy_name?.trim() || null;
+      const name = fantasyName || customer.business_name?.trim();
+      return name
+        ? [
+            {
+              customerId: customer.id,
+              name,
+              fantasyName,
+              creditBalance: balances.get(customer.id) ?? 0,
+            },
+          ]
+        : [];
+    });
+    customers.push(...named);
+    unresolved += visible.length - named.length;
   }
-
-  return Array.from(creditByCustomer.values()).sort((a, b) =>
-    a.name.localeCompare(b.name)
-  );
+  if (unresolved > 0) {
+    logCollectionsLookup("credit-customers-unresolved", {
+      requestId,
+      count: unresolved,
+    });
+  }
+  return {
+    customers: customers.sort((a, b) => a.name.localeCompare(b.name)),
+    incomplete: failed || (access.scope === "all" && unresolved > 0),
+  };
 }
 
 /**
@@ -2817,6 +2911,12 @@ export async function getCustomerCreditsForDisplay(
   }
 
   const supabase = await createClient();
+  const access = await resolveCollectionsAccessContext(supabase, orgSlug);
+  if (
+    !(await canReadCollectionCustomerById(supabase, org.id, customerId, access))
+  ) {
+    return [];
+  }
 
   const { data: credits, error } = await supabase
     .from("customer_credits")

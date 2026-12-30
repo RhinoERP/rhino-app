@@ -1,6 +1,11 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import {
+  COLLECTION_RECEIVABLE_ACCESS_SELECT,
+  resolveCollectionsAccessContext,
+} from "@/modules/collections/service/collections.service";
+import { canAccessCollectionReceivable } from "@/modules/collections/utils/customer-access";
 import { downloadStoredDocument } from "@/modules/documents/server/documents-storage.service";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
@@ -32,15 +37,29 @@ export async function downloadReceiptAction(
     }
 
     const supabase = await createClient();
+    const access = await resolveCollectionsAccessContext(supabase, orgSlug);
 
     const { data: payment } = await supabase
       .from("receivable_payments")
-      .select("receipt_number, receipt_pdf_url")
+      .select(
+        `receipt_number, receipt_pdf_url, account:accounts_receivable(${COLLECTION_RECEIVABLE_ACCESS_SELECT})`
+      )
       .eq("id", paymentId)
       .eq("organization_id", organization.id)
       .single();
 
-    if (payment?.receipt_pdf_url) {
+    if (
+      !payment ||
+      (access.scope === "own" &&
+        !(
+          payment.account &&
+          canAccessCollectionReceivable(payment.account, access)
+        ))
+    ) {
+      return { success: false, error: "Pago no encontrado" };
+    }
+
+    if (payment.receipt_pdf_url) {
       const buffer = await downloadStoredDocument(
         payment.receipt_pdf_url,
         supabase
@@ -58,7 +77,7 @@ export async function downloadReceiptAction(
     }
 
     const receiptNumber =
-      payment?.receipt_number ?? (await claimReceiptNumber(organization.id));
+      payment.receipt_number ?? (await claimReceiptNumber(organization.id));
     const pdfDoc = await renderReceiptPdfDocument({
       orgId: organization.id,
       paymentId,

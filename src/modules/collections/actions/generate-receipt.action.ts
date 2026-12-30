@@ -2,6 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import {
+  COLLECTION_RECEIVABLE_ACCESS_SELECT,
+  resolveCollectionsAccessContext,
+} from "@/modules/collections/service/collections.service";
+import { canAccessCollectionReceivable } from "@/modules/collections/utils/customer-access";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 import { uploadPaymentDocument } from "@/modules/sales/server/documents-storage.service";
@@ -39,18 +44,32 @@ export async function generateReceiptAction(
     }
 
     const supabase = await createClient();
+    const access = await resolveCollectionsAccessContext(supabase, orgSlug);
 
     const { data: existing } = await supabase
       .from("receivable_payments")
-      .select("receipt_number, receipt_pdf_url")
+      .select(
+        `receipt_number, account:accounts_receivable(${COLLECTION_RECEIVABLE_ACCESS_SELECT})`
+      )
       .eq("id", paymentId)
       .eq("organization_id", organization.id)
       .single();
 
+    if (
+      !existing ||
+      (access.scope === "own" &&
+        !(
+          existing.account &&
+          canAccessCollectionReceivable(existing.account, access)
+        ))
+    ) {
+      return { success: false, error: "Pago no encontrado" };
+    }
+
     // Reuse the existing receipt number when regenerating (e.g. after the
     // payment amount was edited) so the document keeps its identity.
     const receiptNumber =
-      existing?.receipt_number ?? (await claimReceiptNumber(organization.id));
+      existing.receipt_number ?? (await claimReceiptNumber(organization.id));
 
     const pdfDoc = await renderReceiptPdfDocument({
       orgId: organization.id,
