@@ -1,4 +1,3 @@
-import { headers } from "next/headers";
 import { CollectionsTabs } from "@/components/collections/collections-tabs";
 import {
   parseDateRangeFilter,
@@ -160,11 +159,8 @@ export default async function CollectionsPage({
     };
     fullPayables = paginated.data;
   } else if (currentTab === "current-customers") {
-    const requestId =
-      (await headers()).get("x-vercel-id") ?? crypto.randomUUID();
     fullReceivables = await getReceivablesByOrgSlug(orgSlug, {
       onlyDispatchedCustomerSales: true,
-      requestId,
     });
     const receivableCustomerIds = new Set(
       fullReceivables
@@ -174,8 +170,7 @@ export default async function CollectionsPage({
     );
     creditSummary = await loadCreditOnlyCustomers(
       orgSlug,
-      receivableCustomerIds,
-      requestId
+      receivableCustomerIds
     );
   } else if (currentTab === "current-suppliers") {
     fullPayables = await getPayablesByOrgSlug(orgSlug);

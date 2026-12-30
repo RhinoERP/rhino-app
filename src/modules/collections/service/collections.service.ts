@@ -119,15 +119,7 @@ type ReceivableWithRelations = ReceivableRow & {
 
 type CollectionsQueryOptions = {
   accessContext?: CollectionsAccessContext;
-  requestId?: string;
 };
-
-function logCollectionsLookup(
-  stage: string,
-  details: { requestId?: string; count: number; code?: string }
-) {
-  console.warn("[collections:lookup]", { stage, ...details });
-}
 
 type ProductWithSupplierRaw = {
   id?: string | null;
@@ -912,8 +904,7 @@ function applyItemEnrichment(
 
 async function enrichReceivablesWithItems(
   supabase: Awaited<ReturnType<typeof createClient>>,
-  receivables: ReceivableAccount[],
-  requestId?: string
+  receivables: ReceivableAccount[]
 ): Promise<void> {
   const salesOrderIds = [
     ...new Set(receivables.map((r) => r.sales_order_id).filter(Boolean)),
@@ -961,11 +952,6 @@ async function enrichReceivablesWithItems(
   const itemsData = results.flatMap((r) => r.data ?? []);
   const firstError = results.find((r) => r.error);
   if (firstError?.error) {
-    logCollectionsLookup("sale-items", {
-      requestId,
-      count: salesOrderIds.length,
-      code: firstError.error.code || "transport",
-    });
     throw new Error(
       `Error obteniendo items de ventas: ${firstError.error.message}`
     );
@@ -1343,7 +1329,7 @@ export async function getReceivablesByOrgSlug(
     mapReceivableAccount(row, lastPaymentDatesMap, supplierMap, sellersByUserId)
   );
 
-  await enrichReceivablesWithItems(supabase, mapped, options.requestId);
+  await enrichReceivablesWithItems(supabase, mapped);
   await enrichSalesAdvanceLabels(supabase, mapped);
 
   return mapped;
@@ -2665,8 +2651,7 @@ export async function getCreditOnlyCustomers(
 
 export async function loadCreditOnlyCustomers(
   orgSlug: string,
-  receivableCustomerIds: Set<string>,
-  requestId?: string
+  receivableCustomerIds: Set<string>
 ): Promise<{ customers: CustomerCreditEntry[]; incomplete: boolean }> {
   const org = await getOrganizationBySlug(orgSlug);
   if (!org?.id) {
@@ -2682,8 +2667,7 @@ export async function loadCreditOnlyCustomers(
   const balances = await fetchCreditOnlyBalances(
     supabase,
     org.id,
-    receivableCustomerIds,
-    requestId
+    receivableCustomerIds
   );
   if (!balances) {
     return { customers: [], incomplete: true };
@@ -2691,15 +2675,13 @@ export async function loadCreditOnlyCustomers(
   return resolveCreditCustomerNames(supabase, balances, {
     organizationId: org.id,
     access,
-    requestId,
   });
 }
 
 async function fetchCreditOnlyBalances(
   supabase: Awaited<ReturnType<typeof createClient>>,
   organizationId: string,
-  receivableCustomerIds: Set<string>,
-  requestId?: string
+  receivableCustomerIds: Set<string>
 ) {
   const balances = new Map<string, number>();
   const pageSize = 500;
@@ -2712,11 +2694,6 @@ async function fetchCreditOnlyBalances(
       .order("id")
       .range(offset, offset + pageSize - 1);
     if (error) {
-      logCollectionsLookup("credit-balances", {
-        requestId,
-        count: balances.size,
-        code: error.code || "transport",
-      });
       // Do not display partial balances for individual customers.
       return null;
     }
@@ -2743,11 +2720,9 @@ async function resolveCreditCustomerNames(
   {
     organizationId,
     access,
-    requestId,
   }: {
     organizationId: string;
     access: CollectionsAccessContext;
-    requestId?: string;
   }
 ): Promise<{ customers: CustomerCreditEntry[]; incomplete: boolean }> {
   const customers: CustomerCreditEntry[] = [];
@@ -2762,11 +2737,6 @@ async function resolveCreditCustomerNames(
       .eq("organization_id", organizationId)
       .in("id", batch);
     if (error) {
-      logCollectionsLookup("credit-customer-names", {
-        requestId,
-        count: batch.length,
-        code: error.code || "transport",
-      });
       failed = true;
       continue;
     }
@@ -2791,12 +2761,6 @@ async function resolveCreditCustomerNames(
     });
     customers.push(...named);
     unresolved += visible.length - named.length;
-  }
-  if (unresolved > 0) {
-    logCollectionsLookup("credit-customers-unresolved", {
-      requestId,
-      count: unresolved,
-    });
   }
   return {
     customers: customers.sort((a, b) => a.name.localeCompare(b.name)),
