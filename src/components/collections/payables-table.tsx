@@ -9,7 +9,6 @@ import {
   ShoppingBagIcon,
   XIcon,
 } from "@phosphor-icons/react";
-import { parseAsString, useQueryState } from "nuqs";
 import {
   type ReactNode,
   useMemo,
@@ -35,6 +34,7 @@ import { useDataTable } from "@/hooks/use-data-table";
 import type { PayableAccount } from "@/modules/collections/types";
 import { createPayableColumns } from "./collection-columns";
 import { CollectionsExportButton } from "./collections-export-button";
+import { useCollectionFilters } from "./use-collection-filters";
 
 const STATUS_CONFIG: Record<
   string,
@@ -62,11 +62,19 @@ const STATUS_CONFIG: Record<
   },
 };
 
+const STATUS_ENTRIES = Object.entries(STATUS_CONFIG);
+const OVERDUE_STATUS_ENTRIES = STATUS_ENTRIES.filter(([key]) => key !== "PAID");
+
+function selectedStatus(status: string, overdueOnly: boolean) {
+  return overdueOnly && status === "PAID" ? "ALL" : status || "ALL";
+}
+
 type PayablesTableProps = {
   initialData: PayableAccount[];
   orgSlug: string;
   orgId?: string;
   pageCount: number;
+  overdueOnly?: boolean;
 };
 
 export function PayablesTable({
@@ -74,32 +82,26 @@ export function PayablesTable({
   orgSlug,
   orgId,
   pageCount,
+  overdueOnly = false,
 }: PayablesTableProps) {
   const [bulkPaymentDialogOpen, setBulkPaymentDialogOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
-  const [search, setSearch] = useQueryState(
-    "search",
-    parseAsString.withOptions({ shallow: false }).withDefault("")
-  );
+  const { isSearching, search, setSearch, status, setStatus, clearFilters } =
+    useCollectionFilters();
 
-  const [status, setStatus] = useQueryState(
-    "status",
-    parseAsString.withOptions({ shallow: false }).withDefault("")
-  );
-
-  const currentStatus = status || "ALL";
+  const currentStatus = selectedStatus(status, overdueOnly);
   const hasActiveFilters = search || status;
 
   const handleStatusChange = (value: string) => {
     startTransition(() => {
-      setStatus(value === "ALL" ? null : value);
+      setStatus(value);
     });
   };
 
   const handleClearFilters = () => {
-    setSearch(null);
-    setStatus(null);
+    clearFilters();
+    table.resetColumnFilters();
   };
 
   const everHadData = useRef(false);
@@ -150,9 +152,15 @@ export function PayablesTable({
             <EmptyMedia variant="icon">
               <BankIcon className="size-6" weight="duotone" />
             </EmptyMedia>
-            <EmptyTitle>Sin cuentas por pagar</EmptyTitle>
+            <EmptyTitle>
+              {overdueOnly
+                ? "Sin cuentas vencidas por pagar"
+                : "Sin cuentas por pagar"}
+            </EmptyTitle>
             <EmptyDescription>
-              Aún no registras deudas con proveedores en esta organización.
+              {overdueOnly
+                ? "No hay deudas con proveedores vencidas con saldo pendiente."
+                : "Aún no registras deudas con proveedores en esta organización."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -168,16 +176,18 @@ export function PayablesTable({
         value={currentStatus}
       >
         <TabsList className="h-auto w-full max-w-full flex-wrap justify-start gap-1 sm:w-fit">
-          {Object.entries(STATUS_CONFIG).map(([key, config]) => (
-            <TabsTrigger
-              className="h-9 flex-none cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
-              key={key}
-              value={key}
-            >
-              <span className={config.color}>{config.icon}</span>
-              <span className="ml-1.5">{config.label}</span>
-            </TabsTrigger>
-          ))}
+          {(overdueOnly ? OVERDUE_STATUS_ENTRIES : STATUS_ENTRIES).map(
+            ([key, config]) => (
+              <TabsTrigger
+                className="h-9 flex-none cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
+                key={key}
+                value={key}
+              >
+                <span className={config.color}>{config.icon}</span>
+                <span className="ml-1.5">{config.label}</span>
+              </TabsTrigger>
+            )
+          )}
         </TabsList>
       </Tabs>
 
@@ -186,6 +196,7 @@ export function PayablesTable({
       ) : (
         <DataTable
           className="min-w-0 [&_[data-slot=table]]:min-w-[1100px]"
+          loading={isSearching}
           table={table}
         >
           <DataTableToolbar
@@ -197,7 +208,7 @@ export function PayablesTable({
                   <Input
                     className="h-8 w-full pl-8 sm:w-48 lg:w-72"
                     onChange={(event) => {
-                      setSearch(event.target.value || null);
+                      setSearch(event.target.value);
                     }}
                     placeholder="Buscar proveedor..."
                     value={search}
@@ -219,11 +230,14 @@ export function PayablesTable({
             }
             table={table}
           >
-            <Button onClick={() => setBulkPaymentDialogOpen(true)}>
-              Pago Masivo
-            </Button>
+            {!overdueOnly && (
+              <Button onClick={() => setBulkPaymentDialogOpen(true)}>
+                Pago Masivo
+              </Button>
+            )}
             <CollectionsExportButton
               orgSlug={orgSlug}
+              overdueOnly={overdueOnly}
               table={table}
               variant="payable"
             />
@@ -231,13 +245,18 @@ export function PayablesTable({
         </DataTable>
       )}
 
-      <BulkSupplierPaymentDialog
-        onOpenChange={setBulkPaymentDialogOpen}
-        open={bulkPaymentDialogOpen}
-        orgId={orgId}
-        orgSlug={orgSlug}
-        suppliers={supplierOptions.map((s) => ({ id: s.value, name: s.label }))}
-      />
+      {!overdueOnly && (
+        <BulkSupplierPaymentDialog
+          onOpenChange={setBulkPaymentDialogOpen}
+          open={bulkPaymentDialogOpen}
+          orgId={orgId}
+          orgSlug={orgSlug}
+          suppliers={supplierOptions.map((s) => ({
+            id: s.value,
+            name: s.label,
+          }))}
+        />
+      )}
     </div>
   );
 }

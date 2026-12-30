@@ -51,8 +51,10 @@ import { cancelSaleAction } from "@/modules/sales/actions/cancel-sale.action";
 import { deliverSaleAction } from "@/modules/sales/actions/deliver-sale.action";
 import { dispatchSaleAction } from "@/modules/sales/actions/dispatch-sale.action";
 import { useDeletePreSale } from "@/modules/sales/hooks/use-delete-pre-sale";
+import { useSaleDetailPdf } from "@/modules/sales/hooks/use-sale-detail-pdf";
 import { salesQueryKey } from "@/modules/sales/queries/query-keys";
 import type { SalesOrderWithCustomer } from "@/modules/sales/service/sales.service";
+import { canDownloadSaleDetailPdf } from "@/modules/sales/utils/sale-detail-pdf";
 
 type SaleActionsCellProps = {
   sale: SalesOrderWithCustomer;
@@ -104,6 +106,8 @@ type SaleActionsMenuContentProps = {
   canDeliverSale: boolean;
   canDispatchSale: boolean;
   canReturnProducts: boolean;
+  downloadDetailPdf?: () => void;
+  isDownloadingDetailPdf: boolean;
   onOpenCancelDialog: () => void;
   onOpenDeleteDialog: () => void;
   onOpenDeliverDialog: () => void;
@@ -118,6 +122,8 @@ function SaleActionsMenuContent({
   canDeliverSale,
   canDispatchSale,
   canReturnProducts,
+  downloadDetailPdf,
+  isDownloadingDetailPdf,
   onOpenCancelDialog,
   onOpenDeleteDialog,
   onOpenDeliverDialog,
@@ -136,6 +142,14 @@ function SaleActionsMenuContent({
           Ver detalles
         </Link>
       </DropdownMenuItem>
+      {downloadDetailPdf ? (
+        <DropdownMenuItem
+          disabled={isDownloadingDetailPdf}
+          onSelect={downloadDetailPdf}
+        >
+          {isDownloadingDetailPdf ? "Descargando..." : "Descargar detalle PDF"}
+        </DropdownMenuItem>
+      ) : null}
 
       {canDispatchSale ? (
         <SaleMenuAction label="Despachar" onSelect={onOpenDispatchDialog} />
@@ -176,6 +190,7 @@ function SaleActionsMenuContent({
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: action menu combines status transitions with permission-aware UI states
 export function SaleActionsCell({ sale, orgSlug }: SaleActionsCellProps) {
+  const { download, isDownloading } = useSaleDetailPdf(orgSlug, sale.id);
   const router = useRouter();
   const queryClient = useQueryClient();
   const deletePreSaleMutation = useDeletePreSale(orgSlug);
@@ -389,6 +404,10 @@ export function SaleActionsCell({ sale, orgSlug }: SaleActionsCellProps) {
               canDeliverSale={canManageSale && canDeliverSale}
               canDispatchSale={canManageSale && canDispatchSale}
               canReturnProducts={canReturnProducts}
+              downloadDetailPdf={
+                canDownloadSaleDetailPdf(sale) ? download : undefined
+              }
+              isDownloadingDetailPdf={isDownloading}
               onOpenCancelDialog={openCancelDialog}
               onOpenDeleteDialog={openDeleteDialog}
               onOpenDeliverDialog={openDeliverDialog}

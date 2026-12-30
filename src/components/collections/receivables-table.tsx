@@ -37,6 +37,7 @@ import { createReceivableColumns } from "./collection-columns";
 import { CollectionsExportButton } from "./collections-export-button";
 import { DownloadPaymentsReportButton } from "./download-payments-report-button";
 import { RegisterPaymentDialog } from "./register-payment-dialog";
+import { useCollectionFilters } from "./use-collection-filters";
 
 type Option = { value: string; label: string };
 
@@ -109,12 +110,20 @@ const STATUS_CONFIG: Record<
   },
 };
 
+const STATUS_ENTRIES = Object.entries(STATUS_CONFIG);
+const OVERDUE_STATUS_ENTRIES = STATUS_ENTRIES.filter(([key]) => key !== "PAID");
+
+function selectedStatus(status: string, overdueOnly: boolean) {
+  return overdueOnly && status === "PAID" ? "ALL" : status || "ALL";
+}
+
 type ReceivablesTableProps = {
   initialData: ReceivableAccount[];
   orgSlug: string;
   pageCount: number;
   paymentAccountId?: string;
   supplierOptions: Option[];
+  overdueOnly?: boolean;
 };
 
 export function ReceivablesTable({
@@ -123,19 +132,13 @@ export function ReceivablesTable({
   pageCount,
   paymentAccountId,
   supplierOptions,
+  overdueOnly = false,
 }: ReceivablesTableProps) {
   const [bulkPaymentOpen, setBulkPaymentOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
-  const [search, setSearch] = useQueryState(
-    "search",
-    parseAsString.withOptions({ shallow: false }).withDefault("")
-  );
-
-  const [status, setStatus] = useQueryState(
-    "status",
-    parseAsString.withOptions({ shallow: false }).withDefault("")
-  );
+  const { isSearching, search, setSearch, status, setStatus, clearFilters } =
+    useCollectionFilters();
   const [supplier] = useQueryState(
     "supplier",
     parseAsString.withOptions({ shallow: false }).withDefault("")
@@ -148,12 +151,12 @@ export function ReceivablesTable({
     (account) => account.id === (paymentAccountId ?? directPaymentAccountId)
   );
 
-  const currentStatus = status || "ALL";
+  const currentStatus = selectedStatus(status, overdueOnly);
   const hasActiveFilters = search || status || supplier;
 
   const handleStatusChange = (value: string) => {
     startTransition(() => {
-      setStatus(value === "ALL" ? null : value);
+      setStatus(value);
     });
   };
 
@@ -209,8 +212,7 @@ export function ReceivablesTable({
   });
 
   const handleClearFilters = () => {
-    setSearch(null);
-    setStatus(null);
+    clearFilters();
     table.resetColumnFilters();
   };
 
@@ -224,9 +226,15 @@ export function ReceivablesTable({
             <EmptyMedia variant="icon">
               <HandCoinsIcon className="size-6" weight="duotone" />
             </EmptyMedia>
-            <EmptyTitle>Sin cuentas por cobrar</EmptyTitle>
+            <EmptyTitle>
+              {overdueOnly
+                ? "Sin cuentas vencidas por cobrar"
+                : "Sin cuentas por cobrar"}
+            </EmptyTitle>
             <EmptyDescription>
-              Aún no registras deudas de clientes en esta organización.
+              {overdueOnly
+                ? "No hay deudas de clientes vencidas con saldo pendiente."
+                : "Aún no registras deudas de clientes en esta organización."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -242,16 +250,18 @@ export function ReceivablesTable({
         value={currentStatus}
       >
         <TabsList className="h-auto w-full max-w-full flex-wrap justify-start gap-1 sm:w-fit">
-          {Object.entries(STATUS_CONFIG).map(([key, config]) => (
-            <TabsTrigger
-              className="h-9 flex-none cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
-              key={key}
-              value={key}
-            >
-              <span className={config.color}>{config.icon}</span>
-              <span className="ml-1.5">{config.label}</span>
-            </TabsTrigger>
-          ))}
+          {(overdueOnly ? OVERDUE_STATUS_ENTRIES : STATUS_ENTRIES).map(
+            ([key, config]) => (
+              <TabsTrigger
+                className="h-9 flex-none cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
+                key={key}
+                value={key}
+              >
+                <span className={config.color}>{config.icon}</span>
+                <span className="ml-1.5">{config.label}</span>
+              </TabsTrigger>
+            )
+          )}
         </TabsList>
       </Tabs>
 
@@ -259,7 +269,8 @@ export function ReceivablesTable({
         <DataTableSkeleton columnCount={7} filterCount={1} rowCount={8} />
       ) : (
         <DataTable
-          className="min-w-0 [&_[data-slot=table]]:min-w-[1500px]"
+          className="min-w-0 max-w-full overflow-x-hidden [&_[data-slot=frame]]:min-w-0 [&_[data-slot=table-container]]:max-w-full [&_[data-slot=table]]:min-w-full"
+          loading={isSearching}
           table={table}
         >
           <DataTableToolbar
@@ -271,7 +282,7 @@ export function ReceivablesTable({
                   <Input
                     className="h-8 w-full pl-8 sm:w-48 lg:w-72"
                     onChange={(event) => {
-                      setSearch(event.target.value || null);
+                      setSearch(event.target.value);
                     }}
                     placeholder="Buscar cliente..."
                     value={search}
@@ -293,11 +304,14 @@ export function ReceivablesTable({
             }
             table={table}
           >
-            <Button onClick={() => setBulkPaymentOpen(true)}>
-              Pago Masivo
-            </Button>
+            {!overdueOnly && (
+              <Button onClick={() => setBulkPaymentOpen(true)}>
+                Pago Masivo
+              </Button>
+            )}
             <CollectionsExportButton
               orgSlug={orgSlug}
+              overdueOnly={overdueOnly}
               table={table}
               variant="receivable"
             />
@@ -309,11 +323,13 @@ export function ReceivablesTable({
         </DataTable>
       )}
 
-      <BulkPaymentDialog
-        onOpenChange={setBulkPaymentOpen}
-        open={bulkPaymentOpen}
-        orgSlug={orgSlug}
-      />
+      {!overdueOnly && (
+        <BulkPaymentDialog
+          onOpenChange={setBulkPaymentOpen}
+          open={bulkPaymentOpen}
+          orgSlug={orgSlug}
+        />
+      )}
       {directPaymentAccount ? (
         <RegisterPaymentDialog
           accountId={directPaymentAccount.id}

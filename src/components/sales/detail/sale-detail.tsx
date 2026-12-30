@@ -118,6 +118,7 @@ import {
   downloadGeneratedPdf,
   useRemittanceGenerator,
 } from "@/modules/sales/hooks/use-remittance-generator";
+import { useSaleDetailPdf } from "@/modules/sales/hooks/use-sale-detail-pdf";
 import { useSaleDispatchProgress } from "@/modules/sales/hooks/use-sale-dispatch-progress";
 import { useUpdateSaleMutation } from "@/modules/sales/hooks/use-update-sale-mutation";
 import {
@@ -139,6 +140,7 @@ import {
   computeDueDate,
   toDateOnlyString,
 } from "@/modules/sales/utils/date";
+import { canDownloadSaleDetailPdf } from "@/modules/sales/utils/sale-detail-pdf";
 import { canCreatePreventaAdvance } from "@/modules/sales-advances/preventa-advance";
 import {
   buildItemizedTaxPlan,
@@ -897,6 +899,8 @@ export function SaleDetail({
   canReadAllCollections = false,
 }: SaleDetailProps) {
   const router = useRouter();
+  const { download: downloadDetailPdf, isDownloading: isDownloadingDetailPdf } =
+    useSaleDetailPdf(orgSlug, sale.id);
   const [nextStep, setNextStep] = useState<"dispatch" | "deliver" | null>(null);
   const [accountingPayload, setAccountingPayload] =
     useState<EventoFacturaVenta | null>(null);
@@ -2498,6 +2502,24 @@ export function SaleDetail({
         ) : null}
 
         <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+          {canDownloadSaleDetailPdf(sale) && !isEditingDetails ? (
+            <Button
+              disabled={isDownloadingDetailPdf}
+              onClick={downloadDetailPdf}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {isDownloadingDetailPdf ? (
+                <Spinner className="mr-2 size-4" />
+              ) : (
+                <FileText className="mr-2 size-4" />
+              )}
+              {isDownloadingDetailPdf
+                ? "Descargando..."
+                : "Descargar detalle PDF"}
+            </Button>
+          ) : null}
           {!relatedOrder && isDraftSale ? (
             <RemittancePreviewModal
               isGenerating={isGeneratingRemittancePdf}

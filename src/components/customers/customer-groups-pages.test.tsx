@@ -21,7 +21,19 @@ const shared = {
       business_name: "Local A",
     },
   ],
-  customers: [{ id: "customer-2", name: "Local B" }],
+  customers: [
+    {
+      id: "customer-2",
+      name: "Local B",
+      fantasyName: null,
+      clientNumber: null,
+      cuit: null,
+      sellerId: null,
+      city: "Rosario",
+      province: "Santa Fe",
+      isActive: true,
+    },
+  ],
   accounts: [
     {
       id: "account-1",

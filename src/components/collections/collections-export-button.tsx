@@ -36,6 +36,7 @@ type CollectionsExportButtonProps<TData extends CollectionRow> = {
   table: Table<TData>;
   variant: "receivable" | "payable";
   orgSlug: string;
+  overdueOnly?: boolean;
 };
 
 type ExportFormat = "csv" | "xlsx";
@@ -352,11 +353,15 @@ export function buildCollectionsExport(
   return { allColumns, ...buildHeadersAndRows(allColumns, rows) };
 }
 
-async function getAllRows(orgSlug: string, variant: "receivable" | "payable") {
+async function getAllRows(
+  orgSlug: string,
+  variant: "receivable" | "payable",
+  overdueOnly: boolean
+) {
   const result =
     variant === "receivable"
-      ? await getReceivablesExportAction(orgSlug)
-      : await getPayablesExportAction(orgSlug);
+      ? await getReceivablesExportAction(orgSlug, overdueOnly)
+      : await getPayablesExportAction(orgSlug, overdueOnly);
 
   if (!result.success) {
     throw new Error(result.error ?? "Error al exportar");
@@ -369,6 +374,7 @@ export function CollectionsExportButton<TData extends CollectionRow>({
   table,
   variant,
   orgSlug,
+  overdueOnly = false,
 }: CollectionsExportButtonProps<TData>) {
   const [exporting, setExporting] = useState(false);
 
@@ -381,7 +387,7 @@ export function CollectionsExportButton<TData extends CollectionRow>({
       const rows =
         mode === "visible"
           ? table.getSortedRowModel().rows.map((r) => r.original)
-          : await getAllRows(orgSlug, variant);
+          : await getAllRows(orgSlug, variant, overdueOnly);
       const result = buildCollectionsExport(
         getVisibleExportColumns(table),
         rows,

@@ -53,22 +53,19 @@ function StatusBadge({ status }: StatusBadgeProps) {
 }
 
 function formatReceivableDocument(account: ReceivableAccount): string {
-  if (account.collection_label) {
-    return account.collection_label;
-  }
-  const invoiceNumber = account.sale?.invoice_number?.toString();
+  const invoiceNumber = account.sale?.invoice_number?.trim();
 
-  if (invoiceNumber !== null && invoiceNumber !== undefined) {
+  if (invoiceNumber) {
     return `N° de factura ${invoiceNumber}`;
   }
 
-  const remittance = account.sale?.remittance_number;
+  const remittance = account.sale?.remittance_number?.trim();
 
-  if (remittance !== null && remittance !== undefined) {
+  if (remittance && remittance !== "Factura manual") {
     return `N° de remito ${remittance}`;
   }
 
-  return `N° de orden ${account.sales_order_id.slice(0, 8)}`;
+  return "—";
 }
 
 function parseDateValue(value: string | null | undefined): number | null {

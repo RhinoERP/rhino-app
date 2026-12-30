@@ -178,22 +178,13 @@ function GroupBalance({
 }
 
 function buildItemFromAccount(account: ReceivableAccount) {
-  const saleNumber = account.sale?.sale_number;
-  const invoice = account.sale?.invoice_number;
-  // Advance invoices have their own fiscal sales_order and number. Keep that
-  // document auditable, but describe it from the operational sale it advances.
-  let label =
-    account.collection_label ?? `Venta ${account.sales_order_id.slice(0, 6)}`;
-
-  if (account.collection_label) {
-    label = account.collection_label;
-  } else if (saleNumber !== null && saleNumber !== undefined) {
-    label =
-      account.sale?.document_type === "ADVANCE"
-        ? `Anticipo de venta N° ${saleNumber}`
-        : `Venta N° ${saleNumber}`;
-  } else if (invoice) {
-    label = `Venta ${invoice}`;
+  const invoice = account.sale?.invoice_number?.trim();
+  const remittance = account.sale?.remittance_number?.trim();
+  let label = "—";
+  if (invoice) {
+    label = `N° de factura ${invoice}`;
+  } else if (remittance && remittance !== "Factura manual") {
+    label = `N° de remito ${remittance}`;
   }
 
   return {
@@ -1037,7 +1028,7 @@ function GroupList({
     return result;
   }, [groups, query, type, selectedSeller, selectedSupplier]);
   const detailTableWidth =
-    type === "receivable" ? "min-w-[1100px]" : "min-w-[780px]";
+    type === "receivable" ? "min-w-full" : "min-w-[780px]";
 
   return (
     <section className="min-w-0 space-y-3">

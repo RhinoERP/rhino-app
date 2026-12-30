@@ -16,6 +16,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
+import { CustomerGroupCustomerPicker } from "@/components/customers/customer-group-customer-picker";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -45,6 +46,7 @@ import type {
   CustomerGroup,
   GroupMember,
 } from "@/modules/customers/service/customer-groups.service";
+import type { GroupPickerCustomer } from "@/modules/customers/utils/customer-group-customer-filters";
 import {
   type GroupAccount,
   getAccountStatus,
@@ -56,7 +58,7 @@ type Props = {
   orgSlug: string;
   group: CustomerGroup;
   members: GroupMember[];
-  customers: { id: string; name: string }[];
+  customers: GroupPickerCustomer[];
   accounts: GroupAccount[];
   canManage: boolean;
   canReadCollections: boolean;
@@ -588,11 +590,7 @@ export function CustomerGroupDetail({
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState(group.name);
   const [addOpen, setAddOpen] = useState(false);
-  const [memberSearch, setMemberSearch] = useState("");
   const today = todayInArgentina();
-  const visibleCustomers = customers.filter((customer) =>
-    customer.name.toLocaleLowerCase().includes(memberSearch.toLocaleLowerCase())
-  );
 
   function run(change: Change, onSuccess?: () => void, redirectToList = false) {
     startTransition(async () => {
@@ -747,7 +745,7 @@ export function CustomerGroupDetail({
                   Agregar integrante
                 </Button>
               </DialogTrigger>
-              <DialogContent>
+              <DialogContent className="sm:max-w-lg">
                 <DialogHeader>
                   <DialogTitle>Agregar integrante</DialogTitle>
                   <DialogDescription>
@@ -755,48 +753,17 @@ export function CustomerGroupDetail({
                     grupo.
                   </DialogDescription>
                 </DialogHeader>
-                <Input
-                  aria-label="Buscar cliente"
-                  onChange={(event) => setMemberSearch(event.target.value)}
-                  placeholder="Buscar cliente..."
-                  value={memberSearch}
+                <CustomerGroupCustomerPicker
+                  customers={customers}
+                  mode="add"
+                  onAdd={(customerId) =>
+                    run({ type: "add", groupId: group.id, customerId }, () =>
+                      setAddOpen(false)
+                    )
+                  }
+                  orgSlug={orgSlug}
+                  pending={pending}
                 />
-                <div className="max-h-64 space-y-1 overflow-y-auto">
-                  {visibleCustomers.map((customer) => (
-                    <div
-                      className="flex items-center justify-between gap-3 rounded-md border p-3"
-                      key={customer.id}
-                    >
-                      <span className="min-w-0 truncate text-sm">
-                        {customer.name}
-                      </span>
-                      <Button
-                        disabled={pending}
-                        onClick={() =>
-                          run(
-                            {
-                              type: "add",
-                              groupId: group.id,
-                              customerId: customer.id,
-                            },
-                            () => {
-                              setAddOpen(false);
-                              setMemberSearch("");
-                            }
-                          )
-                        }
-                        size="sm"
-                      >
-                        Agregar
-                      </Button>
-                    </div>
-                  ))}
-                  {!visibleCustomers.length && (
-                    <p className="p-3 text-muted-foreground text-sm">
-                      No hay clientes disponibles con esa búsqueda.
-                    </p>
-                  )}
-                </div>
               </DialogContent>
             </Dialog>
           )}

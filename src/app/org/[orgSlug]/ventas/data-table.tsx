@@ -11,7 +11,7 @@ import {
   XCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
-import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
+import type { ColumnDef } from "@tanstack/react-table";
 import Link from "next/link";
 import { parseAsString, useQueryState } from "nuqs";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -274,7 +274,6 @@ export function SalesDataTable({
   isProductionEnabled = false,
 }: SalesDataTableProps) {
   const isMobile = useIsMobile();
-  const [_rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [selectionMode, setSelectionMode] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -583,7 +582,7 @@ export function SalesDataTable({
               <Button
                 onClick={() => {
                   if (selectionMode) {
-                    setRowSelection({});
+                    table.resetRowSelection(true);
                   }
                   setSelectionMode((v) => !v);
                 }}
@@ -604,7 +603,7 @@ export function SalesDataTable({
                 "confirm" | "dispatch" | "deliver" | "invoice" | "cancel"
               >
             }
-            onClearSelection={() => setRowSelection({})}
+            onClearSelection={() => table.resetRowSelection(true)}
             orgSlug={orgSlug}
             selectedSales={selectedSales}
           />

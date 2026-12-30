@@ -5,6 +5,10 @@ import {
 import { truncateMoney } from "@/lib/decimal";
 import { createClient } from "@/lib/supabase/server";
 import type { AnyEvento } from "@/modules/accounting/types";
+import {
+  isDispatchedCustomerSale,
+  isOverdueAccount,
+} from "@/modules/collections/utils/account-visibility";
 import { isCheckPaymentMethod } from "@/modules/collections/utils/check-payment-method";
 import { generateCommissions } from "@/modules/commissions/service/commissions-generation.service";
 import type { GroupAccount } from "@/modules/customers/utils/customer-group-finances";
@@ -1268,7 +1272,9 @@ export async function getGroupReceivablesByOrgSlug(
 
 export async function getReceivablesByOrgSlug(
   orgSlug: string,
-  options: CollectionsQueryOptions = {}
+  options: CollectionsQueryOptions & {
+    onlyDispatchedCustomerSales?: boolean;
+  } = {}
 ): Promise<ReceivableAccount[]> {
   const org = await getOrganizationBySlug(orgSlug);
 
@@ -1302,7 +1308,12 @@ export async function getReceivablesByOrgSlug(
     data as unknown as ReceivableWithRelations[]
   ).filter(
     (row) =>
-      !isCancelledSale(row.sale) && canAccessReceivable(row, accessContext)
+      !isCancelledSale(row.sale) &&
+      canAccessReceivable(row, accessContext) &&
+      (!options.onlyDispatchedCustomerSales ||
+        isDispatchedCustomerSale(
+          Array.isArray(row.sale) ? row.sale[0] : row.sale
+        ))
   );
 
   const [supplierMap, sellersByUserId] = await Promise.all([
@@ -1475,7 +1486,10 @@ export async function getCollectionsData(orgSlug: string) {
   );
 
   const [receivables, payables] = await Promise.all([
-    getReceivablesByOrgSlug(orgSlug, { accessContext }),
+    getReceivablesByOrgSlug(orgSlug, {
+      accessContext,
+      onlyDispatchedCustomerSales: true,
+    }),
     getPayablesByOrgSlug(orgSlug, { accessContext }),
   ]);
 
@@ -2283,6 +2297,7 @@ type LightReceivableRow = {
   } | null;
   sale: {
     status: string | null;
+    document_type?: string | null;
     user_id: string | null;
     invoice_number: string | null;
     remittance_number: string | null;
@@ -2292,243 +2307,6 @@ type LightReceivableRow = {
     created_by: string | null;
   } | null;
 };
-
-type LightPayableRow = {
-  id: string;
-  pending_balance: number;
-  total_amount: number;
-  due_date: string;
-  created_at: string | null;
-  supplier: { id?: string | null; name: string | null } | null;
-};
-
-function sortReceivables(
-  rows: LightReceivableRow[],
-  sort: { id: string; desc: boolean }[],
-  sellersByUserId?: Map<string, SellerInfo>,
-  lastPaymentDatesMap?: Map<string, string | null>
-): void {
-  for (const s of sort) {
-    if (!sortWithFn(rows, s)) {
-      sortReceivableCustom(rows, s, sellersByUserId, lastPaymentDatesMap);
-    }
-  }
-}
-
-function sortWithFn(
-  rows: LightReceivableRow[],
-  s: { id: string; desc: boolean }
-): boolean {
-  const fn = RECEIVABLE_SORT_FNS[s.id];
-  if (!fn) {
-    return false;
-  }
-  fn(rows, s.desc);
-  return true;
-}
-
-function sortReceivableCustom(
-  rows: LightReceivableRow[],
-  s: { id: string; desc: boolean },
-  sellersByUserId?: Map<string, SellerInfo>,
-  lastPaymentDatesMap?: Map<string, string | null>
-): void {
-  if (s.id === "seller" && sellersByUserId) {
-    sortBySeller(rows, sellersByUserId, s.desc);
-  } else if (s.id === "invoice") {
-    sortByDocument(rows, s.desc);
-  } else if (s.id === "dispatched_at") {
-    sortBySaleField(rows, s.desc, "dispatched_at");
-  } else if (s.id === "payment_date" && lastPaymentDatesMap) {
-    sortByLastPayment(rows, lastPaymentDatesMap, s.desc);
-  } else if (s.id === "city") {
-    sortByCity(rows, s.desc);
-  }
-}
-
-function getSaleObj(r: LightReceivableRow) {
-  if (!r.sale) {
-    return null;
-  }
-  const sale = Array.isArray(r.sale) ? r.sale[0] : r.sale;
-  return sale as Record<string, string | null | undefined> | null;
-}
-
-function sortBySeller(
-  rows: LightReceivableRow[],
-  sellersByUserId: Map<string, SellerInfo>,
-  desc: boolean
-) {
-  rows.sort((a, b) => {
-    const na = sellersByUserId.get(getSaleObj(a)?.user_id ?? "")?.name ?? "";
-    const nb = sellersByUserId.get(getSaleObj(b)?.user_id ?? "")?.name ?? "";
-    return desc ? nb.localeCompare(na) : na.localeCompare(nb);
-  });
-}
-
-function sortByDocument(rows: LightReceivableRow[], desc: boolean) {
-  const getDocKey = (
-    sale: Record<string, string | null | undefined> | null
-  ): string => {
-    if (!sale) {
-      return "";
-    }
-    if (sale.invoice_number) {
-      return `F-${sale.invoice_number}`;
-    }
-    if (sale.remittance_number) {
-      return `R-${sale.remittance_number}`;
-    }
-    return "";
-  };
-
-  rows.sort((a, b) => {
-    const va = getDocKey(getSaleObj(a));
-    const vb = getDocKey(getSaleObj(b));
-    return desc ? vb.localeCompare(va) : va.localeCompare(vb);
-  });
-}
-
-function sortBySaleField(
-  rows: LightReceivableRow[],
-  desc: boolean,
-  field: string
-) {
-  rows.sort((a, b) => {
-    const va = (getSaleObj(a)?.[field] ?? "") as string;
-    const vb = (getSaleObj(b)?.[field] ?? "") as string;
-    return desc ? vb.localeCompare(va) : va.localeCompare(vb);
-  });
-}
-
-function sortByLastPayment(
-  rows: LightReceivableRow[],
-  lastPaymentDatesMap: Map<string, string | null>,
-  desc: boolean
-) {
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: sort callback, refactor in follow-up
-  rows.sort((a, b) => {
-    const da = lastPaymentDatesMap.get(a.id) ?? null;
-    const db = lastPaymentDatesMap.get(b.id) ?? null;
-    if (!(da || db)) {
-      return 0;
-    }
-    if (!db) {
-      return desc ? -1 : 1;
-    }
-    if (!da) {
-      return desc ? 1 : -1;
-    }
-    return desc ? db.localeCompare(da) : da.localeCompare(db);
-  });
-}
-
-function sortByCity(rows: LightReceivableRow[], desc: boolean) {
-  rows.sort((a, b) => {
-    const ca = (a.customer?.city ?? "").toLowerCase();
-    const cb = (b.customer?.city ?? "").toLowerCase();
-    return desc ? cb.localeCompare(ca) : ca.localeCompare(cb);
-  });
-}
-
-const RECEIVABLE_SORT_FNS: Record<
-  string,
-  (rows: LightReceivableRow[], desc: boolean) => void
-> = {
-  due_date(rows, desc) {
-    rows.sort((a, b) =>
-      desc
-        ? (b.due_date ?? "").localeCompare(a.due_date ?? "")
-        : (a.due_date ?? "").localeCompare(b.due_date ?? "")
-    );
-  },
-  customer(rows, desc) {
-    rows.sort((a, b) => {
-      const na = (
-        a.customer?.fantasy_name ||
-        a.customer?.business_name ||
-        ""
-      ).toLowerCase();
-      const nb = (
-        b.customer?.fantasy_name ||
-        b.customer?.business_name ||
-        ""
-      ).toLowerCase();
-      return desc ? nb.localeCompare(na) : na.localeCompare(nb);
-    });
-  },
-  created_at(rows, desc) {
-    rows.sort((a, b) =>
-      desc
-        ? (b.created_at ?? "").localeCompare(a.created_at ?? "")
-        : (a.created_at ?? "").localeCompare(b.created_at ?? "")
-    );
-  },
-  pending_balance(rows, desc) {
-    rows.sort((a, b) =>
-      desc
-        ? b.pending_balance - a.pending_balance
-        : a.pending_balance - b.pending_balance
-    );
-  },
-  total_amount(rows, desc) {
-    rows.sort((a, b) =>
-      desc ? b.total_amount - a.total_amount : a.total_amount - b.total_amount
-    );
-  },
-};
-
-function sortPayables(
-  rows: LightPayableRow[],
-  sort: { id: string; desc: boolean }[],
-  lastPaymentDatesMap?: Map<string, string | null>
-): void {
-  for (const s of sort) {
-    if (s.id === "due_date") {
-      rows.sort((a, b) =>
-        s.desc
-          ? (b.due_date ?? "").localeCompare(a.due_date ?? "")
-          : (a.due_date ?? "").localeCompare(b.due_date ?? "")
-      );
-    } else if (s.id === "supplier") {
-      rows.sort((a, b) => {
-        const nameA = (a.supplier?.name ?? "").toLowerCase();
-        const nameB = (b.supplier?.name ?? "").toLowerCase();
-        return s.desc ? nameB.localeCompare(nameA) : nameA.localeCompare(nameB);
-      });
-    } else if (s.id === "payment_date" && lastPaymentDatesMap) {
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: sort callback, refactor in follow-up
-      rows.sort((a, b) => {
-        const dateA = lastPaymentDatesMap.get(a.id) ?? null;
-        const dateB = lastPaymentDatesMap.get(b.id) ?? null;
-        if (dateA && dateB) {
-          return s.desc
-            ? dateB.localeCompare(dateA)
-            : dateA.localeCompare(dateB);
-        }
-        if (!(dateA || dateB)) {
-          return 0;
-        }
-        if (dateA) {
-          return s.desc ? 1 : -1;
-        }
-        return s.desc ? -1 : 1;
-      });
-    } else if (s.id === "pending_balance" || s.id === "total_amount") {
-      rows.sort((a, b) => {
-        const valA = a[s.id as keyof LightPayableRow] as number;
-        const valB = b[s.id as keyof LightPayableRow] as number;
-        return s.desc ? valB - valA : valA - valB;
-      });
-    } else if (s.id === "created_at") {
-      rows.sort((a, b) => {
-        const aDate = a.created_at ?? "";
-        const bDate = b.created_at ?? "";
-        return s.desc ? bDate.localeCompare(aDate) : aDate.localeCompare(bDate);
-      });
-    }
-  }
-}
 
 async function enrichReceivablesByIds(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -2540,33 +2318,50 @@ async function enrichReceivablesByIds(
     return [];
   }
 
-  const { data } = await supabase
-    .from("accounts_receivable")
-    .select(RECEIVABLES_SELECT)
-    .in("id", ids)
-    .eq("is_collection_deferred" as never, false);
+  const [{ data, error }, lastPaymentDatesMap, members] = await Promise.all([
+    supabase
+      .from("accounts_receivable")
+      .select(RECEIVABLES_SELECT)
+      .in("id", ids)
+      .eq("is_collection_deferred" as never, false),
+    fetchLastReceivablePaymentDates(supabase, ids),
+    supabase.rpc("get_organization_members_with_users", {
+      org_slug_param: orgSlug,
+    }),
+  ]);
 
+  if (error) {
+    throw error;
+  }
   if (!data) {
     return [];
   }
 
-  const rows = data as unknown as ReceivableWithRelations[];
+  const rows = (data as unknown as ReceivableWithRelations[]).filter(
+    (row) =>
+      canAccessReceivable(row, accessContext) && !isCancelledSale(row.sale)
+  );
+  const sellers = new Map<string, SellerInfo>();
+  for (const member of members.data ?? []) {
+    sellers.set(member.user_id, {
+      id: member.user_id,
+      name: member.full_name || member.email,
+      email: member.email,
+    });
+  }
   const [supplierMap, sellersByUserId] = await Promise.all([
     fetchHistoricalSupplierMap(supabase, rows),
-    buildSellersByUserId(orgSlug, accessContext),
+    members.error ? buildSellersByUserId(orgSlug, accessContext) : sellers,
   ]);
-
-  const lastPaymentDatesMap = await fetchLastReceivablePaymentDates(
-    supabase,
-    ids
-  );
 
   const mapped = rows.map((row) =>
     mapReceivableAccount(row, lastPaymentDatesMap, supplierMap, sellersByUserId)
   );
 
-  await enrichReceivablesWithItems(supabase, mapped);
-  await enrichSalesAdvanceLabels(supabase, mapped);
+  await Promise.all([
+    enrichReceivablesWithItems(supabase, mapped),
+    enrichSalesAdvanceLabels(supabase, mapped),
+  ]);
 
   const idIndex = new Map(ids.map((id, i) => [id, i]));
   mapped.sort((a, b) => (idIndex.get(a.id) ?? 0) - (idIndex.get(b.id) ?? 0));
@@ -2582,402 +2377,100 @@ async function enrichPayablesByIds(
     return [];
   }
 
-  const { data } = await supabase
-    .from("accounts_payable" as never)
-    .select(PAYABLES_SELECT)
-    .in("id", ids);
+  const [{ data, error }, lastPaymentDatesMap] = await Promise.all([
+    supabase
+      .from("accounts_payable" as never)
+      .select(PAYABLES_SELECT)
+      .in("id", ids),
+    fetchLastPayablePaymentDates(supabase, ids),
+  ]);
 
+  if (error) {
+    throw error;
+  }
   if (!data) {
     return [];
   }
 
   const rows = data as unknown as PayableWithRelations[];
-  const payableIds = ids;
 
-  const lastPaymentDatesMap = await fetchLastPayablePaymentDates(
-    supabase,
-    payableIds
-  );
-
-  return rows.map((row) => mapPayableAccount(row, lastPaymentDatesMap));
-}
-
-function filterByDateField<T extends Record<string, unknown>>(
-  visible: T[],
-  field: keyof T,
-  range?: { from?: string; to?: string }
-): T[] {
-  if (!(range?.from || range?.to)) {
-    return visible;
-  }
-  return visible.filter((r) => {
-    const value = r[field] as string | null | undefined;
-    if (!value) {
-      return false;
-    }
-    if (range.from && value < range.from) {
-      return false;
-    }
-    if (range.to && value > range.to) {
-      return false;
-    }
-    return true;
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return ids.flatMap((id) => {
+    const row = byId.get(id);
+    return row ? [mapPayableAccount(row, lastPaymentDatesMap)] : [];
   });
 }
 
-function filterByStatus<
-  T extends { total_amount: number | null; pending_balance: number | null },
->(visible: T[], statusFilter: string[]): T[] {
-  return visible.filter((r) => {
-    const total = Number(r.total_amount ?? 0);
-    const pending = Number(r.pending_balance ?? 0);
-    if (pending <= 0) {
-      return statusFilter.includes("PAID");
-    }
-    if (pending < total) {
-      return statusFilter.includes("PARTIAL");
-    }
-    return statusFilter.includes("PENDING");
-  });
-}
-
-type ReceivableSearchResult = {
-  customerIds: string[];
-  sellerUserIds: string[];
-};
-
-async function applyReceivableSearch(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  orgId: string,
+async function getCollectionPage<T>(
   orgSlug: string,
-  search: string
-): Promise<ReceivableSearchResult> {
-  const term = search.trim();
-
-  const [{ data: matchingCustomers }, { data: members }] = await Promise.all([
-    supabase
-      .from("customers")
-      .select("id")
-      .eq("organization_id", orgId)
-      .or(`business_name.ilike.%${term}%,fantasy_name.ilike.%${term}%`)
-      .limit(200),
-    supabase.rpc("get_organization_members_with_users", {
-      org_slug_param: orgSlug,
-    }),
+  kind: "receivable" | "payable",
+  params: ReceivablesPaginatedParams | PayablesPaginatedParams,
+  enrich: (
+    client: Awaited<ReturnType<typeof createClient>>,
+    ids: string[],
+    access: CollectionsAccessContext,
+    slug: string
+  ) => Promise<T[]>
+): Promise<PaginatedResult<T>> {
+  const { page: requestedPage, pageSize: requestedSize, ...filters } = params;
+  const page = Math.max(1, Math.floor(requestedPage));
+  const pageSize = Math.min(100, Math.max(1, Math.floor(requestedSize)));
+  const empty = { data: [], totalCount: 0, page, pageSize };
+  const supabase = await createClient();
+  const [org, access] = await Promise.all([
+    getOrganizationBySlug(orgSlug),
+    resolveCollectionsAccessContext(supabase, orgSlug),
   ]);
+  if (!org?.id) {
+    return empty;
+  }
+  if (kind === "payable" && access.scope !== "all") {
+    return empty;
+  }
 
-  const termLower = term.toLowerCase();
-  const sellerUserIds = (members ?? [])
-    .filter((m) => m.full_name?.toLowerCase().includes(termLower))
-    .map((m) => m.user_id);
-
+  const { data, error } = await supabase.rpc("get_collections_page", {
+    p_org_id: org.id,
+    p_kind: kind,
+    p_filters: {
+      ...filters,
+      search: filters.search?.trim(),
+      sort: Array.isArray(filters.sort) ? filters.sort : [],
+    },
+    p_page: page,
+    p_size: pageSize,
+  });
+  if (error) {
+    throw error;
+  }
+  const result = data?.[0];
+  if (!result || result.ids.length > pageSize) {
+    throw new Error("Respuesta de paginación de cobranzas inválida");
+  }
   return {
-    customerIds: (matchingCustomers ?? []).map((c) => c.id),
-    sellerUserIds,
+    data: await enrich(supabase, result.ids, access, orgSlug),
+    totalCount: result.total_count,
+    page,
+    pageSize,
   };
 }
 
-// biome-ignore lint/nursery/useMaxParams: options object approach is planned for follow-up
-function filterAndSortLightRows(
-  rows: LightReceivableRow[],
-  accessContext: CollectionsAccessContext,
-  params: ReceivablesPaginatedParams,
-  sellersByUserId?: Map<string, SellerInfo>,
-  lastPaymentDatesMap?: Map<string, string | null>
-): LightReceivableRow[] {
-  let visible = rows.filter(
-    (r) =>
-      !isCancelledSale(r.sale as ReceivableWithRelations["sale"]) &&
-      canAccessReceivable(
-        r as unknown as ReceivableWithRelations,
-        accessContext
-      )
-  );
-
-  visible = filterByDateField(
-    visible,
-    "created_at",
-    params.createdAt
-  ) as typeof visible;
-  visible = filterByDateField(
-    visible,
-    "due_date",
-    params.dueDate
-  ) as typeof visible;
-
-  if (params.statusFilter && params.statusFilter.length > 0) {
-    visible = filterByStatus(visible, params.statusFilter);
-  }
-
-  if (params.sort && params.sort.length > 0) {
-    sortReceivables(visible, params.sort, sellersByUserId, lastPaymentDatesMap);
-  } else {
-    const statusRank = (row: LightReceivableRow) =>
-      Number(row.pending_balance ?? 0) <= 0 ? 1 : 0;
-    visible.sort(
-      (a, b) =>
-        statusRank(a) - statusRank(b) ||
-        (a.due_date ?? "").localeCompare(b.due_date ?? "") ||
-        a.id.localeCompare(b.id)
-    );
-  }
-
-  return visible;
-}
-
-async function fetchSaleIdsBySeller(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  orgId: string,
-  userIds: string[]
-): Promise<string[]> {
-  const { data: matchingSales } = await supabase
-    .from("sales_orders")
-    .select("id")
-    .in("user_id", userIds)
-    .eq("organization_id", orgId);
-
-  return (matchingSales ?? []).map((s) => s.id);
-}
-
-/** Match any product supplier on a sale, including sales with mixed suppliers. */
-async function fetchSaleIdsByProductSuppliers(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  orgId: string,
-  saleIds: string[],
-  supplierIds: string[]
-): Promise<Set<string>> {
-  const matched = new Set<string>();
-  const chunkSize = 100;
-  const batchSize = 500;
-
-  for (let i = 0; i < saleIds.length; i += chunkSize) {
-    const chunk = saleIds.slice(i, i + chunkSize);
-    const query = supabase
-      .from("sales_order_items")
-      .select("id, sales_order_id")
-      .eq("organization_id", orgId)
-      .in("product_supplier_id_snapshot", supplierIds)
-      .in("sales_order_id", chunk)
-      .order("id");
-
-    for (let from = 0; ; from += batchSize) {
-      const { data, error } = await query.range(from, from + batchSize - 1);
-      if (error) {
-        throw new Error(`No se pudieron filtrar proveedores: ${error.message}`);
-      }
-      for (const item of data ?? []) {
-        matched.add(item.sales_order_id);
-      }
-      if ((data?.length ?? 0) < batchSize) {
-        break;
-      }
-    }
-  }
-
-  return matched;
-}
-
-async function fetchDocumentSaleIds(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  orgId: string,
-  search: string
-): Promise<string[]> {
-  const term = search.trim();
-  const filters: string[] = [];
-
-  const searchNum = Number(term);
-  if (!Number.isNaN(searchNum) && Number.isFinite(searchNum)) {
-    filters.push(`sale_number.eq.${searchNum}`);
-  }
-  filters.push(`invoice_number.ilike.%${term}%`);
-  filters.push(`remittance_number.ilike.%${term}%`);
-
-  const { data: matchingSales } = await supabase
-    .from("sales_orders")
-    .select("id")
-    .eq("organization_id", orgId)
-    .or(filters.join(","))
-    .limit(200);
-
-  return (matchingSales ?? []).map((s) => s.id);
-}
-
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: paginated query with search, refactor planned
-export async function getReceivablesPaginated(
+export function getReceivablesPaginated(
   orgSlug: string,
   params: ReceivablesPaginatedParams
 ): Promise<PaginatedResult<ReceivableAccount>> {
-  const page = Math.max(1, params.page);
-  const pageSize = Math.min(100, Math.max(1, params.pageSize));
-
-  const supabase = await createClient();
-  const org = await getOrganizationBySlug(orgSlug);
-
-  if (!org?.id) {
-    return {
-      data: [],
-      totalCount: 0,
-      page,
-      pageSize,
-    };
-  }
-
-  const accessContext = await resolveCollectionsAccessContext(
-    supabase,
-    orgSlug
-  );
-
-  let query = supabase.from("accounts_receivable").select(
-    `
-      id,
-      sales_order_id,
-      pending_balance,
-      total_amount,
-      due_date,
-      created_at,
-      customer:customers(id, business_name, fantasy_name, city),
-      sale:sales_orders(status, user_id, invoice_number, remittance_number, dispatched_at, document_type),
-      manual_invoice:manual_fiscal_invoices(created_by)
-    `
-  );
-
-  if (params.search) {
-    const { customerIds, sellerUserIds } = await applyReceivableSearch(
-      supabase,
-      org.id,
-      orgSlug,
-      params.search
-    );
-
-    const orParts: string[] = [];
-
-    if (customerIds.length > 0) {
-      orParts.push(`customer_id.in.(${customerIds.join(",")})`);
-    }
-
-    if (sellerUserIds.length > 0) {
-      const sellerSaleIds = await fetchSaleIdsBySeller(
-        supabase,
-        org.id,
-        sellerUserIds
-      );
-
-      if (sellerSaleIds.length > 0) {
-        orParts.push(`sales_order_id.in.(${sellerSaleIds.join(",")})`);
-      }
-    }
-
-    const documentSaleIds = await fetchDocumentSaleIds(
-      supabase,
-      org.id,
-      params.search
-    );
-
-    if (documentSaleIds.length > 0) {
-      orParts.push(`sales_order_id.in.(${documentSaleIds.join(",")})`);
-    }
-
-    if (orParts.length === 0) {
-      return { data: [], totalCount: 0, page, pageSize };
-    }
-
-    query = query.or(orParts.join(","));
-  }
-
-  if (params.customerIds?.length) {
-    query = query.in("customer_id", params.customerIds);
-  }
-  if (params.sellerIds?.length) {
-    const sellerSaleIds = await fetchSaleIdsBySeller(
-      supabase,
-      org.id,
-      params.sellerIds
-    );
-
-    if (sellerSaleIds.length > 0) {
-      query = query.in("sales_order_id", sellerSaleIds);
-    } else {
-      return { data: [], totalCount: 0, page, pageSize };
-    }
-  }
-  if (params.customerId) {
-    query = query.eq("customer_id", params.customerId);
-  }
-  if (params.accountId) {
-    query = query.eq("id", params.accountId);
-  }
-
-  query = query
-    .eq("organization_id", org.id)
-    .eq("is_collection_deferred" as never, false)
-    .order("id");
-
-  const lightRows: LightReceivableRow[] = [];
-  const batchSize = 500;
-  for (let from = 0; ; from += batchSize) {
-    const { data: batch, error } = await query.range(
-      from,
-      from + batchSize - 1
-    );
-    if (error) {
-      throw error;
-    }
-    lightRows.push(...((batch ?? []) as unknown as LightReceivableRow[]));
-    if ((batch?.length ?? 0) < batchSize) {
-      break;
-    }
-  }
-
-  const sellersByUserId = params.sort?.some((s) => s.id === "seller")
-    ? await buildSellersByUserId(orgSlug, accessContext)
-    : undefined;
-  const lastPaymentDatesMap = params.sort?.some((s) => s.id === "payment_date")
-    ? await fetchLastReceivablePaymentDates(
-        supabase,
-        lightRows.map((r) => r.id)
-      )
-    : undefined;
-
-  const visible = filterAndSortLightRows(
-    lightRows,
-    accessContext,
+  return getCollectionPage(
+    orgSlug,
+    "receivable",
     params,
-    sellersByUserId,
-    lastPaymentDatesMap
+    enrichReceivablesByIds
   );
+}
 
-  const matchedSaleIds = params.supplierIds?.length
-    ? await fetchSaleIdsByProductSuppliers(
-        supabase,
-        org.id,
-        [
-          ...new Set(
-            visible
-              .map((row) => row.sales_order_id)
-              .filter((id): id is string => Boolean(id))
-          ),
-        ],
-        params.supplierIds
-      )
-    : null;
-  const filtered = matchedSaleIds
-    ? visible.filter(
-        (row) => row.sales_order_id && matchedSaleIds.has(row.sales_order_id)
-      )
-    : visible;
-
-  const totalCount = filtered.length;
-  const from = (page - 1) * pageSize;
-  const pageIds = filtered.slice(from, from + pageSize).map((r) => r.id);
-
-  const data = await enrichReceivablesByIds(
-    supabase,
-    pageIds,
-    accessContext,
-    orgSlug
-  );
-
-  return { data, totalCount, page, pageSize };
+export function getPayablesPaginated(
+  orgSlug: string,
+  params: PayablesPaginatedParams
+): Promise<PaginatedResult<PayableAccount>> {
+  return getCollectionPage(orgSlug, "payable", params, enrichPayablesByIds);
 }
 
 export async function getReceivableSupplierOptions(
@@ -3010,136 +2503,6 @@ export async function getReceivableSupplierOptions(
   return options;
 }
 
-async function applyPayableSearch(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  orgId: string,
-  search: string
-): Promise<string[]> {
-  const term = search.trim();
-  const { data: matching } = await supabase
-    .from("suppliers")
-    .select("id")
-    .eq("organization_id", orgId)
-    .ilike("name", `%${term}%`)
-    .limit(200);
-
-  if (!matching || matching.length === 0) {
-    return [];
-  }
-
-  return matching.map((s) => s.id);
-}
-
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: borderline, refactor in follow-up
-export async function getPayablesPaginated(
-  orgSlug: string,
-  params: PayablesPaginatedParams
-): Promise<PaginatedResult<PayableAccount>> {
-  const page = Math.max(1, params.page);
-  const pageSize = Math.min(100, Math.max(1, params.pageSize));
-
-  const supabase = await createClient();
-  const org = await getOrganizationBySlug(orgSlug);
-
-  if (!org?.id) {
-    return {
-      data: [],
-      totalCount: 0,
-      page,
-      pageSize,
-    };
-  }
-
-  const accessContext = await resolveCollectionsAccessContext(
-    supabase,
-    orgSlug
-  );
-
-  if (accessContext.scope !== "all") {
-    return {
-      data: [],
-      totalCount: 0,
-      page,
-      pageSize,
-    };
-  }
-
-  let query = supabase.from("accounts_payable" as never).select(
-    `
-      id,
-      pending_balance,
-      total_amount,
-      due_date,
-      created_at,
-      supplier:suppliers(id, name)
-    `
-  );
-
-  if (params.search) {
-    const supplierIds = await applyPayableSearch(
-      supabase,
-      org.id,
-      params.search
-    );
-    if (supplierIds.length > 0) {
-      query = query.in("supplier_id", supplierIds);
-    } else {
-      return { data: [], totalCount: 0, page, pageSize };
-    }
-  }
-  if (params.supplierIds?.length) {
-    query = query.in("supplier_id", params.supplierIds);
-  }
-  if (params.supplierId) {
-    query = query.eq("supplier_id", params.supplierId);
-  }
-
-  query = query.eq("organization_id", org.id);
-
-  const { data: lightRows, error } = await query;
-
-  if (error) {
-    throw error;
-  }
-
-  let visible = (lightRows ?? []) as LightPayableRow[];
-
-  visible = filterByDateField(
-    visible,
-    "created_at",
-    params.createdAt
-  ) as typeof visible;
-  visible = filterByDateField(
-    visible,
-    "due_date",
-    params.dueDate
-  ) as typeof visible;
-
-  if (params.statusFilter && params.statusFilter.length > 0) {
-    visible = filterByStatus(visible, params.statusFilter);
-  }
-
-  if (params.sort && params.sort.length > 0) {
-    const lastPaymentDatesMap = params.sort.some((s) => s.id === "payment_date")
-      ? await fetchLastPayablePaymentDates(
-          supabase,
-          visible.map((r) => r.id)
-        )
-      : undefined;
-    sortPayables(visible, params.sort, lastPaymentDatesMap);
-  } else {
-    visible.sort((a, b) => (a.due_date ?? "").localeCompare(b.due_date ?? ""));
-  }
-
-  const totalCount = visible.length;
-  const from = (page - 1) * pageSize;
-  const pageIds = visible.slice(from, from + pageSize).map((r) => r.id);
-
-  const data = await enrichPayablesByIds(supabase, pageIds);
-
-  return { data, totalCount, page, pageSize };
-}
-
 export async function getReceivablesMetrics(
   orgSlug: string
 ): Promise<ReceivablesMetrics> {
@@ -3164,7 +2527,7 @@ export async function getReceivablesMetrics(
       total_amount,
       currency,
       due_date,
-      sale:sales_orders(status, user_id),
+      sale:sales_orders(status, user_id, document_type),
       manual_invoice:manual_fiscal_invoices(created_by)
     `
     )
@@ -3182,10 +2545,11 @@ export async function getReceivablesMetrics(
       canAccessReceivable(
         r as unknown as ReceivableWithRelations,
         accessContext
-      )
+      ) &&
+      isDispatchedCustomerSale(r.sale)
   );
 
-  const today = new Date();
+  const today = new Date().toISOString().slice(0, 10);
   const byCurrency = new Map<
     string,
     {
@@ -3207,11 +2571,8 @@ export async function getReceivablesMetrics(
     bucket.pendingReceivables += pending;
     bucket.collected += total - pending;
 
-    if (pending > 0 && r.due_date) {
-      const due = new Date(r.due_date.split("T")[0]);
-      if (due.getTime() < today.getTime()) {
-        bucket.overdueReceivables += pending;
-      }
+    if (isOverdueAccount(r, today)) {
+      bucket.overdueReceivables += pending;
     }
     byCurrency.set(currency, bucket);
   }
@@ -3255,7 +2616,7 @@ export async function getPayablesMetrics(
     return { byCurrency: [] };
   }
 
-  const today = new Date();
+  const today = new Date().toISOString().slice(0, 10);
   const byCurrency = new Map<
     string,
     { pendingPayables: number; overduePayables: number }
@@ -3274,11 +2635,8 @@ export async function getPayablesMetrics(
     const pending = truncateMoney(Math.max(0, Number(r.pending_balance ?? 0)));
     bucket.pendingPayables += pending;
 
-    if (pending > 0 && r.due_date) {
-      const due = new Date(r.due_date.split("T")[0]);
-      if (due.getTime() < today.getTime()) {
-        bucket.overduePayables += pending;
-      }
+    if (isOverdueAccount(r, today)) {
+      bucket.overduePayables += pending;
     }
     byCurrency.set(currency, bucket);
   }
@@ -3393,7 +2751,8 @@ export async function getCustomerCredits(
 }
 
 export async function getAllReceivablesForExport(
-  orgSlug: string
+  orgSlug: string,
+  overdueOnly = false
 ): Promise<ReceivableAccount[]> {
   let all: ReceivableAccount[] = [];
   let page = 1;
@@ -3401,17 +2760,22 @@ export async function getAllReceivablesForExport(
   let totalCount = 0;
 
   do {
-    const result = await getReceivablesPaginated(orgSlug, { page, pageSize });
+    const result = await getReceivablesPaginated(orgSlug, {
+      page,
+      pageSize,
+      overdueOnly,
+    });
     all = all.concat(result.data);
     totalCount = result.totalCount;
     page += 1;
-  } while (all.length < totalCount);
+  } while ((page - 1) * pageSize < totalCount);
 
   return all;
 }
 
 export async function getAllPayablesForExport(
-  orgSlug: string
+  orgSlug: string,
+  overdueOnly = false
 ): Promise<PayableAccount[]> {
   let all: PayableAccount[] = [];
   let page = 1;
@@ -3419,11 +2783,15 @@ export async function getAllPayablesForExport(
   let totalCount = 0;
 
   do {
-    const result = await getPayablesPaginated(orgSlug, { page, pageSize });
+    const result = await getPayablesPaginated(orgSlug, {
+      page,
+      pageSize,
+      overdueOnly,
+    });
     all = all.concat(result.data);
     totalCount = result.totalCount;
     page += 1;
-  } while (all.length < totalCount);
+  } while ((page - 1) * pageSize < totalCount);
 
   return all;
 }
