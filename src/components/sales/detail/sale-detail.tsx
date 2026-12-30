@@ -32,7 +32,9 @@ import { SalesAdvanceCard } from "@/components/sales/detail/sales-advance-card";
 import { RemittanceMaskPrintModal } from "@/components/sales/remittance-mask-print-modal";
 import { RemittancePreviewButton } from "@/components/sales/remittance-preview-button";
 import { RemittancePreviewModal } from "@/components/sales/remittance-preview-modal";
+import { AdvanceSaleDialog } from "@/components/sales/shared/advance-sale-dialog";
 import { CommercialReviewBadge } from "@/components/sales/shared/commercial-review-badge";
+import { SaleDispatchFields } from "@/components/sales/shared/sale-dispatch-fields";
 import { SaleNextStepsDialog } from "@/components/sales/shared/sale-next-steps-dialog";
 import { ItemExtrasList } from "@/components/shared/item-extras-list";
 import { OperationalWarehouseField } from "@/components/stock/operational-warehouse-field";
@@ -118,6 +120,7 @@ import {
   downloadGeneratedPdf,
   useRemittanceGenerator,
 } from "@/modules/sales/hooks/use-remittance-generator";
+import { useSaleAdvancement } from "@/modules/sales/hooks/use-sale-advancement";
 import { useSaleDetailPdf } from "@/modules/sales/hooks/use-sale-detail-pdf";
 import { useSaleDispatchProgress } from "@/modules/sales/hooks/use-sale-dispatch-progress";
 import { useUpdateSaleMutation } from "@/modules/sales/hooks/use-update-sale-mutation";
@@ -135,6 +138,10 @@ import type {
   SaleProduct,
   UpdateSaleOrderInput,
 } from "@/modules/sales/types";
+import {
+  type AdvancePlan,
+  allowsDirectDispatch,
+} from "@/modules/sales/utils/advance-sale";
 import {
   addDays,
   computeDueDate,
@@ -247,6 +254,7 @@ Te enviamos la factura electrónica {comprobante}, emitida por {organizacion}, c
 Saludos`;
 
 type SaleDetailProps = {
+  openConfirmation?: boolean;
   orgSlug: string;
   organizationName: string;
   sale: SalesOrderDetail;
@@ -876,6 +884,7 @@ function CreditNoteRow({ nc, orgSlug }: { nc: CreditNote; orgSlug: string }) {
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: UI form composition requires several guarded states
 export function SaleDetail({
+  openConfirmation = false,
   orgSlug,
   organizationName,
   sale,
@@ -901,9 +910,19 @@ export function SaleDetail({
   const router = useRouter();
   const { download: downloadDetailPdf, isDownloading: isDownloadingDetailPdf } =
     useSaleDetailPdf(orgSlug, sale.id);
-  const [nextStep, setNextStep] = useState<"dispatch" | "deliver" | null>(null);
-  const [accountingPayload, setAccountingPayload] =
-    useState<EventoFacturaVenta | null>(null);
+  const [showDeliveryStep, setShowDeliveryStep] = useState(false);
+  const [showConfirmation, setShowConfirmation] = useState(openConfirmation);
+  const [confirming, setConfirming] = useState(false);
+  const finishConfirmation = useSaleAdvancement(orgSlug, sale.id);
+  useEffect(() => {
+    if (openConfirmation) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, [openConfirmation]);
+  const [accountingPayload, setAccountingPayload] = useState<{
+    event: EventoFacturaVenta;
+    plan?: AdvancePlan;
+  } | null>(null);
   const { confirmSale } = useConfirmSaleMutation();
   const { dispatchSale } = useDispatchSaleMutation();
   const { deliverSale } = useDeliverSaleMutation();
@@ -1062,7 +1081,11 @@ export function SaleDetail({
     sale.carrier?.id ?? sale.customer?.preferred_carrier_id ?? null
   );
   const { data: carriers = [] } = useCarriers(orgSlug);
-  const { data: orgSettings } = useOrgSettings(orgSlug);
+  const {
+    data: orgSettings,
+    isError: settingsError,
+    refetch: retrySettings,
+  } = useOrgSettings(orgSlug);
   const accountingIntegrationEnabled =
     orgSettings?.accounting_integration_enabled ?? false;
   const automaticAccountingEnabled =
@@ -1884,15 +1907,24 @@ export function SaleDetail({
     ]);
   };
 
-  const canConfirm =
+  const canOpenConfirmation =
     (sale.access?.canConfirm ?? false) &&
     isDraftSale &&
     !relatedOrder &&
-    !sale.advance_pending &&
-    Boolean(customerId) &&
-    Boolean(sellerId) &&
-    items.length > 0;
-  const isSaving = confirmSale.isPending || isCheckingConfirmStock;
+    !isProductionLocked &&
+    !sale.advance_pending;
+  const missingFields = [
+    !customerId && "cliente",
+    !sellerId && "vendedor",
+    !items.length && "productos",
+  ].filter(Boolean);
+  const canConfirm = canOpenConfirmation && missingFields.length === 0;
+  const isSaving =
+    confirming || confirmSale.isPending || isCheckingConfirmStock;
+  const canAdvance = Boolean(
+    orgSettings &&
+      allowsDirectDispatch(orgSettings, sale.commercial_approved_at)
+  );
   const isSavingDraft = updateSale.isPending;
   const isDispatching = dispatchSale.isPending;
   const isDeliverMutationPending = deliverSale.isPending || isDelivering;
@@ -2015,24 +2047,39 @@ export function SaleDetail({
     });
   };
 
-  const handleAccountingConfirm = async (informalEntryId: string) => {
-    setAccountingPayload(null);
-
+  const completeConfirmation = async (
+    plan?: AdvancePlan,
+    informalEntryId?: string
+  ) => {
+    setConfirming(true);
     try {
       await confirmSale.mutateAsync(
         buildFiscalSaleMutationPayload(informalEntryId)
       );
-
-      setSuccessMessage("Venta confirmada correctamente.");
-      setNextStep("dispatch");
-      router.refresh();
+      if (plan) {
+        setRemittanceNumber(plan.remittanceNumber);
+        setSelectedCarrierId(plan.carrierId);
+      }
+      const result = await finishConfirmation(plan);
+      if (result.success) {
+        setSuccessMessage(result.message);
+      } else {
+        setError(result.message);
+      }
     } catch (mutationError) {
       setError(
         mutationError instanceof Error
           ? mutationError.message
           : "No se pudo confirmar la venta, intenta nuevamente."
       );
+    } finally {
+      setConfirming(false);
     }
+  };
+
+  const handleAccountingConfirm = async (informalEntryId: string) => {
+    setAccountingPayload(null);
+    await completeConfirmation(accountingPayload?.plan, informalEntryId);
   };
 
   const handleAccountingCancel = () => {
@@ -2040,7 +2087,7 @@ export function SaleDetail({
   };
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: coordinates permissions, accounting preview/auto-confirm, and sale confirmation in a single handler
-  const handleConfirm = async () => {
+  const handleConfirm = async (plan?: AdvancePlan) => {
     if (isProductionLocked) {
       setError(
         "El estado de la venta se actualiza automáticamente según el pedido."
@@ -2073,19 +2120,7 @@ export function SaleDetail({
     }
 
     if (!accountingIntegrationEnabled) {
-      try {
-        await confirmSale.mutateAsync(buildFiscalSaleMutationPayload());
-
-        setSuccessMessage("Venta confirmada correctamente.");
-        setNextStep("dispatch");
-        router.refresh();
-      } catch (mutationError) {
-        setError(
-          mutationError instanceof Error
-            ? mutationError.message
-            : "No se pudo confirmar la venta, intenta nuevamente."
-        );
-      }
+      await completeConfirmation(plan);
       return;
     }
 
@@ -2139,12 +2174,7 @@ export function SaleDetail({
             payload,
             sourceType
           );
-          await confirmSale.mutateAsync(
-            buildFiscalSaleMutationPayload(informalEntryId)
-          );
-          setSuccessMessage("Venta confirmada correctamente.");
-          setNextStep("dispatch");
-          router.refresh();
+          await completeConfirmation(plan, informalEntryId);
           return;
         }
       } catch (autoError) {
@@ -2155,7 +2185,17 @@ export function SaleDetail({
       }
     }
 
-    setAccountingPayload(payload);
+    setAccountingPayload({ event: payload, plan });
+  };
+
+  const submitConfirmation = async (plan?: AdvancePlan) => {
+    setConfirming(true);
+    try {
+      await handleConfirm(plan);
+    } finally {
+      setConfirming(false);
+      setShowConfirmation(false);
+    }
   };
 
   const handleSaveDraft = async () => {
@@ -2218,7 +2258,7 @@ export function SaleDetail({
       });
       setIsDispatchDialogOpen(false);
       setSuccessMessage("Venta despachada correctamente.");
-      setNextStep("deliver");
+      setShowDeliveryStep(true);
       router.refresh();
     } catch (mutationError) {
       setError(
@@ -2456,19 +2496,11 @@ export function SaleDetail({
 
   const statusInfo = statusLabels[sale.status];
 
-  let remittancePlaceholder = "Ej: 0001-00012345";
-  if (remittanceSettings?.autoEnabled) {
-    remittancePlaceholder = "Generado automáticamente";
-  }
-  if (isGeneratingRemittance) {
-    remittancePlaceholder = "Generando...";
-  }
-
   return (
     <div className="space-y-6">
       {accountingPayload ? (
         <AsientoModal
-          eventoPayload={accountingPayload}
+          eventoPayload={accountingPayload.event}
           mode="gate"
           onCancel={handleAccountingCancel}
           onConfirm={handleAccountingConfirm}
@@ -4564,8 +4596,12 @@ export function SaleDetail({
                 {sale.access?.canConfirm ? (
                   <Button
                     className="w-full justify-between"
-                    disabled={!canConfirm || isSaving || isProductionLocked}
-                    onClick={handleConfirm}
+                    disabled={!canOpenConfirmation || isSaving}
+                    onClick={() =>
+                      !orgSettings || canAdvance || !canConfirm
+                        ? setShowConfirmation(true)
+                        : submitConfirmation()
+                    }
                     title={confirmButtonTitle}
                     type="button"
                   >
@@ -4870,25 +4906,56 @@ export function SaleDetail({
         </DialogContent>
       </Dialog>
 
-      <SaleNextStepsDialog
-        canAdvance={
-          !(isProductionLocked || relatedOrder) &&
-          (nextStep === "deliver" ||
-            (!orgSettings?.remittance_fiscal_enabled &&
-              (!orgSettings?.commercial_sale_review_enabled ||
-                Boolean(sale.commercial_approved_at))))
-        }
-        onAdvance={() => {
-          const step = nextStep;
-          setNextStep(null);
-          if (step === "dispatch") {
-            setIsDispatchDialogOpen(true);
-          } else if (step === "deliver") {
-            handleDeliver();
+      {showConfirmation && canOpenConfirmation && !orgSettings && (
+        <Dialog onOpenChange={setShowConfirmation} open>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Confirmar venta</DialogTitle>
+              <DialogDescription>
+                {settingsError
+                  ? "No se pudo cargar la configuración de la venta."
+                  : "Cargando la configuración de la venta…"}
+              </DialogDescription>
+            </DialogHeader>
+            {settingsError && (
+              <Button onClick={() => retrySettings()} type="button">
+                Reintentar
+              </Button>
+            )}
+          </DialogContent>
+        </Dialog>
+      )}
+      {showConfirmation && canOpenConfirmation && orgSettings && (
+        <AdvanceSaleDialog
+          autoEnabled={remittanceSettings?.autoEnabled}
+          confirmOnly={!canAdvance}
+          initialCarrierId={selectedCarrierId}
+          initialNumber={remittanceNumber}
+          onClose={() => setShowConfirmation(false)}
+          onConfirm={submitConfirmation}
+          orgSlug={orgSlug}
+          requireCarrier={requireCarrier}
+          saleLabel={[
+            sale.sale_number && `#${sale.sale_number}`,
+            sale.customer?.business_name,
+          ]
+            .filter(Boolean)
+            .join(" — ")}
+          validationError={
+            canConfirm
+              ? undefined
+              : `Completá estos datos en la preventa antes de confirmar: ${missingFields.join(", ")}.`
           }
+        />
+      )}
+      <SaleNextStepsDialog
+        canAdvance={!(isProductionLocked || relatedOrder)}
+        onAdvance={() => {
+          setShowDeliveryStep(false);
+          handleDeliver();
         }}
-        onClose={() => setNextStep(null)}
-        step={nextStep}
+        onClose={() => setShowDeliveryStep(false)}
+        step={showDeliveryStep ? "deliver" : null}
       />
       <Dialog
         onOpenChange={setIsDispatchDialogOpen}
@@ -4905,52 +4972,16 @@ export function SaleDetail({
           </DialogHeader>
 
           <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label htmlFor="remittanceNumber">Número de remito</Label>
-              <Input
-                autoFocus={!remittanceSettings?.autoEnabled}
-                disabled={isGeneratingRemittance}
-                id="remittanceNumber"
-                onChange={(event) =>
-                  setRemittanceNumber(event.target.value.slice(0, 100))
-                }
-                placeholder={remittancePlaceholder}
-                value={remittanceNumber}
-              />
-              {remittanceSettings?.autoEnabled && (
-                <p className="text-muted-foreground text-xs">
-                  Podés editar el número antes de confirmar.
-                </p>
-              )}
-            </div>
-
-            {carriers.length > 0 && (
-              <div className="space-y-2">
-                <Label htmlFor="dispatchCarrier">
-                  Transporte{requireCarrier ? "" : " (opcional)"}
-                </Label>
-                <Select
-                  onValueChange={(v) =>
-                    setSelectedCarrierId(v === "none" ? null : v)
-                  }
-                  value={selectedCarrierId ?? "none"}
-                >
-                  <SelectTrigger id="dispatchCarrier">
-                    <SelectValue placeholder="Seleccionar transporte..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {!requireCarrier && (
-                      <SelectItem value="none">Sin transporte</SelectItem>
-                    )}
-                    {carriers.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        {c.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+            <SaleDispatchFields
+              autoEnabled={remittanceSettings?.autoEnabled}
+              carrierId={selectedCarrierId}
+              carriers={carriers}
+              generating={isGeneratingRemittance}
+              onCarrierChange={setSelectedCarrierId}
+              onRemittanceChange={setRemittanceNumber}
+              remittanceNumber={remittanceNumber}
+              requireCarrier={requireCarrier}
+            />
           </div>
 
           <DialogFooter>

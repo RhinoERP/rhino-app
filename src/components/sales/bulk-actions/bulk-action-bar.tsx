@@ -14,6 +14,7 @@ import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
 import type { SalesOrderWithCustomer } from "@/modules/sales/service/sales.service";
 import { canDownloadSaleDetailPdf } from "@/modules/sales/utils/sale-detail-pdf";
 import { SaleNextStepsDialog } from "../shared/sale-next-steps-dialog";
+import { TableConfirmSaleDialog } from "../shared/table-confirm-sale-dialog";
 import { BulkCancelDialog } from "./bulk-cancel-dialog";
 import { BulkConfirmDialog } from "./bulk-confirm-dialog";
 import { BulkDeliverDialog } from "./bulk-deliver-dialog";
@@ -103,6 +104,13 @@ export function BulkActionBar({
               </span>
 
               {availableActions.map((action) => {
+                if (
+                  action === "confirm" &&
+                  count === 1 &&
+                  !selectedSales[0].access?.canConfirm
+                ) {
+                  return null;
+                }
                 const cfg = ACTION_CONFIG[action];
                 return (
                   <Button
@@ -134,6 +142,15 @@ export function BulkActionBar({
         )}
       </AnimatePresence>
 
+      {activeDialog === "confirm" && count === 1 && (
+        <TableConfirmSaleDialog
+          key={selectedSales[0].id}
+          onClose={() => setActiveDialog(null)}
+          onSuccess={handleSuccess}
+          orgSlug={orgSlug}
+          sale={selectedSales[0]}
+        />
+      )}
       <BulkConfirmDialog
         onOpenChange={(v) => !v && setActiveDialog(null)}
         onSuccess={(sales) => {
@@ -141,7 +158,7 @@ export function BulkActionBar({
           setAdvancedSales(sales);
           setNextStep("dispatch");
         }}
-        open={activeDialog === "confirm"}
+        open={activeDialog === "confirm" && count > 1}
         orgSlug={orgSlug}
         selectedSales={selectedSales}
       />

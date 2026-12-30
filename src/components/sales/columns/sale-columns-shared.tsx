@@ -34,15 +34,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useCarriers } from "@/modules/carriers/hooks/use-carriers";
 import { generateRemittanceNumber } from "@/modules/organizations/actions/generate-remittance-number.action";
 import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
@@ -55,6 +46,8 @@ import { useSaleDetailPdf } from "@/modules/sales/hooks/use-sale-detail-pdf";
 import { salesQueryKey } from "@/modules/sales/queries/query-keys";
 import type { SalesOrderWithCustomer } from "@/modules/sales/service/sales.service";
 import { canDownloadSaleDetailPdf } from "@/modules/sales/utils/sale-detail-pdf";
+import { SaleDispatchFields } from "../shared/sale-dispatch-fields";
+import { TableConfirmSaleDialog } from "../shared/table-confirm-sale-dialog";
 
 type SaleActionsCellProps = {
   sale: SalesOrderWithCustomer;
@@ -101,6 +94,7 @@ function SaleMenuAction({
 }
 
 type SaleActionsMenuContentProps = {
+  onConfirm?: () => void;
   canCancelSale: boolean;
   canDeleteSale: boolean;
   canDeliverSale: boolean;
@@ -117,6 +111,7 @@ type SaleActionsMenuContentProps = {
 };
 
 function SaleActionsMenuContent({
+  onConfirm,
   canCancelSale,
   canDeleteSale,
   canDeliverSale,
@@ -151,6 +146,7 @@ function SaleActionsMenuContent({
         </DropdownMenuItem>
       ) : null}
 
+      {onConfirm && <SaleMenuAction label="Confirmar" onSelect={onConfirm} />}
       {canDispatchSale ? (
         <SaleMenuAction label="Despachar" onSelect={onOpenDispatchDialog} />
       ) : null}
@@ -195,6 +191,7 @@ export function SaleActionsCell({ sale, orgSlug }: SaleActionsCellProps) {
   const queryClient = useQueryClient();
   const deletePreSaleMutation = useDeletePreSale(orgSlug);
   const [showCancelDialog, setShowCancelDialog] = useState(false);
+  const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [fallbackOpen, setFallbackOpen] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [isCanceling, setIsCanceling] = useState(false);
@@ -379,14 +376,6 @@ export function SaleActionsCell({ sale, orgSlug }: SaleActionsCellProps) {
     }
   };
 
-  let dispatchPlaceholder = "Ej: 0001-00001234";
-  if (remittanceSettings?.autoEnabled) {
-    dispatchPlaceholder = "Generado automáticamente";
-  }
-  if (isGeneratingRemittance) {
-    dispatchPlaceholder = "Generando...";
-  }
-
   return (
     <>
       <div className="flex justify-end">
@@ -408,6 +397,11 @@ export function SaleActionsCell({ sale, orgSlug }: SaleActionsCellProps) {
                 canDownloadSaleDetailPdf(sale) ? download : undefined
               }
               isDownloadingDetailPdf={isDownloading}
+              onConfirm={
+                sale.status === "DRAFT" && sale.access?.canConfirm
+                  ? () => setShowConfirmDialog(true)
+                  : undefined
+              }
               onOpenCancelDialog={openCancelDialog}
               onOpenDeleteDialog={openDeleteDialog}
               onOpenDeliverDialog={openDeliverDialog}
@@ -419,6 +413,14 @@ export function SaleActionsCell({ sale, orgSlug }: SaleActionsCellProps) {
         </DropdownMenu>
       </div>
 
+      {showConfirmDialog && (
+        <TableConfirmSaleDialog
+          onClose={() => setShowConfirmDialog(false)}
+          onSuccess={() => setShowConfirmDialog(false)}
+          orgSlug={orgSlug}
+          sale={sale}
+        />
+      )}
       <Dialog onOpenChange={setShowCancelDialog} open={showCancelDialog}>
         <StockReentryFallbackDialog
           onConfirm={() => {
@@ -508,52 +510,16 @@ export function SaleActionsCell({ sale, orgSlug }: SaleActionsCellProps) {
             </div>
           ) : null}
 
-          <div className="space-y-2">
-            <Label htmlFor="dispatchRemittance">Número de remito</Label>
-            <Input
-              autoFocus={!remittanceSettings?.autoEnabled}
-              disabled={isGeneratingRemittance}
-              id="dispatchRemittance"
-              onChange={(event) =>
-                setRemittanceNumber(event.target.value.slice(0, 100))
-              }
-              placeholder={dispatchPlaceholder}
-              value={remittanceNumber}
-            />
-            {remittanceSettings?.autoEnabled && (
-              <p className="text-muted-foreground text-xs">
-                Podés editar el número antes de confirmar.
-              </p>
-            )}
-          </div>
-
-          {carriers.length > 0 && (
-            <div className="space-y-2">
-              <Label htmlFor="dispatchCarrier">
-                Transporte{requireCarrier ? "" : " (opcional)"}
-              </Label>
-              <Select
-                onValueChange={(v) =>
-                  setSelectedCarrierId(v === "none" ? null : v)
-                }
-                value={selectedCarrierId ?? "none"}
-              >
-                <SelectTrigger id="dispatchCarrier">
-                  <SelectValue placeholder="Seleccionar transporte..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {!requireCarrier && (
-                    <SelectItem value="none">Sin transporte</SelectItem>
-                  )}
-                  {carriers.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+          <SaleDispatchFields
+            autoEnabled={remittanceSettings?.autoEnabled}
+            carrierId={selectedCarrierId}
+            carriers={carriers}
+            generating={isGeneratingRemittance}
+            onCarrierChange={setSelectedCarrierId}
+            onRemittanceChange={setRemittanceNumber}
+            remittanceNumber={remittanceNumber}
+            requireCarrier={requireCarrier}
+          />
 
           <DialogFooter>
             <Button

@@ -127,6 +127,7 @@ export default async function SaleDetailPage({
         initialMode={initialMode}
         isFullAdvanceQuote={isFullAdvanceQuote}
         isProductionEnabled={organization.production_enabled === true}
+        openConfirmation={resolvedSearchParams?.modo === "confirmar"}
         organizationName={organization.name}
         orgSlug={orgSlug}
         preSaleCreationSnapshot={preSaleCreationSnapshot}
