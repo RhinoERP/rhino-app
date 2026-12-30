@@ -1815,7 +1815,7 @@ export async function processBulkPayment(
       p_customer_id: customerId,
       p_group_id: input.operationId ?? crypto.randomUUID(),
       p_excess_amount: creditBalance,
-      p_notes: sanitizedNotes,
+      p_notes: sanitizedNotes ?? undefined,
       p_payments: allocations.map((allocation) => ({
         accountId: allocation.accountId,
         paymentId: crypto.randomUUID(),

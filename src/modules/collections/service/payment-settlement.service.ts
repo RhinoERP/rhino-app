@@ -51,7 +51,7 @@ export async function mutateReceivableSettlement(
       p_payment_id: input.paymentId,
       p_action: input.action,
       p_payment: input.payment ?? {},
-      p_expected_pending: input.expectedPending ?? null,
+      p_expected_pending: input.expectedPending,
     }
   );
   if (error || !data) {
@@ -80,7 +80,7 @@ export async function mutatePayableSettlement(
     p_payment_id: input.paymentId,
     p_action: input.action,
     p_payment: input.payment ?? {},
-    p_expected_pending: input.expectedPending ?? null,
+    p_expected_pending: input.expectedPending,
   });
   if (error || !data) {
     throw new PaymentSettlementError(

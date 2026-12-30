@@ -11,6 +11,7 @@ import {
 } from "react";
 import { usePermissions } from "@/components/auth/permissions-provider";
 import { CaseUnitQuantityFields } from "@/components/products/case-unit-quantity-fields";
+import { ManualAdjustmentCostFields } from "@/components/stock/manual-adjustment-cost-fields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -55,6 +56,11 @@ import {
 } from "@/modules/inventory/actions/stock.actions";
 import { useInventoryWarehouse } from "@/modules/inventory/hooks/use-inventory-warehouse";
 import { useStockMovementsByVariant } from "@/modules/inventory/hooks/use-stock-movements-by-variant";
+import {
+  type ManualCostBasis,
+  manualCostBoxSize,
+  parseManualAdjustmentCost,
+} from "@/modules/inventory/kardex/manual-adjustment-cost";
 import type { ProductVariantRow } from "@/modules/inventory/service/inventory.service";
 import type {
   Product,
@@ -68,6 +74,7 @@ import { InventoryWarehouseSelector } from "./inventory-warehouse-selector";
 const leadingZerosRegex = /^0+/;
 
 type StockMovementsCardProps = {
+  kardexEnabled: boolean;
   lots: ProductLotWithStatus[];
   movements: StockMovementWithLot[];
   orgSlug: string;
@@ -147,6 +154,7 @@ const formatChange = (
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: UI composition with multiple states
 export function StockMovementsCard({
+  kardexEnabled,
   lots,
   movements,
   orgSlug,
@@ -170,6 +178,10 @@ export function StockMovementsCard({
     useState("increase");
   const [unitQuantity, setUnitQuantity] = useState("");
   const [reason, setReason] = useState("");
+  const [manualCost, setManualCost] = useState("");
+  const [manualCostReason, setManualCostReason] = useState("");
+  const [manualCostBasis, setManualCostBasis] =
+    useState<ManualCostBasis>("box");
   const [inboundLotNumber, setInboundLotNumber] = useState("");
   const [inboundExpiration, setInboundExpiration] = useState("");
   const [noExpiry, setNoExpiry] = useState(false);
@@ -185,6 +197,13 @@ export function StockMovementsCard({
     product.unit_of_measure === "KG" || product.unit_of_measure === "LT";
   const tracksUnits = isWeightBased && Boolean(product.tracks_stock_units);
   const isCaseProduct = product.unit_of_measure === "CAJA";
+  const boxSize = manualCostBoxSize(product);
+  const costBasis = boxSize === null ? "unit" : manualCostBasis;
+  const showManualCost =
+    kardexEnabled &&
+    type === "ADJUSTMENT" &&
+    Number(quantity) > 0 &&
+    !(isCaseProduct && caseAdjustmentDirection === "decrease");
   let quantityLabel = "Cantidad";
   if (product.unit_of_measure === "CAJA") {
     quantityLabel = "Cantidad (unidades individuales)";
@@ -333,6 +352,16 @@ export function StockMovementsCard({
       caseAdjustmentDirection === "decrease"
         ? -normalizedQuantity
         : normalizedQuantity;
+    const cost =
+      showManualCost && manualCost.trim()
+        ? parseManualAdjustmentCost(manualCost, manualCostReason, costBasis)
+        : null;
+    if (cost && !cost.success) {
+      setError(
+        "Ingresá un costo en ARS de hasta cuatro decimales y su motivo o referencia."
+      );
+      return;
+    }
 
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: async branching kept together
     startTransition(async () => {
@@ -375,6 +404,7 @@ export function StockMovementsCard({
           warehouseId: warehouse.warehouseId,
           productId,
           lotId: selectedLotId,
+          manualCost: cost?.data,
           type,
           quantity: quantityForPayload,
           unitQuantity: unitQuantityForPayload,
@@ -392,6 +422,9 @@ export function StockMovementsCard({
       setCaseAdjustmentDirection("increase");
       setUnitQuantity("");
       setReason("");
+      setManualCost("");
+      setManualCostReason("");
+      setManualCostBasis("box");
       setInboundLotNumber("");
       setInboundExpiration("");
       setNoExpiry(false);
@@ -812,6 +845,25 @@ export function StockMovementsCard({
                         </div>
                       )}
 
+                      {showManualCost && (
+                        <ManualAdjustmentCostFields
+                          basis={costBasis}
+                          boxSize={boxSize}
+                          cost={manualCost}
+                          disabled={isPending}
+                          onBasisChange={(next) => {
+                            setManualCostBasis(next);
+                            setManualCost("");
+                            setError(null);
+                          }}
+                          onCostChange={setManualCost}
+                          onReasonChange={setManualCostReason}
+                          optional
+                          reason={manualCostReason}
+                          stockUnit={product.unit_of_measure}
+                        />
+                      )}
+
                       {error && (
                         <div className="rounded-md bg-destructive/10 px-3 py-2 text-destructive text-sm">
                           {error}
@@ -829,6 +881,9 @@ export function StockMovementsCard({
                         setQuantity("");
                         setUnitQuantity("");
                         setReason("");
+                        setManualCost("");
+                        setManualCostReason("");
+                        setManualCostBasis("box");
                         setInboundLotNumber("");
                         setInboundExpiration("");
                         setNoExpiry(false);

@@ -84,6 +84,9 @@ export async function createStockMovementAction(
     });
     revalidatePath(`/org/${input.orgSlug}/stock`);
     revalidatePath(`/org/${input.orgSlug}/stock/${input.productId}`);
+    if (input.manualCost) {
+      revalidatePath(`/org/${input.orgSlug}/stock/kardex`);
+    }
 
     return {
       success: true,

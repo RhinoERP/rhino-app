@@ -17,6 +17,7 @@ export async function updateOrgSettingsAction(
   try {
     const {
       remittance_mask_printing_enabled: _platformFeatureFlag,
+      kardex_enabled: _kardexActivation,
       ...allowedPatch
     } = patch;
     const settings = await updateOrgSettings(orgSlug, allowedPatch);

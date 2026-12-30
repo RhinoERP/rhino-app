@@ -24,6 +24,7 @@ import {
 } from "@/modules/inventory/service/inventory.service";
 import { getStockReadScope } from "@/modules/inventory/utils/stock-read-scope";
 import { guardOrganizationPermissionAccess } from "@/modules/organizations/service/module-access.service";
+import { getOrgSettings } from "@/modules/organizations/service/org-settings.service";
 import {
   getOrganizationBySlug,
   getOrganizationLayoutData,
@@ -86,6 +87,7 @@ export default async function ProductDetailsPage({
     taxes,
     taxIds,
     org,
+    settings,
   ] = await Promise.all([
     getProductDetail(orgSlug, productId),
     getProductLots(orgSlug, productId),
@@ -95,6 +97,7 @@ export default async function ProductDetailsPage({
     getActiveTaxesByOrgSlug(orgSlug),
     getProductTaxIds(orgSlug, productId),
     getOrganizationBySlug(orgSlug),
+    getOrgSettings(orgSlug),
   ]);
 
   const isProductionEnabled = org
@@ -203,6 +206,7 @@ export default async function ProductDetailsPage({
           {/* Stock Movements - Hidden on mobile (not relevant for sellers) */}
           <div className="hidden lg:block">
             <StockMovementsCard
+              kardexEnabled={settings.kardex_enabled}
               lots={lots}
               movements={movements}
               orgSlug={orgSlug}
