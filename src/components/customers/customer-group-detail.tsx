@@ -88,7 +88,11 @@ function DebtOverview({
     );
   }
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div
+      className={
+        summary.length > 1 ? "grid gap-4 lg:grid-cols-2" : "grid gap-4"
+      }
+    >
       {summary.map((bucket) => (
         <Card key={bucket.currency}>
           <CardHeader className="pb-2">

@@ -71,6 +71,11 @@ describe("carga de grupos de clientes", () => {
       { openOnly: true, includeLastPayment: false }
     );
     expect(result.members).toHaveLength(2);
+    expect(result.members.map((member) => member.customer_id)).toEqual([
+      "cliente-a",
+      "cliente-b",
+    ]);
+    expect(result.customers).toHaveLength(1);
     expect(result.customers[0]).toEqual({
       id: "cliente-a",
       name: "Cliente A",

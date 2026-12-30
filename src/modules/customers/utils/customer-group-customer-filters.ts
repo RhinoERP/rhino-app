@@ -15,7 +15,6 @@ export type GroupCustomerFilters = {
   sellerId: string;
   city: string;
   province: string;
-  status: "all" | "active" | "inactive";
 };
 
 export const ALL_CUSTOMERS = "__all__";
@@ -50,6 +49,7 @@ export function filterGroupCustomers(
   const search = normalize(filters.search);
   return customers.filter(
     (customer) =>
+      customer.isActive &&
       (!search ||
         [
           customer.name,
@@ -64,8 +64,6 @@ export function filterGroupCustomers(
       (filters.city === ALL_CUSTOMERS ||
         normalize(customer.city ?? "") === normalize(filters.city)) &&
       (filters.province === ALL_CUSTOMERS ||
-        normalize(customer.province ?? "") === normalize(filters.province)) &&
-      (filters.status === "all" ||
-        customer.isActive === (filters.status === "active"))
+        normalize(customer.province ?? "") === normalize(filters.province))
   );
 }

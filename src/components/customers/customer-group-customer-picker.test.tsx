@@ -62,6 +62,17 @@ const customers: GroupPickerCustomer[] = [
     province: "Córdoba",
     isActive: false,
   },
+  {
+    id: "3",
+    name: "Cliente tres",
+    fantasyName: null,
+    clientNumber: "3",
+    cuit: null,
+    sellerId: "vendedor-2",
+    city: "Córdoba",
+    province: "Córdoba",
+    isActive: true,
+  },
 ];
 
 function Fixture() {
@@ -113,8 +124,9 @@ describe("selector de clientes del grupo", () => {
     choose(0, "vendedor-2");
     choose(1, "Córdoba");
     choose(2, "Córdoba");
-    choose(3, "inactive");
-    expect(container.textContent).toContain("Cliente dos");
+    expect(container.querySelectorAll("select")).toHaveLength(3);
+    expect(container.textContent).toContain("Cliente tres");
+    expect(container.textContent).not.toContain("Cliente dos");
     expect(container.textContent).not.toContain("Cliente uno");
     expect(container.textContent).toContain("1 seleccionado");
 
@@ -124,6 +136,7 @@ describe("selector de clientes del grupo", () => {
         ?.click();
     });
     expect(container.textContent).toContain("Cliente uno");
+    expect(container.textContent).not.toContain("Cliente dos");
     expect(
       container.querySelector<HTMLInputElement>('input[type="checkbox"]')
         ?.checked
@@ -158,12 +171,13 @@ describe("selector de clientes del grupo", () => {
       )
     );
     choose(0, "vendedor-2");
+    expect(container.textContent).not.toContain("Cliente dos");
     const add = [...container.querySelectorAll("button")].find(
       (button) => button.textContent === "Agregar"
     );
     expect(add?.textContent).toBe("Agregar");
     act(() => add?.click());
-    expect(onAdd).toHaveBeenCalledWith("2");
+    expect(onAdd).toHaveBeenCalledWith("3");
 
     act(() =>
       root.render(

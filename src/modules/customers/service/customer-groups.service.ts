@@ -19,6 +19,24 @@ async function context(orgSlug: string) {
   return { db, organizationId: org.id };
 }
 
+async function ensureActiveCustomers(
+  db: SupabaseClient,
+  organizationId: string,
+  customerIds: string[]
+) {
+  const { data, error } = await db
+    .from("customers")
+    .select("id")
+    .eq("organization_id", organizationId)
+    .eq("is_active", true)
+    .in("id", customerIds);
+  if (error || data?.length !== customerIds.length) {
+    throw new Error(
+      "Solo se pueden agregar clientes activos de esta organización"
+    );
+  }
+}
+
 export async function getCustomerGroups(orgSlug: string) {
   const { db, organizationId } = await context(orgSlug);
   const [{ data: groups, error }, { data: memberships, error: membersError }] =
@@ -64,6 +82,7 @@ export async function createCustomerGroup(
   ) {
     throw new Error("Seleccioná clientes sin repetir");
   }
+  await ensureActiveCustomers(db, organizationId, customerIds);
 
   const { data: group, error } = await db
     .from("customer_groups")
@@ -98,6 +117,7 @@ export async function addCustomerToGroup(
   customerId: string
 ) {
   const { db, organizationId } = await context(orgSlug);
+  await ensureActiveCustomers(db, organizationId, [customerId]);
   const { error } = await db.from("customer_group_members").insert({
     organization_id: organizationId,
     group_id: groupId,

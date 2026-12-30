@@ -45,19 +45,21 @@ export async function getCustomerGroupsPageData(
   return {
     groups: groupData.groups,
     members,
-    customers: customers.map(
-      (customer): GroupPickerCustomer => ({
-        id: customer.id,
-        name: customer.business_name,
-        fantasyName: customer.fantasy_name,
-        clientNumber: customer.client_number,
-        cuit: customer.cuit,
-        sellerId: customer.assigned_seller_id,
-        city: customer.city,
-        province: customer.province,
-        isActive: customer.is_active === true,
-      })
-    ),
+    customers: customers
+      .filter((customer) => customer.is_active === true)
+      .map(
+        (customer): GroupPickerCustomer => ({
+          id: customer.id,
+          name: customer.business_name,
+          fantasyName: customer.fantasy_name,
+          clientNumber: customer.client_number,
+          cuit: customer.cuit,
+          sellerId: customer.assigned_seller_id,
+          city: customer.city,
+          province: customer.province,
+          isActive: customer.is_active === true,
+        })
+      ),
     accounts,
     canManage:
       access.isOrganizationAdmin ||

@@ -10,6 +10,8 @@ vi.mock("@/modules/customers/actions/customer-groups.action", () => ({
   changeCustomerGroupAction: vi.fn(),
 }));
 
+const singleCurrencyGrid = /aria-label="Resumen de deuda".*?class="grid gap-4"/;
+
 const shared = {
   orgSlug: "empresa",
   groups: [{ id: "group-1", name: "Sucursales Norte" }],
@@ -63,10 +65,24 @@ describe("pantallas de grupos de clientes", () => {
   it("muestra resumen, integrantes y facturas con estado vencido en la ficha", () => {
     const html = renderToStaticMarkup(<CustomerGroupDetail {...shared} />);
     expect(html).toContain("Resumen de deuda");
+    expect(html).toMatch(singleCurrencyGrid);
     expect(html).toContain("Local A");
     expect(html).toContain("FC-100");
     expect(html).toContain("Vencida");
     expect(html).toContain("Volver a grupos");
+  });
+
+  it("distribuye en columnas el resumen solo cuando hay varias monedas", () => {
+    const html = renderToStaticMarkup(
+      <CustomerGroupDetail
+        {...shared}
+        accounts={[
+          ...shared.accounts,
+          { ...shared.accounts[0], id: "account-usd", currency: "USD" },
+        ]}
+      />
+    );
+    expect(html).toContain('class="grid gap-4 lg:grid-cols-2"');
   });
 
   it("muestra solo diez comprobantes por página inicialmente", () => {

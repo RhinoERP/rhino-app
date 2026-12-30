@@ -49,30 +49,27 @@ const defaults: GroupCustomerFilters = {
   sellerId: ALL_CUSTOMERS,
   city: ALL_CUSTOMERS,
   province: ALL_CUSTOMERS,
-  status: "all",
 };
 
 describe("filtros de selección de clientes para grupos", () => {
-  it("permite combinar vendedor, localidad, provincia y estado", () => {
+  it("permite combinar vendedor, localidad y provincia sin ofrecer inactivos", () => {
     expect(
       filterGroupCustomers(customers, {
         ...defaults,
         sellerId: "seller-1",
         city: "Rosario",
         province: "Santa Fe",
-        status: "active",
       }).map((customer) => customer.id)
     ).toEqual(["1"]);
     expect(
       filterGroupCustomers(customers, {
         ...defaults,
-        sellerId: "seller-1",
-        status: "inactive",
+        sellerId: "seller-2",
       })
     ).toEqual([]);
   });
 
-  it("encuentra clientes sin vendedor y permite filtrar inactivos", () => {
+  it("encuentra clientes sin vendedor y nunca devuelve inactivos", () => {
     expect(
       filterGroupCustomers(customers, {
         ...defaults,
@@ -80,11 +77,11 @@ describe("filtros de selección de clientes para grupos", () => {
       }).map((customer) => customer.id)
     ).toEqual(["3"]);
     expect(
-      filterGroupCustomers(customers, {
-        ...defaults,
-        status: "inactive",
-      }).map((customer) => customer.id)
-    ).toEqual(["2"]);
+      filterGroupCustomers(customers, defaults).map((customer) => customer.id)
+    ).toEqual(["1", "3"]);
+    expect(
+      filterGroupCustomers(customers, { ...defaults, search: "200" })
+    ).toEqual([]);
   });
 
   it("busca por razón social, nombre de fantasía, CUIT o número de cliente", () => {
@@ -119,7 +116,7 @@ describe("filtros de selección de clientes para grupos", () => {
   it("maneja búsqueda vacía, valores ausentes y combinaciones sin resultados", () => {
     expect(
       filterGroupCustomers(customers, { ...defaults, search: "   " })
-    ).toHaveLength(3);
+    ).toHaveLength(2);
     expect(
       filterGroupCustomers(customers, {
         ...defaults,
