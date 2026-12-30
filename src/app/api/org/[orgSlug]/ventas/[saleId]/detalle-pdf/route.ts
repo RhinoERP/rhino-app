@@ -5,9 +5,11 @@ import { renderHtmlToPdfBuffer } from "@/modules/arca/server/html-to-pdf.service
 import { getOrganizationLayoutData } from "@/modules/organizations/service/organizations.service";
 import { isOrganizationModuleEnabled } from "@/modules/organizations/utils/module-flags";
 import { READ_PERMISSIONS } from "@/modules/organizations/utils/permission-groups";
+import { getSaleDetailPdfLinkedRemittances } from "@/modules/sales/server/sale-detail-pdf-dispatch.service";
 import {
   buildSaleDetailPdfHtml,
   getSaleDetailPdfFilename,
+  showsSaleDetailPdfDocuments,
 } from "@/modules/sales/server/sale-detail-pdf-document";
 import { getSalesOrderById } from "@/modules/sales/service/sales.service";
 import { canDownloadSaleDetailPdf } from "@/modules/sales/utils/sale-detail-pdf";
@@ -70,7 +72,20 @@ export async function GET(
       return notFound();
     }
 
-    const html = buildSaleDetailPdfHtml(sale, layout.currentOrganization.name);
+    const canReadOrders = layout.permissions.some(
+      (permission) =>
+        permission === "organization.admin" ||
+        READ_PERMISSIONS.orders.includes(permission)
+    );
+    const linkedRemittances =
+      canReadOrders && showsSaleDetailPdfDocuments(sale.status)
+        ? await getSaleDetailPdfLinkedRemittances(orgSlug, sale)
+        : [];
+    const html = buildSaleDetailPdfHtml(
+      sale,
+      layout.currentOrganization.name,
+      linkedRemittances
+    );
     const content = await renderHtmlToPdfBuffer(html);
     return new Response(new Uint8Array(content), {
       headers: {

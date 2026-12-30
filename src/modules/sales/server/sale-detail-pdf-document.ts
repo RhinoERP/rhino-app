@@ -1,4 +1,4 @@
-import { formatCurrency, formatDateOnly } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateOnly } from "@/lib/format";
 import { formatCaseUnitQuantityCompact } from "@/modules/inventory/utils/case-units";
 import type {
   SalesOrderDetail,
@@ -16,6 +16,21 @@ const statusLabels: Record<SalesOrderDetail["status"], string> = {
 
 const measureLabels = { KG: "kg", LT: "l", MT: "m" };
 const number = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 4 });
+const trailingDigits = /[0-9]+$/;
+const leadingZeros = /^0+/;
+
+export type SaleDetailPdfRemittance = {
+  number: string;
+  dispatchedAt: string | null;
+};
+
+export function showsSaleDetailPdfDocuments(
+  status: SalesOrderDetail["status"]
+) {
+  return (
+    status === "CONFIRMED" || status === "DISPATCH" || status === "DELIVERED"
+  );
+}
 
 const htmlEntities: Record<string, string> = {
   "&": "&amp;",
@@ -31,6 +46,74 @@ function escapeHtml(text: string): string {
 
 function getDisplayReference(sale: SalesOrderDetail): string {
   return String(sale.sale_number ?? sale.id.slice(0, 8));
+}
+
+function formatDispatchDate(value: string | null): string {
+  return formatDate(value ?? undefined, { day: "2-digit", month: "2-digit" });
+}
+
+function remittanceNumberKey(value: string): string {
+  return value
+    .toUpperCase()
+    .replace(
+      trailingDigits,
+      (digits) => `#${digits.replace(leadingZeros, "") || "0"}`
+    );
+}
+
+function collectRemittances(
+  sale: SalesOrderDetail,
+  linkedRemittances: readonly SaleDetailPdfRemittance[]
+) {
+  const remittances = new Map<string, SaleDetailPdfRemittance>();
+  for (const entry of [
+    ...linkedRemittances,
+    { number: sale.remittance_number ?? "", dispatchedAt: sale.dispatched_at },
+  ]) {
+    const reference = entry.number.trim();
+    if (!reference) {
+      continue;
+    }
+    const key = remittanceNumberKey(reference);
+    const existing = remittances.get(key);
+    remittances.set(key, {
+      number: existing?.number ?? reference,
+      dispatchedAt: existing?.dispatchedAt ?? entry.dispatchedAt,
+    });
+  }
+  return [...remittances.values()];
+}
+
+function renderDocumentReferences(
+  sale: SalesOrderDetail,
+  linkedRemittances: readonly SaleDetailPdfRemittance[]
+): string {
+  if (!showsSaleDetailPdfDocuments(sale.status)) {
+    return "";
+  }
+  const remittances = collectRemittances(sale, linkedRemittances);
+  const invoice = sale.invoice_number?.trim();
+  const showDispatchDate = sale.status !== "CONFIRMED";
+  const saleDispatchDate = showDispatchDate
+    ? formatDispatchDate(sale.dispatched_at)
+    : "";
+
+  return [
+    invoice
+      ? `<p class="muted">N.º de factura: ${escapeHtml(invoice)}</p>`
+      : "",
+    saleDispatchDate
+      ? `<p class="muted">Fecha de despacho: ${escapeHtml(saleDispatchDate)}</p>`
+      : "",
+    ...remittances.map(({ number: reference, dispatchedAt }) => {
+      const date = showDispatchDate ? formatDispatchDate(dispatchedAt) : "";
+      const detail =
+        date && (remittances.length > 1 || date !== saleDispatchDate)
+          ? ` · Fecha de despacho: ${escapeHtml(date)}`
+          : "";
+      return `<p class="muted">N.º de remito: ${escapeHtml(reference)}${detail}</p>`;
+    }),
+  ].join("");
 }
 
 export function getSaleDetailPdfFilename(sale: SalesOrderDetail): string {
@@ -134,7 +217,8 @@ function renderSummary(sale: SalesOrderDetail, currency: string): string {
 
 export function buildSaleDetailPdfHtml(
   sale: SalesOrderDetail,
-  organizationName: string
+  organizationName: string,
+  linkedRemittances: readonly SaleDetailPdfRemittance[] = []
 ): string {
   const type = sale.status === "DRAFT" ? "preventa" : "venta";
   const title = `Detalle de ${type} N.º ${getDisplayReference(sale)}`;
@@ -174,6 +258,7 @@ export function buildSaleDetailPdfHtml(
     <p>${escapeHtml(organizationName)}</p>
     <h1>${escapeHtml(title)}</h1>
     <p class="muted">Fecha: ${escapeHtml(formatDateOnly(sale.sale_date))} · Estado: ${escapeHtml(statusLabels[sale.status])} · Moneda: ${escapeHtml(currency)}</p>
+    ${renderDocumentReferences(sale, linkedRemittances)}
   </header>
   <section class="info" aria-label="Cliente">
     <p><strong>Cliente:</strong> ${escapeHtml(customerName)}</p>

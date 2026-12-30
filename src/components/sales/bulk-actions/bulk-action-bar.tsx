@@ -12,12 +12,14 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
 import type { SalesOrderWithCustomer } from "@/modules/sales/service/sales.service";
+import { canDownloadSaleDetailPdf } from "@/modules/sales/utils/sale-detail-pdf";
 import { SaleNextStepsDialog } from "../shared/sale-next-steps-dialog";
 import { BulkCancelDialog } from "./bulk-cancel-dialog";
 import { BulkConfirmDialog } from "./bulk-confirm-dialog";
 import { BulkDeliverDialog } from "./bulk-deliver-dialog";
 import { BulkDispatchDialog } from "./bulk-dispatch-dialog";
 import { BulkInvoiceDialog } from "./bulk-invoice-dialog";
+import { BulkSaleDetailPdf } from "./bulk-sale-detail-pdf";
 
 type BulkAction = "confirm" | "dispatch" | "deliver" | "invoice" | "cancel";
 
@@ -114,6 +116,10 @@ export function BulkActionBar({
                   </Button>
                 );
               })}
+
+              {selectedSales.every(canDownloadSaleDetailPdf) && (
+                <BulkSaleDetailPdf orgSlug={orgSlug} sales={selectedSales} />
+              )}
 
               <Button
                 className="ml-1"

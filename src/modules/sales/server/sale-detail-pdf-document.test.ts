@@ -51,6 +51,62 @@ function saleFixture(items: SalesOrderItemDetail[]): SalesOrderDetail {
 }
 
 describe("contenido del PDF de detalle", () => {
+  it.each([
+    "DRAFT",
+    "INCOMPLETE",
+    "CANCELLED",
+    "CONFIRMED",
+  ] as const)("muestra comprobantes solo a partir de la confirmación (%s)", (status) => {
+    const html = buildSaleDetailPdfHtml(
+      {
+        ...saleFixture([]),
+        status,
+        invoice_number: "0001-00000420",
+        remittance_number: "R-42",
+        dispatched_at: "2026-12-30T01:30:00Z",
+      },
+      "Distribuidora"
+    );
+
+    expect(html.includes("N.º de factura: 0001-00000420")).toBe(
+      status === "CONFIRMED"
+    );
+    expect(html.includes("N.º de remito: R-42")).toBe(status === "CONFIRMED");
+    expect(html).not.toContain("Fecha de despacho:");
+  });
+
+  it.each([
+    "DISPATCH",
+    "DELIVERED",
+  ] as const)("agrupa remitos y conserva las fechas de despacho de Argentina (%s)", (status) => {
+    const html = buildSaleDetailPdfHtml(
+      {
+        ...saleFixture([]),
+        status,
+        invoice_number: " ",
+        remittance_number: "R-0042",
+        dispatched_at: "2026-12-30T15:00:00Z",
+      },
+      "Distribuidora",
+      [
+        { number: "R-42", dispatchedAt: "2026-12-30T01:30:00Z" },
+        { number: "R-43", dispatchedAt: "2026-12-30T15:00:00Z" },
+        { number: "R-44", dispatchedAt: null },
+      ]
+    );
+
+    expect(html).toContain("Fecha de despacho: 30/12/2026</p>");
+    expect(html).toContain(
+      "N.º de remito: R-42 · Fecha de despacho: 29/12/2026"
+    );
+    expect(html).toContain(
+      "N.º de remito: R-43 · Fecha de despacho: 30/12/2026"
+    );
+    expect(html).toContain("N.º de remito: R-44</p>");
+    expect(html).not.toContain("R-0042");
+    expect(html).not.toContain("N.º de factura:");
+  });
+
   it("conserva subtotales, descuentos, impuestos y total en la moneda de la venta", () => {
     const sale = saleFixture([
       line({ subtotal: 0, discountPercent: 100, discountAmount: 100 }),

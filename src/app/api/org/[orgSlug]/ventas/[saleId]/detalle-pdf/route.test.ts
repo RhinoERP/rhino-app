@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   getOrganizationLayoutData: vi.fn(),
   getOrganizationBySlug: vi.fn(),
   createClient: vi.fn(),
+  readLinkedRemittances: vi.fn(),
   renderPdf: vi.fn(),
 }));
 
@@ -24,6 +25,9 @@ vi.mock("@/modules/organizations/service/members.service", () => ({
 }));
 vi.mock("@/modules/arca/server/html-to-pdf.service", () => ({
   renderHtmlToPdfBuffer: mocks.renderPdf,
+}));
+vi.mock("@/modules/sales/server/sale-detail-pdf-dispatch.service", () => ({
+  getSaleDetailPdfLinkedRemittances: mocks.readLinkedRemittances,
 }));
 
 const params = {
@@ -116,6 +120,35 @@ describe("descarga de detalle de venta mayorista", () => {
     expect(await response.text()).toBe("%PDF-test");
     expect(mocks.renderPdf).toHaveBeenCalledWith(
       expect.stringContaining(`Detalle de ${kind} N.º 42`)
+    );
+    expect(mocks.readLinkedRemittances).not.toHaveBeenCalled();
+  });
+
+  it("incluye los remitos del pedido solo después de autorizar la venta", async () => {
+    const permissions = ["sales.read", "orders.read"];
+    mocks.getOrganizationLayoutData.mockResolvedValue({
+      currentOrganization: organization,
+      permissions,
+    });
+    mocks.readLinkedRemittances.mockResolvedValue([
+      { number: "R-43", dispatchedAt: null },
+    ]);
+    mockSessionSale({ user_id: "seller-b" }, permissions);
+    expect((await download()).status).toBe(404);
+    expect(mocks.readLinkedRemittances).not.toHaveBeenCalled();
+
+    mockSessionSale({ status: "DRAFT" }, permissions);
+    expect((await download()).status).toBe(200);
+    expect(mocks.readLinkedRemittances).not.toHaveBeenCalled();
+
+    mockSessionSale({ status: "DISPATCH" }, permissions);
+    expect((await download()).status).toBe(200);
+    expect(mocks.readLinkedRemittances).toHaveBeenCalledWith(
+      params.orgSlug,
+      expect.objectContaining({ id: params.saleId, organization_id: "org-a" })
+    );
+    expect(mocks.renderPdf).toHaveBeenLastCalledWith(
+      expect.stringContaining("N.º de remito: R-43")
     );
   });
 
