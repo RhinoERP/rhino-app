@@ -180,8 +180,8 @@ function Bars({
             <tr className="border-t" key={r.key}>
               <td className="px-3 py-2">{r.key}</td>
               <td className="px-3 py-2">
-                <div className="flex items-center gap-2">
-                  <div className="h-2 w-32 overflow-hidden rounded-full bg-muted">
+                <div className="flex items-center gap-2 whitespace-nowrap">
+                  <div className="h-2 w-24 shrink-0 overflow-hidden rounded-full bg-muted">
                     <div
                       className="h-full rounded-full bg-teal-500"
                       style={{
@@ -462,7 +462,7 @@ export function DevelopmentView() {
         <CustomersChart months={data.months} />
       </SectionCard>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 2xl:grid-cols-2">
         <SectionCard
           description="Qué % de los clientes activos compra cada uno"
           right={

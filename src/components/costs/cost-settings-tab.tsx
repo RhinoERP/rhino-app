@@ -232,6 +232,11 @@ function ProfitSection({
   onChange: (v: CostSettings["profit"]) => void;
   disabled: boolean;
 }) {
+  const [text, setText] = useState<Record<ProfitField, string>>(() => ({
+    iibbPct: String(value.iibbPct),
+    bankTaxPct: String(value.bankTaxPct),
+    monthlyRatePct: String(value.monthlyRatePct),
+  }));
   return (
     <Section
       text="Para la rentabilidad económica (margen − impuestos) y la ajustada por financiación (− costo de los plazos)."
@@ -247,10 +252,11 @@ function ProfitSection({
               disabled={disabled}
               id={`profit-${f.key}`}
               inputMode="decimal"
-              onChange={(e) =>
-                onChange({ ...value, [f.key]: parseNum(e.target.value) })
-              }
-              value={String(value[f.key])}
+              onChange={(e) => {
+                setText((t) => ({ ...t, [f.key]: e.target.value }));
+                onChange({ ...value, [f.key]: parseNum(e.target.value) });
+              }}
+              value={text[f.key]}
             />
             <p className="text-muted-foreground text-xs">{f.help}</p>
           </div>

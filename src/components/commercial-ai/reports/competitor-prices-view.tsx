@@ -91,7 +91,7 @@ function ProductSearch({
   const [results, setResults] = useState<Found[]>([]);
   useEffect(() => {
     const q = text.trim();
-    if (q.length < 2) {
+    if (q.length < 2 || q === value?.name) {
       setResults([]);
       return;
     }
@@ -106,7 +106,7 @@ function ProductSearch({
       alive = false;
       clearTimeout(t);
     };
-  }, [orgSlug, text]);
+  }, [orgSlug, text, value?.name]);
   return (
     <div className="space-y-1.5">
       <Label htmlFor="comp-producto">Nuestro producto</Label>
@@ -176,6 +176,7 @@ function AddPriceDialog({
   const [place, setPlace] = useState("");
   const [note, setNote] = useState("");
   const [busy, start] = useTransition();
+  const [resetKey, setResetKey] = useState(0);
   const value = toNum(price);
   const diff =
     product?.price && value > 0 ? (product.price - value) / value : null;
@@ -208,6 +209,7 @@ function AddPriceDialog({
       onSaved();
       if (again) {
         setProduct(null);
+        setResetKey((k) => k + 1);
       } else {
         onOpenChange(false);
       }
@@ -226,6 +228,7 @@ function AddPriceDialog({
         </DialogHeader>
         <div className="space-y-3">
           <ProductSearch
+            key={resetKey}
             onPick={setProduct}
             orgSlug={orgSlug}
             value={product}

@@ -346,11 +346,11 @@ export function StagesPanel({
               <ul className="border-t">
                 {list.map((c) => (
                   <li
-                    className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-sm first:border-t-0"
+                    className="flex items-center justify-between gap-3 border-t px-3 py-2 text-sm first:border-t-0"
                     key={c.customerId}
                   >
                     <button
-                      className="min-w-0 text-left hover:underline"
+                      className="min-w-0 flex-1 text-left hover:underline"
                       onClick={() => onOpenCustomer(c.customerId)}
                       type="button"
                     >
@@ -360,7 +360,7 @@ export function StagesPanel({
                         cobro {formatDate(c.ultimoCobro)}
                       </span>
                     </button>
-                    <span className="flex items-center gap-2">
+                    <span className="flex shrink-0 items-center gap-2">
                       <span className="text-right tabular-nums">
                         {money(c.vencido)}
                         <span className="block text-muted-foreground text-xs">
@@ -506,7 +506,7 @@ export function PromiseDialog({
     if (!customer) {
       return;
     }
-    const value = toNum(amount);
+    const value = amount.trim() ? toNum(amount) : Math.round(customer.vencido);
     if (!(value > 0)) {
       toast.error("Indicá el monto.");
       return;

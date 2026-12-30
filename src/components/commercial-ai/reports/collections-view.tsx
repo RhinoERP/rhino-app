@@ -55,6 +55,13 @@ function trend(now: number | null, before: number | null): string {
   return `${sign}${Math.round(diff)}`;
 }
 
+function vencidoTone(now: number, before: number): "good" | "bad" | null {
+  if (Math.abs(now - before) < 1) {
+    return null;
+  }
+  return now > before ? "bad" : "good";
+}
+
 function GoalsRow({ goals }: { goals: GoalCheck[] }) {
   if (!goals.length) {
     return null;
@@ -101,7 +108,7 @@ function Header({ data }: { data: CollectionsData }) {
       <Stat
         label="Vencido"
         note={`${pct(now.pctVencido)} de la deuda · a principio de mes ${money(monthStart.vencido)}`}
-        tone={now.vencido > monthStart.vencido ? "bad" : "good"}
+        tone={vencidoTone(now.vencido, monthStart.vencido)}
         value={money(now.vencido)}
       />
       <Stat
