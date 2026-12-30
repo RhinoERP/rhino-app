@@ -2,6 +2,8 @@ import "server-only";
 
 import type Anthropic from "@anthropic-ai/sdk";
 import { createAdminClient } from "@/lib/supabase/admin-client";
+import { normalizeCompetitor } from "../reports/competitors";
+import { insertCompetitorPrice } from "../reports/competitors.service";
 import type { AssistantChannel } from "../service/assistant.service";
 import type { CommercialAiSnapshot, VisitResult } from "../types";
 import {
@@ -79,6 +81,36 @@ const SELLER_TOOLS: Anthropic.Beta.BetaTool[] = [
         que: { type: "string", description: "Qué hay que hacer." },
       },
       required: ["cliente_id", "fecha", "que"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "registrar_precio_competencia",
+    description:
+      "Anota un precio de la competencia que vio el vendedor (en un cliente, una góndola o una lista): producto nuestro equivalente, competidor y precio por unidad o por kilo, igual que nuestra lista. Buscá antes el producto con buscar_productos.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        producto_id: { type: "string", description: "De buscar_productos." },
+        competidor: {
+          type: "string",
+          description: "Nombre del distribuidor o marca competidora.",
+        },
+        precio: {
+          type: "number",
+          description: "Precio por unidad, o por kilo en productos por peso.",
+        },
+        lugar: {
+          type: ["string", "null"],
+          description: "Dónde lo vio (cliente, local, zona), si lo dijo.",
+        },
+        cliente_id: {
+          type: ["string", "null"],
+          description: "Id del cliente donde lo vio, si es de la cartera.",
+        },
+      },
+      required: ["producto_id", "competidor", "precio", "lugar", "cliente_id"],
       additionalProperties: false,
     },
   },
@@ -256,6 +288,49 @@ async function createReminder(
   return { guardado: true, cliente: customer.name, fecha: date, que: body };
 }
 
+async function registerCompetitorPrice(
+  snapshot: CommercialAiSnapshot,
+  input: Record<string, unknown>
+) {
+  const price = Number(input.precio);
+  const competitor = normalizeCompetitor(String(input.competidor ?? ""));
+  if (!(price > 0)) {
+    throw new SellerToolError("Falta el precio.");
+  }
+  if (competitor.length < 2) {
+    throw new SellerToolError("Falta el nombre del competidor.");
+  }
+  const place =
+    String(input.lugar ?? "")
+      .trim()
+      .slice(0, 120) || null;
+  const customerId = input.cliente_id ? String(input.cliente_id) : null;
+  try {
+    const { product } = await insertCompetitorPrice({
+      organizationId: snapshot.organizationId,
+      userId: snapshot.currentUserId,
+      productId: String(input.producto_id ?? ""),
+      competitor,
+      price,
+      date: snapshot.today,
+      place,
+      note: null,
+      customerId,
+      source: "whatsapp",
+    });
+    return {
+      guardado: true,
+      producto: product,
+      competidor: competitor,
+      precio: price,
+    };
+  } catch (error) {
+    throw new SellerToolError(
+      error instanceof Error ? error.message : "No se pudo guardar."
+    );
+  }
+}
+
 const HANDLERS: Record<
   string,
   (snapshot: CommercialAiSnapshot, input: Record<string, unknown>) => unknown
@@ -263,6 +338,7 @@ const HANDLERS: Record<
   registrar_visita: registerVisit,
   crear_recordatorio: createReminder,
   buscar_productos: searchProducts,
+  registrar_precio_competencia: registerCompetitorPrice,
   preparar_pedido: prepareOrderDraft,
 };
 
@@ -281,6 +357,7 @@ const WHATSAPP_PROMPT = `CANAL: WhatsApp. El vendedor te escribe desde la calle.
 - Si cuenta una visita o charla con un cliente, usá registrar_visita. Si dice que tiene que volver, llamar o mandar algo otro día, usá crear_recordatorio. Si no sabés qué cliente es, usá buscar_clientes; si hay más de uno parecido, preguntale cuál.
 - Después de guardar, confirmá en una línea qué anotaste. No inventes datos que no dijo.
 - Si pide un mensaje para un cliente, escribilo listo para reenviar.
+- PRECIOS DE LA COMPETENCIA: si cuenta a cuánto vende otro distribuidor o marca ("Lácteos Sur tiene el cremoso a 7200"), buscá nuestro producto equivalente con buscar_productos y anotalo con registrar_precio_competencia. Confirmá en una línea comparando con nuestro precio de lista.
 - PEDIDOS: si quiere cargar un pedido, identificá el cliente (buscar_clientes) y cada producto (buscar_productos con cliente_id). Si un producto tiene varias opciones parecidas, preguntá cuál antes de seguir. En productos por peso que cuentan piezas, si dijo "5 cremosos" u "hormas" son piezas (en_piezas true); si dijo kilos, en_piezas false. Después llamá preparar_pedido y respondé con el resumen_para_el_vendedor tal cual, sin agregar nada. Nunca digas que el pedido está cargado: se carga solo cuando él responde "sí". Si pide cambios, volvé a llamar preparar_pedido con el pedido completo.`;
 
 function scopeRule(snapshot: CommercialAiSnapshot): string {

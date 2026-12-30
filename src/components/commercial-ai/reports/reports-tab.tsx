@@ -80,7 +80,10 @@ import { RhinoAvatar } from "../rhino/rhino-avatar";
 import { useCommercialAi } from "../shared";
 import { BuilderPanel } from "./builder-panel";
 import { ChartGlyph, GROUP_COLORS } from "./chart-glyph";
+import { CollectionsView } from "./collections-view";
+import { CompetitorPricesView } from "./competitor-prices-view";
 import { DashboardView } from "./dashboard-view";
+import { DevelopmentView } from "./development-view";
 import { ReportBody } from "./report-body";
 import { downloadCsv, downloadExcel } from "./report-format";
 import { downloadPdf } from "./report-pdf";
@@ -911,10 +914,18 @@ function ReportsBuilder() {
   );
 }
 
-type ReportsView = "tablero" | "reportes";
+type ReportsView =
+  | "tablero"
+  | "cobranzas"
+  | "desarrollo"
+  | "precios"
+  | "reportes";
 
 const VIEWS: { key: ReportsView; label: string }[] = [
   { key: "tablero", label: "Tablero comercial" },
+  { key: "cobranzas", label: "Cobranzas" },
+  { key: "desarrollo", label: "Desarrollo comercial" },
+  { key: "precios", label: "Precios de la competencia" },
   { key: "reportes", label: "Reportes a medida" },
 ];
 
@@ -922,16 +933,23 @@ const VIEWS: { key: ReportsView; label: string }[] = [
 export function ReportsTab() {
   const [view, setView] = useState<ReportsView>("tablero");
 
-  // El link de un reporte guardado (?reporte=ID) abre el generador.
+  // El link de un reporte guardado (?reporte=ID) abre el generador;
+  // ?vista=cobranzas|desarrollo|precios abre esa vista.
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).has("reporte")) {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("reporte")) {
       setView("reportes");
+      return;
+    }
+    const wanted = VIEWS.find((v) => v.key === params.get("vista"));
+    if (wanted) {
+      setView(wanted.key);
     }
   }, []);
 
   return (
     <div className="space-y-4">
-      <div className="inline-flex rounded-lg bg-muted p-1 print:hidden">
+      <div className="inline-flex flex-wrap rounded-lg bg-muted p-1 print:hidden">
         {VIEWS.map((v) => (
           <button
             className={cn(
@@ -948,7 +966,11 @@ export function ReportsTab() {
           </button>
         ))}
       </div>
-      {view === "tablero" ? <DashboardView /> : <ReportsBuilder />}
+      {view === "tablero" ? <DashboardView /> : null}
+      {view === "cobranzas" ? <CollectionsView /> : null}
+      {view === "desarrollo" ? <DevelopmentView /> : null}
+      {view === "precios" ? <CompetitorPricesView /> : null}
+      {view === "reportes" ? <ReportsBuilder /> : null}
     </div>
   );
 }

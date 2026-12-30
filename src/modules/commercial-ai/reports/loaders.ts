@@ -686,6 +686,8 @@ const loadClientes: Loader = async (ctx, lookups) => {
       continue;
     }
     rows.push({
+      cliente_id: String(c.id),
+      vendedor_id: sellerId,
       vendedor: sellerId
         ? (members.get(sellerId) ?? "Sin asignar")
         : "Sin asignar",
@@ -1076,5 +1078,120 @@ export function createDatasetReader(ctx: LoaderContext) {
       throw new Error(`Fuente desconocida: ${datasetId}`);
     }
     return loader(ctx, lookups, range);
+  };
+}
+
+// ─── Cobranzas: comprobantes con sus cobros (tablero de cobranzas) ────────
+
+export type ReceivableFact = {
+  id: string;
+  customerId: string;
+  cliente: string | null;
+  vendedorId: string | null;
+  vendedor: string;
+  localidad: string | null;
+  /** Fecha de emisión (YYYY-MM-DD). */
+  issued: string;
+  due: string | null;
+  total: number;
+  pending: number;
+};
+
+export type PaymentFact = {
+  receivableId: string;
+  customerId: string;
+  date: string;
+  amount: number;
+};
+
+const CANCELLED = /cancel|anul/i;
+
+function paymentFacts(
+  rows: Record<string, unknown>[],
+  owner: Map<string, string>
+): PaymentFact[] {
+  const payments: PaymentFact[] = [];
+  for (const p of rows) {
+    const receivableId = String(p.account_receivable_id ?? "");
+    const customerId = owner.get(receivableId);
+    if (!customerId) {
+      continue;
+    }
+    payments.push({
+      receivableId,
+      customerId,
+      date: String(p.payment_date ?? "").slice(0, DAY),
+      amount:
+        p.amount_ars !== null && p.amount_ars !== undefined
+          ? Number(p.amount_ars) || 0
+          : toArs(p.amount, p.currency as string, p.exchange_rate),
+    });
+  }
+  return payments;
+}
+
+/** Todos los comprobantes a cobrar y sus cobros, con la cartera del vendedor. */
+export async function loadReceivableFacts(ctx: LoaderContext): Promise<{
+  receivables: ReceivableFact[];
+  payments: PaymentFact[];
+  truncated: boolean;
+}> {
+  const lookups = new Lookups(ctx);
+  const [list, pays, customers, members] = await Promise.all([
+    fetchAll<Record<string, unknown>>((from, to) =>
+      ctx.db
+        .from("accounts_receivable")
+        .select(
+          "id, customer_id, total_amount, pending_balance, due_date, status, created_at"
+        )
+        .eq("organization_id", ctx.organizationId)
+        .order("id")
+        .range(from, to)
+    ),
+    fetchAll<Record<string, unknown>>((from, to) =>
+      ctx.db
+        .from("receivable_payments")
+        .select(
+          "account_receivable_id, payment_date, amount, amount_ars, currency, exchange_rate"
+        )
+        .eq("organization_id", ctx.organizationId)
+        .is("cancelled_at", null)
+        .order("id")
+        .range(from, to)
+    ),
+    lookups.customerMap(),
+    lookups.memberMap(),
+  ]);
+  const receivables: ReceivableFact[] = [];
+  const owner = new Map<string, string>();
+  for (const r of list.rows) {
+    if (CANCELLED.test(String(r.status ?? ""))) {
+      continue;
+    }
+    const customerId = String(r.customer_id ?? "");
+    const customer = customers.get(customerId);
+    if (!ownedBy(ctx, customer)) {
+      continue;
+    }
+    const f = customerFields(customer, members, customerId);
+    owner.set(String(r.id), customerId);
+    receivables.push({
+      id: String(r.id),
+      customerId,
+      cliente: f.cliente,
+      vendedorId: f.vendedor_id,
+      vendedor: f.vendedor,
+      localidad: f.localidad,
+      issued: String(r.created_at ?? "").slice(0, DAY),
+      due: r.due_date ? String(r.due_date).slice(0, DAY) : null,
+      total: Number(r.total_amount) || 0,
+      pending: Math.max(0, Number(r.pending_balance) || 0),
+    });
+  }
+  const payments = paymentFacts(pays.rows, owner);
+  return {
+    receivables,
+    payments,
+    truncated: list.truncated || pays.truncated,
   };
 }
