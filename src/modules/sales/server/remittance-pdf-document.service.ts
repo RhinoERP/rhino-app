@@ -39,7 +39,7 @@ export async function generateRemittancePdfDocument(params: {
       organization.id
     );
     if (fiscal) {
-      const html = generateRemittanceHTML(fiscal);
+      const html = generateRemittanceHTML(fiscal, organization);
       return {
         html,
         content: await renderHtmlToPdfBuffer(html),
@@ -62,6 +62,7 @@ export async function generateRemittancePdfDocument(params: {
     sale,
     type: params.type,
     issuer: {
+      production_enabled: organization?.production_enabled,
       businessName: organization?.name,
       cuit: organization?.cuit,
       logoUrl: organization?.logo_url,

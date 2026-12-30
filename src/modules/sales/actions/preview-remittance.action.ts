@@ -45,7 +45,10 @@ export async function previewRemittanceAction(
         organization.id
       );
       if (fiscal) {
-        return { success: true, html: generateRemittanceHTML(fiscal) };
+        return {
+          success: true,
+          html: generateRemittanceHTML(fiscal, organization),
+        };
       }
     }
 
@@ -69,7 +72,7 @@ export async function previewRemittanceAction(
       finalRemittanceVisibility,
     });
 
-    const html = generateRemittanceHTML(remittanceData);
+    const html = generateRemittanceHTML(remittanceData, organization);
 
     return { success: true, html };
   } catch (error) {

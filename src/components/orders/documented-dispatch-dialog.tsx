@@ -40,6 +40,7 @@ const fieldsSchema = z.object({
     .array(
       z.object({
         number: z.string().trim(),
+        purchaseOrderNumber: z.string().trim().max(60),
         packageCount: z
           .string()
           .refine(
@@ -147,6 +148,7 @@ export function DocumentedDispatchDialog({
         transportAddress: "",
         documents: result.data.documents.map((document) => ({
           number: "",
+          purchaseOrderNumber: "",
           packageCount: "",
           declaredValue:
             document.suggestedDeclaredValue > 0
@@ -190,6 +192,7 @@ export function DocumentedDispatchDialog({
         transport: transport.data,
         documents: values.documents.map((document) => ({
           number: document.number,
+          purchaseOrderNumber: document.purchaseOrderNumber,
           packageCount:
             document.packageCount === "" ? null : Number(document.packageCount),
           declaredValue:
@@ -441,6 +444,21 @@ export function DocumentedDispatchDialog({
                       </p>
                     </div>
                   </div>
+                  {plan.allowPurchaseOrderNumber && (
+                    <div>
+                      <Label htmlFor={`${field.id}-oc`}>
+                        Orden de compra (opcional)
+                      </Label>
+                      <Input
+                        id={`${field.id}-oc`}
+                        maxLength={60}
+                        readOnly={attempted}
+                        {...form.register(
+                          `documents.${index}.purchaseOrderNumber`
+                        )}
+                      />
+                    </div>
+                  )}
                   <details>
                     <summary className="cursor-pointer text-sm">
                       Ver productos — Total{" "}

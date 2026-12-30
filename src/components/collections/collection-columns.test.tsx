@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ReceivableAccount } from "@/modules/collections/types";
 import { createReceivableColumns } from "./collection-columns";
+
+vi.mock("./collection-actions-menu", () => ({
+  CollectionActionsMenu: () => null,
+}));
 
 const documentColumn = createReceivableColumns("org").find(
   (column) => column.id === "invoice"

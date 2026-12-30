@@ -6,7 +6,7 @@ import {
   PiggyBankIcon,
   UsersThreeIcon,
 } from "@phosphor-icons/react";
-import { parseAsString, useQueryState } from "nuqs";
+import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
 import { useEffect, useRef, useState } from "react";
 import { DataTableSkeleton } from "@/components/data-table/data-table-skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -59,14 +59,14 @@ export function CollectionsTabs({
   const [isLoading, setIsLoading] = useState(false);
   const prevTabRef = useRef(currentTab);
 
-  const [, setVista] = useQueryState(
-    "vista",
-    parseAsString.withOptions({
+  const [, setVista] = useQueryStates(
+    { vista: parseAsString, page: parseAsInteger, search: parseAsString },
+    {
       clearOnDefault: false,
       history: "replace",
       shallow: false,
       scroll: false,
-    })
+    }
   );
 
   useEffect(() => {
@@ -78,7 +78,11 @@ export function CollectionsTabs({
 
   const handleTabChange = (value: string) => {
     setIsLoading(true);
-    setVista(tabQueryValues[value as CollectionTabValue]);
+    setVista({
+      vista: tabQueryValues[value as CollectionTabValue],
+      page: null,
+      search: null,
+    });
   };
 
   return (

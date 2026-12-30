@@ -65,6 +65,7 @@ const item = "00000000-0000-4000-8000-000000000002";
 const product = "00000000-0000-4000-8000-000000000003";
 const key = "00000000-0000-4000-8000-000000000004";
 const plan: PreparedOrderRemittances = {
+  allowPurchaseOrderNumber: true,
   automaticNumbering: true,
   parentOrderId: "parent",
   childOrderIds: [child],
@@ -104,7 +105,14 @@ const input: ConfirmOrderRemittancesInput = {
   sourceFingerprint: plan.sourceFingerprint,
   idempotencyKey: key,
   automaticNumbering: true,
-  documents: [{ number: "", packageCount: null, declaredValue: 140 }],
+  documents: [
+    {
+      number: "",
+      packageCount: null,
+      declaredValue: 140,
+      purchaseOrderNumber: "OC-123",
+    },
+  ],
 };
 
 describe("confirmOrderRemittancesAction", () => {
@@ -133,6 +141,9 @@ describe("confirmOrderRemittancesAction", () => {
     const [payload] = z
       .array(z.object({ header_snapshot: z.json() }))
       .parse(firstArgs.p_documents);
+    expect(payload.header_snapshot).toMatchObject({
+      purchaseOrderNumber: "OC-123",
+    });
     const saved: SavedOrderRemittance = {
       id: "document",
       organization_id: "org",

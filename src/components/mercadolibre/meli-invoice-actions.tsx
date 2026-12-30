@@ -10,6 +10,13 @@ import {
   reconcileMeliInvoiceAction,
 } from "@/modules/mercadolibre/actions/meli-invoice.action";
 
+function getIssueButtonLabel(pending: boolean, status: string): string {
+  if (pending) {
+    return "Emitiendo…";
+  }
+  return status === "error" ? "Reintentar factura" : "Emitir factura";
+}
+
 export function MeliInvoiceActions({
   orgSlug,
   saleId,
@@ -60,7 +67,7 @@ export function MeliInvoiceActions({
             onClick={issue}
             type="button"
           >
-            {pending ? "Emitiendo…" : "Emitir / reintentar factura"}
+            {getIssueButtonLabel(pending, status)}
           </Button>
         )}
         {status === "authorized" && (

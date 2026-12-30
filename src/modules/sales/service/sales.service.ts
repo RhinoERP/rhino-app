@@ -7225,6 +7225,7 @@ export async function regenerateSaleLevelRemito(params: {
       sale,
       type,
       issuer: {
+        production_enabled: organization?.production_enabled,
         businessName: organization?.name,
         cuit: organization?.cuit,
         logoUrl: organization?.logo_url,

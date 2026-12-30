@@ -22,6 +22,7 @@ type OverdueSearchParams = {
   search?: string;
   created_at?: string;
   due_date?: string;
+  payment_date?: string;
   dispatched_at?: string;
   customer?: string;
   supplier?: string;
@@ -58,6 +59,7 @@ export default async function OverdueCollectionsPage({
     sort,
     createdAt,
     dueDate,
+    paymentDate: parseDateRangeFilter(sp.payment_date),
     statusFilter,
     overdueOnly: true,
   };

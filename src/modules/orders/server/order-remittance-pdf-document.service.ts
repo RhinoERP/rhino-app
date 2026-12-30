@@ -12,6 +12,10 @@ import {
   generateRemittanceHTML,
   type RemittanceData,
 } from "@/modules/sales/service/remittance-generator.service";
+import {
+  isSafeDcOrganization,
+  type RemittanceOrganization,
+} from "@/modules/sales/service/safe-dc-remittance";
 import type { Database } from "@/types/supabase";
 import {
   findSavedRemittance,
@@ -30,6 +34,7 @@ type OrderRemittancePdfDocument = {
 };
 
 export type OrderRemittanceData = {
+  organization: RemittanceOrganization;
   documentId?: string;
   remittance: RemittanceData;
   orderNumber: string | number;
@@ -301,14 +306,14 @@ export async function getOrderRemittanceData(params: {
     params.childOrderIds,
     params.remitoNumber
   );
-  if (saved) {
-    return savedRemittanceData(saved);
-  }
-  const supabase = await createClient();
   const organization = await getOrganizationBySlug(params.orgSlug);
   if (!organization) {
     throw new Error("Organización no encontrada.");
   }
+  if (saved) {
+    return { ...savedRemittanceData(saved), organization };
+  }
+  const supabase = await createClient();
   const ids = [...new Set(params.childOrderIds)];
 
   const { data: ordersData, error: ordersError } = await supabase
@@ -416,12 +421,33 @@ export async function getOrderRemittanceData(params: {
 
   const carrier = carrierResult.data?.carrier;
   const carrierRow = Array.isArray(carrier) ? carrier[0] : carrier;
+  const carrierName =
+    carrierRow?.organization_id === organization.id ? carrierRow.name : null;
+
+  if (isSafeDcOrganization(organization) && params.remitoNumber.trim()) {
+    const { data: event, error } = await supabase
+      .from("order_dispatch_events")
+      .select("package_count, declared_value, dispatched_at")
+      .eq("order_id", orderData.id)
+      .eq("remito_number", params.remitoNumber)
+      .maybeSingle();
+    if (error) {
+      throw new Error("No se pudieron consultar los datos del despacho.");
+    }
+    remittance.packageCount = event?.package_count;
+    remittance.declaredValue = event?.declared_value;
+    if (event?.dispatched_at) {
+      remittance.date = new Intl.DateTimeFormat("sv-SE", {
+        timeZone: "America/Argentina/Buenos_Aires",
+      }).format(new Date(event.dispatched_at));
+    }
+  }
 
   return {
-    remittance,
+    organization,
+    remittance: { ...remittance, carrierName },
     orderNumber: orderData.order_number ?? "sin-numero",
-    carrierName:
-      carrierRow?.organization_id === organization.id ? carrierRow.name : null,
+    carrierName,
   };
 }
 
@@ -430,9 +456,9 @@ export async function generateOrderRemittancePdfDocument(params: {
   childOrderIds: string[];
   remitoNumber: string;
 }): Promise<OrderRemittancePdfDocument> {
-  const { remittance, orderNumber, documentId } =
+  const { remittance, orderNumber, documentId, organization } =
     await getOrderRemittanceData(params);
-  const html = generateRemittanceHTML(remittance);
+  const html = generateRemittanceHTML(remittance, organization);
   const content = await renderHtmlToPdfBuffer(html);
   const legacyFilename =
     params.childOrderIds.length === 1

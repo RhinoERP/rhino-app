@@ -1,5 +1,3 @@
-import { CollectionsMetrics } from "@/components/collections/collections-metrics";
-import { CollectionsSectionNav } from "@/components/collections/collections-section-nav";
 import { CollectionsTabs } from "@/components/collections/collections-tabs";
 import {
   parseDateRangeFilter,
@@ -8,10 +6,8 @@ import {
 import {
   getCollectionsData,
   getCreditOnlyCustomers,
-  getPayablesMetrics,
   getPayablesPaginated,
   getReceivableSupplierOptions,
-  getReceivablesMetrics,
   getReceivablesPaginated,
 } from "@/modules/collections/service/collections.service";
 import { getCollectionsPageAccess } from "@/modules/collections/service/collections-access.service";
@@ -30,6 +26,7 @@ type CollectionsPageProps = {
     created_at?: string;
     due_date?: string;
     dispatched_at?: string;
+    payment_date?: string;
     customer?: string;
     supplier?: string;
     seller?: string;
@@ -57,7 +54,7 @@ export default async function CollectionsPage({
 }: CollectionsPageProps) {
   const { orgSlug } = await params;
   const sp = await searchParams;
-  const { layout: layoutData, sections } = await getCollectionsPageAccess(
+  const { layout: layoutData } = await getCollectionsPageAccess(
     orgSlug,
     "currentAccounts"
   );
@@ -78,6 +75,7 @@ export default async function CollectionsPage({
   const createdAt = parseDateRangeFilter(sp.created_at);
   const dueDate = parseDateRangeFilter(sp.due_date);
   const dispatchedAt = parseDateRangeFilter(sp.dispatched_at);
+  const paymentDate = parseDateRangeFilter(sp.payment_date);
   const customerIds = sp.customer
     ? sp.customer.split(",").filter(Boolean)
     : undefined;
@@ -113,20 +111,24 @@ export default async function CollectionsPage({
   let receivableSupplierOptions: Array<{ value: string; label: string }> = [];
 
   if (currentTab === "receivables") {
-    const paginated = await getReceivablesPaginated(orgSlug, {
-      page,
-      pageSize,
-      sort,
-      search,
-      createdAt,
-      dueDate,
-      dispatchedAt,
-      customerIds,
-      sellerIds,
-      supplierIds,
-      statusFilter,
-      accountId: paymentAccountId,
-    });
+    const [paginated, suppliers] = await Promise.all([
+      getReceivablesPaginated(orgSlug, {
+        page,
+        pageSize,
+        sort,
+        search,
+        createdAt,
+        dueDate,
+        dispatchedAt,
+        paymentDate,
+        customerIds,
+        sellerIds,
+        supplierIds,
+        statusFilter,
+        accountId: paymentAccountId,
+      }),
+      getReceivableSupplierOptions(layoutData.currentOrganization.id),
+    ]);
     const pageCount = Math.max(1, Math.ceil(paginated.totalCount / pageSize));
     paginatedData = {
       data: paginated.data,
@@ -134,9 +136,7 @@ export default async function CollectionsPage({
       totalCount: paginated.totalCount,
     };
     fullReceivables = paginated.data;
-    receivableSupplierOptions = await getReceivableSupplierOptions(
-      layoutData.currentOrganization.id
-    );
+    receivableSupplierOptions = suppliers;
   } else if (currentTab === "payables") {
     const paginated = await getPayablesPaginated(orgSlug, {
       page,
@@ -145,6 +145,7 @@ export default async function CollectionsPage({
       search,
       createdAt,
       dueDate,
+      paymentDate,
       supplierIds,
       statusFilter,
     });
@@ -174,44 +175,18 @@ export default async function CollectionsPage({
     fullPayables = collectionsData.payables;
   }
 
-  const [receivablesMetrics, payablesMetrics] = await Promise.all([
-    getReceivablesMetrics(orgSlug),
-    getPayablesMetrics(orgSlug),
-  ]);
-
   return (
-    <div className="w-full min-w-0 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-heading text-2xl">Cobranzas</h1>
-          <p className="text-muted-foreground text-sm">
-            Gestiona cuentas por cobrar y por pagar con pagos parciales.
-          </p>
-        </div>
-      </div>
-
-      <CollectionsSectionNav
-        active="currentAccounts"
-        orgSlug={orgSlug}
-        {...sections}
-      />
-      <CollectionsMetrics
-        payablesMetrics={payablesMetrics}
-        receivablesMetrics={receivablesMetrics}
-        wholesaleEnabled={wholesaleEnabled}
-      />
-      <CollectionsTabs
-        creditOnlyCustomers={creditOnlyCustomers}
-        currentTab={currentTab}
-        fullPayables={fullPayables}
-        fullReceivables={fullReceivables}
-        orgId={layoutData.currentOrganization.id}
-        orgSlug={orgSlug}
-        paginatedData={paginatedData}
-        paymentAccountId={paymentAccountId}
-        receivableSupplierOptions={receivableSupplierOptions}
-        wholesaleEnabled={wholesaleEnabled}
-      />
-    </div>
+    <CollectionsTabs
+      creditOnlyCustomers={creditOnlyCustomers}
+      currentTab={currentTab}
+      fullPayables={fullPayables}
+      fullReceivables={fullReceivables}
+      orgId={layoutData.currentOrganization.id}
+      orgSlug={orgSlug}
+      paginatedData={paginatedData}
+      paymentAccountId={paymentAccountId}
+      receivableSupplierOptions={receivableSupplierOptions}
+      wholesaleEnabled={wholesaleEnabled}
+    />
   );
 }

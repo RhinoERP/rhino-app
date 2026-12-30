@@ -11,7 +11,6 @@ import {
   useFieldArray,
   useForm,
 } from "react-hook-form";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -43,22 +42,6 @@ const selectClass =
   "border-input bg-background h-9 w-full rounded-md border px-3 text-sm";
 const NAME_SEPARATOR = /\s+/;
 const NON_DIGITS = /\D/g;
-
-function showSaleWarnings(
-  fiscalWarning: string | null,
-  accountingWarning: string | null
-) {
-  if (fiscalWarning) {
-    toast.warning(
-      `Venta registrada. No se completó la factura: ${fiscalWarning}`
-    );
-  }
-  if (accountingWarning) {
-    toast.warning(
-      `Venta registrada. Contabilización pendiente: ${accountingWarning}`
-    );
-  }
-}
 
 function BuyerFields({
   form,
@@ -640,7 +623,6 @@ export function MeliSaleForm({
           }
           return;
         }
-        showSaleWarnings(result.fiscalWarning, result.accountingWarning);
         router.push(
           `/org/${orgSlug}/venta-directa/mercado-libre/${result.data.saleId}`
         );
@@ -871,8 +853,8 @@ export function MeliSaleForm({
               Total: {formatCurrency(preview.total, preview.values.currency)}
             </p>
             <p className="text-muted-foreground text-sm">
-              La confirmación registra la venta y descuenta stock. No genera
-              cuenta por cobrar.
+              La confirmación registra la venta y descuenta stock. No emite
+              factura ni genera cuenta por cobrar.
             </p>
             <div className="flex gap-3">
               <Button

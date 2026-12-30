@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { PDFDocument } from "pdf-lib";
 import puppeteer, { type Browser } from "puppeteer-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -77,6 +78,121 @@ describe.skipIf(!chromePath)("fiscal remittance pagination in Chromium", () => {
   });
   afterAll(async () => {
     await browser?.close();
+  });
+
+  it("prints one SAFE copy with the preprinted authorization and dispatch data", async () => {
+    const data = fixture(false);
+    if (!data.fiscal) {
+      throw new Error("Missing fiscal fixture");
+    }
+    data.fiscal = {
+      ...data.fiscal,
+      cuit: "30719497841",
+      mode: "preprinted",
+      printerName: "Imprenta del Sur",
+      printerCuit: "20111111112",
+      printerRegistration: "DI-234",
+      printedAt: "2026-08-15",
+      lastNumber: 100,
+    };
+    data.packageCount = 1;
+    data.purchaseOrderNumber = "OC-789";
+    data.declaredValue = 40_000;
+    data.items = data.items.slice(0, 3);
+    const page = await browser.newPage();
+    try {
+      await page.setContent(
+        generateRemittanceHTML(data, {
+          production_enabled: true,
+          cuit: "30-71949784-1",
+        })
+      );
+      await page.evaluate(paginateFiscalRemittanceDocument);
+      const copies = await page.$$eval(".safe-dc", (nodes) =>
+        nodes.map((node) => node.textContent)
+      );
+      expect(copies).toHaveLength(1);
+      for (const copy of copies) {
+        for (const field of [
+          "Código 91",
+          "00009-00000042",
+          "00042",
+          "OC-789",
+          "40.000,00",
+          "Imprenta del Sur",
+          "DI-234",
+          "15/08/2026",
+          "00009-00000001 al 00000100",
+          "12345678901234",
+          "31/12/2026",
+          "Recibí Conforme",
+          "Aclaración",
+        ]) {
+          expect(copy).toContain(field);
+        }
+      }
+      const pdf = await PDFDocument.load(
+        await page.pdf({ preferCSSPageSize: true })
+      );
+      expect(pdf.getPageCount()).toBe(1);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it.each([
+    false,
+    true,
+  ])("prints SAFE DC on full A4 sheets (fiscal=%s)", async (fiscal) => {
+    const page = await browser.newPage();
+    try {
+      const data = fixture(fiscal);
+      data.issuer.cuit = "30-71949784-1";
+      data.singlePageDuplicate = true;
+      if (fiscal && data.fiscal) {
+        data.fiscal.cuit = "30719497841";
+      } else {
+        data.fiscal = undefined;
+        data.items = data.items.slice(0, 3);
+      }
+      await page.setContent(
+        generateRemittanceHTML(data, {
+          production_enabled: true,
+          cuit: "30719497841",
+        })
+      );
+      await page.evaluate(paginateFiscalRemittanceDocument);
+      const pages = await page.$$eval(".safe-dc", (nodes) =>
+        nodes.map((node) => ({
+          rows: node.querySelectorAll("tbody tr").length,
+          bottom:
+            (node.querySelector(".sig-wrap")?.getBoundingClientRect().bottom ??
+              0) - node.getBoundingClientRect().top,
+        }))
+      );
+      expect(pages.reduce((sum, entry) => sum + entry.rows, 0)).toBe(
+        fiscal ? 26 : 3
+      );
+      expect(
+        pages.every((entry) => entry.bottom > 1060 && entry.bottom < 1080)
+      ).toBe(true);
+      if (fiscal) {
+        expect(pages.length).toBeGreaterThan(1);
+        const text = await page.$eval("body", (body) => body.innerText);
+        expect(text).not.toContain("DUPLICADO");
+        expect(text).not.toContain("TRIPLICADO");
+        expect(text).toContain("00042");
+        expect(text).toContain("C.A.I.: 12345678901234");
+      } else {
+        expect(pages).toHaveLength(1);
+      }
+      const pdf = await PDFDocument.load(
+        await page.pdf({ preferCSSPageSize: true })
+      );
+      expect(pdf.getPageCount()).toBe(pages.length);
+    } finally {
+      await page.close();
+    }
   });
 
   it.each([

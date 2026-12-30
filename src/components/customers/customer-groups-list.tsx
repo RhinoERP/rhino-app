@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
+import { CustomerGroupCustomerPicker } from "@/components/customers/customer-group-customer-picker";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -23,6 +24,7 @@ import type {
   CustomerGroup,
   GroupMember,
 } from "@/modules/customers/service/customer-groups.service";
+import type { GroupPickerCustomer } from "@/modules/customers/utils/customer-group-customer-filters";
 import {
   type GroupAccount,
   summarizeGroupAccounts,
@@ -33,7 +35,7 @@ type Props = {
   orgSlug: string;
   groups: CustomerGroup[];
   members: GroupMember[];
-  customers: { id: string; name: string }[];
+  customers: GroupPickerCustomer[];
   accounts: GroupAccount[];
   canManage: boolean;
   canReadCollections: boolean;
@@ -48,13 +50,9 @@ function CreateGroupDialog({
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const [name, setName] = useState("");
-  const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<string[]>([]);
   const assigned = new Set(members.map((member) => member.customer_id));
   const available = customers.filter((customer) => !assigned.has(customer.id));
-  const filtered = available.filter((customer) =>
-    customer.name.toLocaleLowerCase().includes(search.toLocaleLowerCase())
-  );
 
   function create() {
     startTransition(async () => {
@@ -70,7 +68,6 @@ function CreateGroupDialog({
       toast.success("Grupo creado");
       setOpen(false);
       setName("");
-      setSearch("");
       setSelection([]);
       router.refresh();
     });
@@ -84,7 +81,7 @@ function CreateGroupDialog({
           Crear grupo
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Nuevo grupo de clientes</DialogTitle>
           <DialogDescription>
@@ -106,45 +103,14 @@ function CreateGroupDialog({
             />
           </div>
           <div className="space-y-2">
-            <label className="font-medium text-sm" htmlFor="group-customers">
-              Integrantes
-            </label>
-            <Input
-              id="group-customers"
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Buscar cliente..."
-              value={search}
+            <p className="font-medium text-sm">Integrantes</p>
+            <CustomerGroupCustomerPicker
+              customers={available}
+              mode="create"
+              onSelectionChange={setSelection}
+              orgSlug={orgSlug}
+              selection={selection}
             />
-            <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border p-2">
-              {filtered.map((customer) => (
-                <label
-                  className="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-sm hover:bg-muted"
-                  key={customer.id}
-                >
-                  <input
-                    checked={selection.includes(customer.id)}
-                    className="size-4 accent-primary"
-                    onChange={(event) =>
-                      setSelection((current) =>
-                        event.target.checked
-                          ? [...current, customer.id]
-                          : current.filter((id) => id !== customer.id)
-                      )
-                    }
-                    type="checkbox"
-                  />
-                  {customer.name}
-                </label>
-              ))}
-              {!filtered.length && (
-                <p className="p-3 text-muted-foreground text-sm">
-                  No hay clientes disponibles con esa búsqueda.
-                </p>
-              )}
-            </div>
-            <p className="text-muted-foreground text-xs">
-              {selection.length} seleccionados
-            </p>
           </div>
         </div>
         <DialogFooter>

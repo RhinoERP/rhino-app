@@ -33,8 +33,28 @@ describe("carga de grupos de clientes", () => {
       ],
     });
     mocks.customers.mockResolvedValue([
-      { id: "cliente-a", business_name: "Cliente A" },
-      { id: "cliente-b", business_name: "Cliente B" },
+      {
+        id: "cliente-a",
+        business_name: "Cliente A",
+        fantasy_name: "Fantasía A",
+        client_number: "1",
+        cuit: "20-12345678-9",
+        assigned_seller_id: "vendedor-1",
+        city: "Rosario",
+        province: "Santa Fe",
+        is_active: true,
+      },
+      {
+        id: "cliente-b",
+        business_name: "Cliente B",
+        fantasy_name: null,
+        client_number: null,
+        cuit: null,
+        assigned_seller_id: null,
+        city: null,
+        province: null,
+        is_active: false,
+      },
     ]);
     mocks.access.mockResolvedValue({
       isOrganizationAdmin: false,
@@ -51,6 +71,17 @@ describe("carga de grupos de clientes", () => {
       { openOnly: true, includeLastPayment: false }
     );
     expect(result.members).toHaveLength(2);
+    expect(result.customers[0]).toEqual({
+      id: "cliente-a",
+      name: "Cliente A",
+      fantasyName: "Fantasía A",
+      clientNumber: "1",
+      cuit: "20-12345678-9",
+      sellerId: "vendedor-1",
+      city: "Rosario",
+      province: "Santa Fe",
+      isActive: true,
+    });
   });
 
   it("el detalle pide solo las cuentas de ese grupo", async () => {
