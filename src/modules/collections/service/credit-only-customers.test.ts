@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { loadCreditOnlyCustomers } from "./collections.service";
 
 const { createClient } = vi.hoisted(() => ({ createClient: vi.fn() }));
@@ -26,8 +26,6 @@ function mockClient(permission: string, from: ReturnType<typeof vi.fn>) {
     from,
   });
 }
-
-afterEach(() => vi.restoreAllMocks());
 
 describe("saldos a favor en CC Clientes", () => {
   it("suma créditos visibles de clientes asignados o libres y excluye los que ya tienen deuda visible", async () => {
@@ -81,8 +79,7 @@ describe("saldos a favor en CC Clientes", () => {
     });
   });
 
-  it("separa un lote fallido de clientes ausentes y no crea tarjetas genéricas para el administrador", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(vi.fn());
+  it("muestra los clientes identificados aunque falle un lote o falten nombres", async () => {
     const ids = Array.from({ length: 102 }, (_, index) => `customer-${index}`);
     const credits = query({
       data: ids.map((customer_id) => ({ customer_id, remaining_amount: 10 })),
@@ -106,23 +103,12 @@ describe("saldos a favor en CC Clientes", () => {
         .mockReturnValueOnce(recovered)
     );
 
-    const result = await loadCreditOnlyCustomers("org", new Set(), "request-1");
+    const result = await loadCreditOnlyCustomers("org", new Set());
 
     expect(failed.in).toHaveBeenCalledWith("id", ids.slice(0, 100));
     expect(result.customers.map((customer) => customer.customerId)).toEqual([
       ids[101],
     ]);
     expect(result.incomplete).toBe(true);
-    expect(warn).toHaveBeenCalledWith("[collections:lookup]", {
-      stage: "credit-customer-names",
-      requestId: "request-1",
-      code: "PGRST000",
-      count: 100,
-    });
-    expect(warn).toHaveBeenCalledWith("[collections:lookup]", {
-      stage: "credit-customers-unresolved",
-      requestId: "request-1",
-      count: 1,
-    });
   });
 });
