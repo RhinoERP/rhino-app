@@ -81,7 +81,7 @@ function CreateGroupDialog({
           Crear grupo
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="grid-cols-1 sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Nuevo grupo de clientes</DialogTitle>
           <DialogDescription>

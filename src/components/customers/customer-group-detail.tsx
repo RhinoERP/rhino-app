@@ -749,7 +749,7 @@ export function CustomerGroupDetail({
                   Agregar integrante
                 </Button>
               </DialogTrigger>
-              <DialogContent className="sm:max-w-lg">
+              <DialogContent className="grid-cols-1 sm:max-w-lg">
                 <DialogHeader>
                   <DialogTitle>Agregar integrante</DialogTitle>
                   <DialogDescription>
