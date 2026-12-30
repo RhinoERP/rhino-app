@@ -401,6 +401,7 @@ export type SalesOrderItemDetail = {
   unitPrice: number;
   basePrice: number;
   discountPercent: number;
+  discountAmount?: number | null;
   subtotal: number;
   unitOfMeasure: SaleProduct["unitOfMeasure"];
   unitsPerBox?: number | null;
@@ -2986,6 +2987,10 @@ export async function getSalesOrderById(
           ? Number(item.base_price ?? item.unit_price ?? 0)
           : truncateMoney(item.base_price ?? item.unit_price ?? 0),
       discountPercent: item.discount_percentage ?? 0,
+      discountAmount:
+        item.discount_amount == null
+          ? null
+          : truncateMoney(item.discount_amount),
       subtotal: truncateMoney(item.subtotal ?? 0),
       unitOfMeasure,
       unitsPerBox: product.units_per_box ?? null,
