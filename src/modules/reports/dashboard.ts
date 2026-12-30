@@ -719,7 +719,16 @@ export type DashboardInput = {
 };
 
 export function buildDashboard(input: DashboardInput): DashboardResult {
-  const { rows, today, goals, sellerIds } = input;
+  const { today, sellerIds } = input;
+  const supplier = input.supplier?.trim() || null;
+  const rows = supplier
+    ? input.rows.filter((row) => matchesSupplier(row, supplier))
+    : input.rows;
+  const goals = supplier
+    ? input.goals.filter(
+        (goal) => goal.supplier && same(goal.supplier, supplier)
+      )
+    : input.goals;
   const calendar = workCalendar(today);
   const months = monthKeys(today);
   const month = months.at(-1) ?? today.slice(0, 7);
@@ -734,10 +743,6 @@ export function buildDashboard(input: DashboardInput): DashboardResult {
   const target = (kind: KpiGoalKind) =>
     goalTarget(goals, sellerIds, (g) => g.kind === kind);
   const regularRows = monthRows.filter((row) => !isVolumetric(row));
-  const buyerRows = input.supplier
-    ? rows.filter((r) => matchesSupplier(r, input.supplier ?? ""))
-    : rows;
-
   return {
     month,
     today,
@@ -759,7 +764,11 @@ export function buildDashboard(input: DashboardInput): DashboardResult {
       calendar,
       false
     ),
-    revenue: progress(current.revenue, input.revenueTarget, calendar),
+    revenue: progress(
+      current.revenue,
+      supplier ? null : input.revenueTarget,
+      calendar
+    ),
     avgPrice: current.units ? current.revenue / current.units : 0,
     evolution: months.map((m) => {
       const t = totals.get(m);
@@ -775,7 +784,7 @@ export function buildDashboard(input: DashboardInput): DashboardResult {
     breakdown: monthlyBreakdown(rows, months),
     categories: categoryViews(monthRows, goals, sellerIds, calendar),
     suppliers: supplierViews(monthRows, goals, sellerIds, calendar),
-    buyers: buyerAnalysis(buyerRows, today),
+    buyers: buyerAnalysis(rows, today),
   };
 }
 
@@ -797,12 +806,22 @@ export function zoneSummary(
     goals: KpiGoal[];
     revenueTargets: Map<string, number>;
     sellers: { id: string; name: string }[];
+    supplier?: string | null;
   }
 ): ZoneRow[] {
-  const { today, goals, revenueTargets, sellers } = input;
+  const { today, revenueTargets, sellers } = input;
+  const supplier = input.supplier?.trim() || null;
+  const goals = supplier
+    ? input.goals.filter(
+        (goal) => goal.supplier && same(goal.supplier, supplier)
+      )
+    : input.goals;
   const calendar = workCalendar(today);
   const month = today.slice(0, 7);
-  const monthRows = rows.filter((r) => monthOf(r) === month);
+  const monthRows = rows.filter(
+    (row) =>
+      monthOf(row) === month && (!supplier || matchesSupplier(row, supplier))
+  );
   const suppliers = keySuppliers(goals);
   return sellers.map((seller) => {
     const own = monthRows.filter((r) => text(r, "vendedor_id") === seller.id);
@@ -821,7 +840,7 @@ export function zoneSummary(
       ),
       revenue: progress(
         own.reduce((sum, r) => sum + num(r, "importe"), 0),
-        revenueTargets.get(seller.id) ?? null,
+        supplier ? null : (revenueTargets.get(seller.id) ?? null),
         calendar
       ),
       suppliers: suppliers.map((name) => ({

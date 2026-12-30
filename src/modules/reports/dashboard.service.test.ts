@@ -149,6 +149,52 @@ describe("Tablero comercial acotado al vendedor", () => {
     expect(data.sellers).toEqual([{ id: "seller-1", name: "Ana" }]);
   });
 
+  it("filtra el tablero por proveedor sin perder las opciones para cambiarlo", async () => {
+    mocks.reader.mockResolvedValue({
+      rows: [
+        {
+          fecha: "2026-12-02",
+          cliente_id: "customer-1",
+          vendedor_id: "seller-1",
+          unidad_medida: "UN",
+          proveedor: "Distribuidora",
+          categoria: "Bebidas",
+          producto: "Gaseosa",
+          unidades: 5,
+          importe: 500,
+        },
+        {
+          fecha: "2026-12-03",
+          cliente_id: "customer-2",
+          vendedor_id: "seller-1",
+          unidad_medida: "UN",
+          proveedor: "Roberto LV",
+          categoria: "Lácteos",
+          producto: "Leche",
+          unidades: 200,
+          importe: 20_000,
+        },
+      ],
+      truncated: false,
+      notes: [],
+    });
+    const data = await loadDashboard(access, {
+      withoutSession: true,
+      supplier: "Distribuidora",
+    });
+    expect(data.units.actual).toBe(5);
+    expect(data.units.target).toBeNull();
+    expect(data.revenue.actual).toBe(500);
+    expect(data.breakdown.categoria.map((row) => row.name)).toEqual([
+      "Bebidas",
+    ]);
+    expect(data.breakdown.proveedor.map((row) => row.name)).toEqual([
+      "Distribuidora",
+    ]);
+    expect(data.options.suppliers).toEqual(["Distribuidora", "Roberto LV"]);
+    expect(data.hasGoals).toBe(false);
+  });
+
   it("muestra kilos y cajas únicamente de las ventas alcanzadas del vendedor", async () => {
     mocks.reader.mockResolvedValue({
       rows: [
