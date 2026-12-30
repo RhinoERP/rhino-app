@@ -1,5 +1,6 @@
 import { getGroupReceivablesByOrgSlug } from "@/modules/collections/service/collections.service";
 import { getCustomerGroups } from "@/modules/customers/service/customer-groups.service";
+import { canViewAllCustomers } from "@/modules/customers/service/customer-visibility";
 import { getVisibleCustomersByOrgSlug } from "@/modules/customers/service/customers.service";
 import type { GroupPickerCustomer } from "@/modules/customers/utils/customer-group-customer-filters";
 import { READ_PERMISSIONS } from "@/modules/organizations/utils/permission-groups";
@@ -19,6 +20,7 @@ export async function getCustomerGroupsPageData(
     READ_PERMISSIONS.collections.some((permission) =>
       access.permissions.includes(permission)
     );
+  const canFilterBySeller = canViewAllCustomers(access.permissions);
   const visibleNames = new Map(
     customers.map((customer) => [customer.id, customer.business_name])
   );
@@ -46,7 +48,14 @@ export async function getCustomerGroupsPageData(
     groups: groupData.groups,
     members,
     customers: customers
-      .filter((customer) => customer.is_active === true)
+      .filter(
+        (customer) =>
+          customer.is_active === true &&
+          (canFilterBySeller ||
+            (Boolean(access.userId) &&
+              (!customer.assigned_seller_id ||
+                customer.assigned_seller_id === access.userId)))
+      )
       .map(
         (customer): GroupPickerCustomer => ({
           id: customer.id,
@@ -65,5 +74,6 @@ export async function getCustomerGroupsPageData(
       access.isOrganizationAdmin ||
       access.permissions.includes("customers.manage"),
     canReadCollections,
+    canFilterBySeller,
   };
 }

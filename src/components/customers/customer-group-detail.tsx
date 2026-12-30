@@ -62,6 +62,7 @@ type Props = {
   accounts: GroupAccount[];
   canManage: boolean;
   canReadCollections: boolean;
+  canFilterBySeller: boolean;
 };
 
 type Change = Parameters<typeof changeCustomerGroupAction>[1];
@@ -588,6 +589,7 @@ export function CustomerGroupDetail({
   accounts,
   canManage,
   canReadCollections,
+  canFilterBySeller,
 }: Props) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -758,6 +760,7 @@ export function CustomerGroupDetail({
                   </DialogDescription>
                 </DialogHeader>
                 <CustomerGroupCustomerPicker
+                  canFilterBySeller={canFilterBySeller}
                   customers={customers}
                   mode="add"
                   onAdd={(customerId) =>

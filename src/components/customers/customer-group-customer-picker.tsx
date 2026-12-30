@@ -23,6 +23,7 @@ import { useOrgSellers } from "@/modules/organizations/hooks/use-org-sellers";
 type SharedProps = {
   customers: GroupPickerCustomer[];
   orgSlug: string;
+  canFilterBySeller: boolean;
 };
 
 type Props = SharedProps &
@@ -47,7 +48,7 @@ const initialFilters: GroupCustomerFilters = {
 };
 
 export function CustomerGroupCustomerPicker(props: Props) {
-  const { customers, orgSlug } = props;
+  const { customers, orgSlug, canFilterBySeller } = props;
   const [filters, setFilters] = useState<GroupCustomerFilters>(initialFilters);
   const { data: sellers = [] } = useOrgSellers(orgSlug);
   const activeCustomers = useMemo(
@@ -107,25 +108,29 @@ export function CustomerGroupCustomerPicker(props: Props) {
         value={filters.search}
       />
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <Select
-          onValueChange={(value) => updateFilter("sellerId", value)}
-          value={filters.sellerId}
-        >
-          <SelectTrigger aria-label="Filtrar por vendedor" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_CUSTOMERS}>Todos los vendedores</SelectItem>
-            {activeCustomers.some((customer) => !customer.sellerId) && (
-              <SelectItem value={UNASSIGNED_SELLER}>Sin vendedor</SelectItem>
-            )}
-            {sellerIds.map((id) => (
-              <SelectItem key={id} value={id}>
-                {sellerNames.get(id) ?? id}
+        {canFilterBySeller && (
+          <Select
+            onValueChange={(value) => updateFilter("sellerId", value)}
+            value={filters.sellerId}
+          >
+            <SelectTrigger aria-label="Filtrar por vendedor" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_CUSTOMERS}>
+                Todos los vendedores
               </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+              {activeCustomers.some((customer) => !customer.sellerId) && (
+                <SelectItem value={UNASSIGNED_SELLER}>Sin vendedor</SelectItem>
+              )}
+              {sellerIds.map((id) => (
+                <SelectItem key={id} value={id}>
+                  {sellerNames.get(id) ?? id}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         <Select
           onValueChange={(value) =>
             setFilters((current) => ({
@@ -148,7 +153,7 @@ export function CustomerGroupCustomerPicker(props: Props) {
             ))}
           </SelectContent>
         </Select>
-        <div className="sm:col-span-2">
+        <div className={canFilterBySeller ? "sm:col-span-2" : ""}>
           <Select
             onValueChange={(value) => updateFilter("city", value)}
             value={filters.city}

@@ -39,13 +39,15 @@ type Props = {
   accounts: GroupAccount[];
   canManage: boolean;
   canReadCollections: boolean;
+  canFilterBySeller: boolean;
 };
 
 function CreateGroupDialog({
   orgSlug,
   customers,
   members,
-}: Pick<Props, "orgSlug" | "customers" | "members">) {
+  canFilterBySeller,
+}: Pick<Props, "orgSlug" | "customers" | "members" | "canFilterBySeller">) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -105,6 +107,7 @@ function CreateGroupDialog({
           <div className="space-y-2">
             <p className="font-medium text-sm">Integrantes</p>
             <CustomerGroupCustomerPicker
+              canFilterBySeller={canFilterBySeller}
               customers={available}
               mode="create"
               onSelectionChange={setSelection}
@@ -142,6 +145,7 @@ export function CustomerGroupsList({
   accounts,
   canManage,
   canReadCollections,
+  canFilterBySeller,
 }: Props) {
   const [search, setSearch] = useState("");
   const today = todayInArgentina();
@@ -191,6 +195,7 @@ export function CustomerGroupsList({
         </div>
         {canManage && (
           <CreateGroupDialog
+            canFilterBySeller={canFilterBySeller}
             customers={customers}
             members={members}
             orgSlug={orgSlug}

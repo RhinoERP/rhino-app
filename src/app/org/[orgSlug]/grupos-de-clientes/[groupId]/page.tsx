@@ -23,6 +23,7 @@ export default async function CustomerGroupDetailPage({
       accounts={data.accounts.filter((account) =>
         memberIds.has(account.customerId)
       )}
+      canFilterBySeller={data.canFilterBySeller}
       canManage={data.canManage}
       canReadCollections={data.canReadCollections}
       customers={data.customers.filter(

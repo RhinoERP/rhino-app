@@ -51,6 +51,7 @@ const shared = {
   ],
   canManage: false,
   canReadCollections: true,
+  canFilterBySeller: true,
 };
 
 describe("pantallas de grupos de clientes", () => {

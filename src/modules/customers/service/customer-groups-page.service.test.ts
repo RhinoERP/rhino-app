@@ -58,7 +58,8 @@ describe("carga de grupos de clientes", () => {
     ]);
     mocks.access.mockResolvedValue({
       isOrganizationAdmin: false,
-      permissions: ["collections.read"],
+      userId: "vendedor-1",
+      permissions: ["customers.read.all", "collections.read"],
     });
     mocks.receivables.mockResolvedValue([]);
   });
@@ -76,6 +77,7 @@ describe("carga de grupos de clientes", () => {
       "cliente-b",
     ]);
     expect(result.customers).toHaveLength(1);
+    expect(result.canFilterBySeller).toBe(true);
     expect(result.customers[0]).toEqual({
       id: "cliente-a",
       name: "Cliente A",
@@ -95,6 +97,38 @@ describe("carga de grupos de clientes", () => {
       openOnly: false,
       includeLastPayment: true,
     });
+  });
+
+  it("ofrece al vendedor solo activos propios o sin vendedor, sin ocultar integrantes inactivos", async () => {
+    const original = await mocks.customers();
+    mocks.customers.mockResolvedValue([
+      ...original,
+      {
+        ...original[0],
+        id: "cliente-sin-vendedor",
+        assigned_seller_id: null,
+      },
+      {
+        ...original[0],
+        id: "cliente-otro-vendedor",
+        assigned_seller_id: "vendedor-2",
+      },
+    ]);
+    mocks.access.mockResolvedValue({
+      isOrganizationAdmin: false,
+      userId: "vendedor-1",
+      permissions: ["customers.manage", "collections.read"],
+    });
+
+    const result = await getCustomerGroupsPageData("org");
+    expect(result.canFilterBySeller).toBe(false);
+    expect(result.customers.map((customer) => customer.id)).toEqual([
+      "cliente-a",
+      "cliente-sin-vendedor",
+    ]);
+    expect(result.members.map((member) => member.customer_id)).toContain(
+      "cliente-b"
+    );
   });
 
   it("no consulta cobranzas sin permiso", async () => {
