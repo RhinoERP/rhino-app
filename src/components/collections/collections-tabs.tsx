@@ -30,6 +30,7 @@ type CollectionsTabsProps = {
   wholesaleEnabled: boolean;
   currentTab: CollectionTabValue;
   creditOnlyCustomers: CustomerCreditEntry[];
+  creditSummaryIncomplete: boolean;
   fullReceivables: ReceivableAccount[];
   fullPayables: PayableAccount[];
   receivableSupplierOptions: Array<{ value: string; label: string }>;
@@ -50,6 +51,7 @@ export function CollectionsTabs({
   wholesaleEnabled,
   currentTab,
   creditOnlyCustomers,
+  creditSummaryIncomplete,
   fullReceivables,
   fullPayables,
   receivableSupplierOptions,
@@ -175,11 +177,19 @@ export function CollectionsTabs({
           {isLoading ? (
             <DataTableSkeleton columnCount={7} filterCount={1} rowCount={8} />
           ) : (
-            <CurrentAccounts
-              creditOnlyCustomers={creditOnlyCustomers}
-              orgSlug={orgSlug}
-              receivables={fullReceivables}
-            />
+            <>
+              {creditSummaryIncomplete && (
+                <p className="mb-3 rounded-md border p-3 text-sm" role="alert">
+                  No se pudieron mostrar todos los saldos a favor. Volvé a
+                  cargar la página y, si el aviso persiste, contactá a soporte.
+                </p>
+              )}
+              <CurrentAccounts
+                creditOnlyCustomers={creditOnlyCustomers}
+                orgSlug={orgSlug}
+                receivables={fullReceivables}
+              />
+            </>
           )}
         </TabsContent>
       ) : null}

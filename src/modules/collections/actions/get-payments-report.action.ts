@@ -3,6 +3,11 @@
 import { truncateMoney } from "@/lib/decimal";
 import { createAdminClient } from "@/lib/supabase/admin-client";
 import { createClient } from "@/lib/supabase/server";
+import {
+  COLLECTION_RECEIVABLE_ACCESS_SELECT,
+  resolveCollectionsAccessContext,
+} from "@/modules/collections/service/collections.service";
+import { canAccessCollectionReceivable } from "@/modules/collections/utils/customer-access";
 import { ensureCollectionsRead } from "@/modules/collections/utils/permissions";
 import {
   readWithholdings,
@@ -213,11 +218,12 @@ export async function getPaymentsReportAction({
     }
 
     const supabase = await createClient();
+    const access = await resolveCollectionsAccessContext(supabase, orgSlug);
 
     let query = supabase
       .from("receivable_payments")
       .select(
-        "id, amount, currency, amount_ars, withholdings, payment_method, payment_date, reference_number, notes, account_receivable:accounts_receivable!inner(sales_order_id, customer_id)"
+        `id, amount, currency, amount_ars, withholdings, payment_method, payment_date, reference_number, notes, account_receivable:accounts_receivable!inner(sales_order_id, customer_id, ${COLLECTION_RECEIVABLE_ACCESS_SELECT})`
       )
       .eq("organization_id", org.id)
       .order("payment_date", { ascending: false });
@@ -244,7 +250,12 @@ export async function getPaymentsReportAction({
       return { data: [], error: null };
     }
 
-    const payments = rawPayments as unknown as RawPayment[];
+    const payments = rawPayments.filter((payment) =>
+      canAccessCollectionReceivable(payment.account_receivable, access)
+    ) as unknown as RawPayment[];
+    if (payments.length === 0) {
+      return { data: [], error: null };
+    }
 
     const saleIds = [
       ...new Set(payments.map((p) => p.account_receivable.sales_order_id)),
