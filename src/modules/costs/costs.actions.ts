@@ -23,6 +23,7 @@ import {
   CostsError,
   type CostUpdateResult,
   getCostSettings,
+  loadFinanceDays,
   loadSaleLines,
   resolveCostsAccess,
   serviceDb,
@@ -33,6 +34,7 @@ import {
   costLookup,
   type KardexRow,
 } from "./kardex";
+import { applyProfitability } from "./profitability";
 import {
   enrichShrinkageRows,
   loadShrinkageSettings,
@@ -224,6 +226,8 @@ export type CostsOverview = {
     byCustomer: MarginRow[];
     bySeller: MarginRow[];
     byChannel: MarginRow[];
+    byBrand: MarginRow[];
+    bySupplier: MarginRow[];
   };
   alerts: CostAlert[];
   notes: string[];
@@ -438,10 +442,14 @@ export async function getCostsOverviewAction(
     const lookups = new Map(
       book.states.map((s) => [s.productId, costLookup(s.kardex)])
     );
-    const costed = costSales(
-      sales.lines,
-      lookups,
-      new Map(book.states.map((s) => [s.productId, s.replacement]))
+    const costed = applyProfitability(
+      costSales(
+        sales.lines,
+        lookups,
+        new Map(book.states.map((s) => [s.productId, s.replacement]))
+      ),
+      book.settings.profit,
+      await loadFinanceDays(access, book.settings.profit)
     );
     const notes = overviewNotes(book, sales.truncated);
     const [shrinkRows, shrinkSettings] = await Promise.all([
@@ -468,6 +476,8 @@ export async function getCostsOverviewAction(
           byCustomer: marginBy(costed, "customer").slice(0, TOP),
           bySeller: marginBy(costed, "seller").slice(0, TOP),
           byChannel: marginBy(costed, "channel"),
+          byBrand: marginBy(costed, "brand").slice(0, TOP),
+          bySupplier: marginBy(costed, "supplier").slice(0, TOP),
         },
         alerts: costAlerts({
           states: book.states,
@@ -625,6 +635,19 @@ export async function saveCostSettingsAction(
         nonRecoverableTaxIds: z.array(z.string().uuid()).max(50),
         autoUpdateCost: z.boolean(),
         costJumpPct: z.number().min(1).max(500),
+        profit: z
+          .object({
+            iibbPct: z.number().min(0).max(30),
+            bankTaxPct: z.number().min(0).max(10),
+            monthlyRatePct: z.number().min(0).max(50),
+            supplierDays: z.number().min(0).max(365).nullable(),
+          })
+          .default({
+            iibbPct: 0,
+            bankTaxPct: 0,
+            monthlyRatePct: 0,
+            supplierDays: null,
+          }),
       })
       .parse(input);
     const access = await requireManage(orgSlug);
@@ -637,6 +660,10 @@ export async function saveCostSettingsAction(
         non_recoverable_tax_ids: s.nonRecoverableTaxIds,
         auto_update_cost: s.autoUpdateCost,
         cost_jump_pct: s.costJumpPct,
+        iibb_pct: s.profit.iibbPct,
+        bank_tax_pct: s.profit.bankTaxPct,
+        monthly_rate_pct: s.profit.monthlyRatePct,
+        supplier_days: s.profit.supplierDays,
         updated_at: new Date().toISOString(),
         updated_by: access.userId || null,
       });

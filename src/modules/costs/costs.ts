@@ -4,6 +4,7 @@
  */
 
 import type { CostMethod, KardexResult } from "./kardex";
+import { DEFAULT_PROFIT_SETTINGS, type ProfitSettings } from "./profitability";
 
 export type CostSettings = {
   method: CostMethod;
@@ -15,6 +16,8 @@ export type CostSettings = {
   autoUpdateCost: boolean;
   /** % de diferencia entre compras que dispara la alerta de salto. */
   costJumpPct: number;
+  /** Impuestos sobre la venta y costo financiero (rentabilidad). */
+  profit: ProfitSettings;
 };
 
 export const DEFAULT_COST_SETTINGS: CostSettings = {
@@ -23,6 +26,7 @@ export const DEFAULT_COST_SETTINGS: CostSettings = {
   nonRecoverableTaxIds: [],
   autoUpdateCost: true,
   costJumpPct: 15,
+  profit: DEFAULT_PROFIT_SETTINGS,
 };
 
 export const METHOD_LABELS: Record<CostMethod, string> = {
@@ -126,9 +130,13 @@ export type SaleLine = {
   customer: string;
   seller: string;
   channel: string;
+  brand?: string;
+  supplier?: string;
   qty: number;
-  /** Neto vendido en pesos. */
+  /** Neto vendido en pesos (negativo en notas de crédito). */
   amount: number;
+  /** Nota de crédito comercial: resta venta y margen, sin costo. */
+  creditNote?: boolean;
 };
 
 export type CostedLine = SaleLine & {
@@ -137,6 +145,10 @@ export type CostedLine = SaleLine & {
   margin: number;
   /** Costo de reponer lo vendido (si no se conoce, el del Kardex). */
   replacement: number;
+  /** Ingresos Brutos + impuesto al cheque sobre la venta. */
+  taxes?: number;
+  /** Costo financiero de los plazos (cobro − pago a proveedores). */
+  financial?: number;
 };
 
 export function costSales(
@@ -145,6 +157,15 @@ export function costSales(
   replacement: Map<string, number | null> = new Map()
 ): CostedLine[] {
   return lines.map((line) => {
+    if (line.creditNote) {
+      return {
+        ...line,
+        unitCost: 0,
+        cost: 0,
+        margin: line.amount,
+        replacement: 0,
+      };
+    }
     const unitCost =
       lookups.get(line.productId)?.(line.date.slice(0, 10)) ?? null;
     const cost = unitCost === null ? 0 : unitCost * line.qty;
@@ -171,6 +192,16 @@ export type MarginRow = {
   /** Lo que costaría reponer lo vendido hoy. */
   replacement: number;
   replacementMarginPct: number | null;
+  /** Notas de crédito comerciales (negativo). */
+  creditNotes: number;
+  taxes: number;
+  financial: number;
+  /** Margen − impuestos sobre la venta. */
+  economic: number;
+  economicPct: number | null;
+  /** Rentabilidad económica − costo financiero de los plazos. */
+  adjusted: number;
+  adjustedPct: number | null;
 };
 
 export type MarginDimension =
@@ -178,7 +209,44 @@ export type MarginDimension =
   | "category"
   | "customer"
   | "seller"
-  | "channel";
+  | "channel"
+  | "brand"
+  | "supplier";
+
+const EMPTY_MARGIN: Omit<MarginRow, "key"> = {
+  qty: 0,
+  amount: 0,
+  cost: 0,
+  margin: 0,
+  marginPct: null,
+  uncostedAmount: 0,
+  replacement: 0,
+  replacementMarginPct: null,
+  creditNotes: 0,
+  taxes: 0,
+  financial: 0,
+  economic: 0,
+  economicPct: null,
+  adjusted: 0,
+  adjustedPct: null,
+};
+
+function addLine(acc: MarginRow, line: CostedLine) {
+  acc.qty += line.qty;
+  if (line.unitCost === null) {
+    acc.uncostedAmount += line.amount;
+    return;
+  }
+  acc.amount += line.amount;
+  acc.cost += line.cost;
+  acc.margin += line.margin;
+  acc.replacement += line.replacement;
+  acc.taxes += line.taxes ?? 0;
+  acc.financial += line.financial ?? 0;
+  if (line.creditNote) {
+    acc.creditNotes += line.amount;
+  }
+}
 
 export function marginBy(
   lines: CostedLine[],
@@ -187,28 +255,8 @@ export function marginBy(
   const map = new Map<string, MarginRow>();
   for (const line of lines) {
     const key = line[by] || "Sin dato";
-    const acc =
-      map.get(key) ??
-      ({
-        key,
-        qty: 0,
-        amount: 0,
-        cost: 0,
-        margin: 0,
-        marginPct: null,
-        uncostedAmount: 0,
-        replacement: 0,
-        replacementMarginPct: null,
-      } as MarginRow);
-    acc.qty += line.qty;
-    if (line.unitCost === null) {
-      acc.uncostedAmount += line.amount;
-    } else {
-      acc.amount += line.amount;
-      acc.cost += line.cost;
-      acc.margin += line.margin;
-      acc.replacement += line.replacement;
-    }
+    const acc = map.get(key) ?? { key, ...EMPTY_MARGIN };
+    addLine(acc, line);
     map.set(key, acc);
   }
   return [...map.values()]
@@ -217,6 +265,14 @@ export function marginBy(
       marginPct: row.amount > 0 ? row.margin / row.amount : null,
       replacementMarginPct:
         row.amount > 0 ? (row.amount - row.replacement) / row.amount : null,
+      economic: row.margin - row.taxes,
+      economicPct:
+        row.amount > 0 ? (row.margin - row.taxes) / row.amount : null,
+      adjusted: row.margin - row.taxes - row.financial,
+      adjustedPct:
+        row.amount > 0
+          ? (row.margin - row.taxes - row.financial) / row.amount
+          : null,
     }))
     .sort(
       (a, b) => b.amount + b.uncostedAmount - (a.amount + a.uncostedAmount)
@@ -228,18 +284,7 @@ export function marginTotals(lines: CostedLine[]): Omit<MarginRow, "key"> {
     lines.map((l) => ({ ...l, channel: "total" })),
     "channel"
   );
-  return (
-    row ?? {
-      qty: 0,
-      amount: 0,
-      cost: 0,
-      margin: 0,
-      marginPct: null,
-      uncostedAmount: 0,
-      replacement: 0,
-      replacementMarginPct: null,
-    }
-  );
+  return row ?? EMPTY_MARGIN;
 }
 
 // ─── Alertas ───────────────────────────────────────────────────────────────

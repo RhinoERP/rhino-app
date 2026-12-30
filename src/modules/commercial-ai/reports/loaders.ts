@@ -1195,3 +1195,63 @@ export async function loadReceivableFacts(ctx: LoaderContext): Promise<{
     truncated: list.truncated || pays.truncated,
   };
 }
+
+// ─── Notas de crédito comerciales por producto (rentabilidad) ──────────────
+
+/**
+ * Notas de crédito a clientes que no vienen de una devolución (bonificaciones,
+ * descuentos, ajustes de precio), por producto si tienen ítems. Importes netos
+ * en negativo.
+ */
+export async function loadCommercialCreditLines(
+  ctx: LoaderContext,
+  range: DateRange
+): Promise<{ rows: FactRow[]; truncated: boolean }> {
+  const lookups = new Lookups(ctx);
+  const [notes, customers, members, products] = await Promise.all([
+    fetchAll<Record<string, unknown>>((from, to) =>
+      ctx.db
+        .from("credit_notes")
+        .select(
+          "id, customer_id, issue_date, amount, currency, status, sales_return_id, supplier_id, credit_note_items(product_id, net_amount)"
+        )
+        .eq("organization_id", ctx.organizationId)
+        .is("sales_return_id", null)
+        .is("supplier_id", null)
+        .gte("issue_date", range.from)
+        .lte("issue_date", `${range.to}T23:59:59`)
+        .order("id")
+        .range(from, to)
+    ),
+    lookups.customerMap(),
+    lookups.memberMap(),
+    lookups.productMap(),
+  ]);
+  const rows: FactRow[] = [];
+  for (const n of notes.rows) {
+    const status = String(n.status ?? "").toUpperCase();
+    if (status === "CANCELLED" || status === "DRAFT" || status === "VOIDED") {
+      continue;
+    }
+    const customer = customers.get(String(n.customer_id));
+    const base = {
+      fecha: String(n.issue_date).slice(0, DAY),
+      ...customerFields(customer, members, n.customer_id as string),
+    };
+    const items = (n.credit_note_items ?? []) as Record<string, unknown>[];
+    const withProduct = items.filter((i) => i.product_id);
+    if (!withProduct.length) {
+      rows.push({ ...base, producto_id: null, neto: -(Number(n.amount) || 0) });
+      continue;
+    }
+    for (const i of withProduct) {
+      const productId = String(i.product_id);
+      rows.push({
+        ...base,
+        ...productFields(products.get(productId), productId),
+        neto: -(Number(i.net_amount) || 0),
+      });
+    }
+  }
+  return { rows, truncated: notes.truncated };
+}

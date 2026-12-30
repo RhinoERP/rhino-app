@@ -299,6 +299,8 @@ const DIMENSIONS: {
   { key: "customer", label: "Cliente", field: "byCustomer" },
   { key: "seller", label: "Vendedor", field: "bySeller" },
   { key: "channel", label: "Canal", field: "byChannel" },
+  { key: "brand", label: "Marca", field: "byBrand" },
+  { key: "supplier", label: "Proveedor", field: "bySupplier" },
 ];
 
 function marginTable(name: string, rows: MarginRow[]) {
@@ -313,8 +315,13 @@ function marginTable(name: string, rows: MarginRow[]) {
       "Margen %",
       "Margen a reposición %",
       "Venta sin costo",
+      "Notas de crédito",
+      "Impuestos",
+      "Rentabilidad económica %",
+      "Costo financiero",
+      "Rentabilidad ajustada %",
     ],
-    widths: [3, 1, 1.3, 1.3, 1.3, 1, 1.2, 1.3],
+    widths: [3, 1, 1.3, 1.3, 1.3, 1, 1.2, 1.3, 1.2, 1.2, 1.2, 1.2, 1.2],
     formats: {
       1: NUM_FMT,
       2: MONEY_FMT,
@@ -323,6 +330,11 @@ function marginTable(name: string, rows: MarginRow[]) {
       5: PCT_FMT,
       6: PCT_FMT,
       7: MONEY_FMT,
+      8: MONEY_FMT,
+      9: MONEY_FMT,
+      10: PCT_FMT,
+      11: MONEY_FMT,
+      12: PCT_FMT,
     },
     rows: rows.map((r) => [
       r.key,
@@ -333,6 +345,11 @@ function marginTable(name: string, rows: MarginRow[]) {
       r.marginPct,
       r.replacementMarginPct,
       Math.round(r.uncostedAmount),
+      Math.round(r.creditNotes),
+      Math.round(r.taxes),
+      r.economicPct,
+      Math.round(r.financial),
+      r.adjustedPct,
     ]),
   };
 }
@@ -362,6 +379,11 @@ export function MarginTab({
       ["Margen bruto", money(m.total.margin)],
       ["Margen %", share(m.total.marginPct)],
       ["Margen a reposición", share(m.total.replacementMarginPct)],
+      ["Notas de crédito comerciales", money(m.total.creditNotes)],
+      ["Impuestos sobre la venta", money(m.total.taxes)],
+      ["Rentabilidad económica", share(m.total.economicPct)],
+      ["Costo financiero", money(m.total.financial)],
+      ["Rentabilidad ajustada por financiación", share(m.total.adjustedPct)],
     ],
     tables: DIMENSIONS.map((d) =>
       marginTable(d.label, m[d.field] as MarginRow[])
@@ -415,6 +437,38 @@ export function MarginTab({
           value={share(m.total.marginPct)}
         />
       </div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Tile
+          label="Notas de crédito comerciales"
+          note="bonificaciones y ajustes, sin devoluciones"
+          tone={m.total.creditNotes < 0 ? "text-rose-700" : ""}
+          value={money(m.total.creditNotes)}
+        />
+        <Tile
+          label="Rentabilidad económica"
+          note={`margen − Ingresos Brutos e imp. al cheque (${money(m.total.taxes)})`}
+          tone={marginTone(m.total.economicPct)}
+          value={`${money(m.total.economic)} · ${share(m.total.economicPct)}`}
+        />
+        <Tile
+          label="Costo financiero de los plazos"
+          note="días de cobro a clientes − días de pago a proveedores"
+          tone={m.total.financial > 0 ? "text-rose-700" : "text-emerald-700"}
+          value={money(m.total.financial)}
+        />
+        <Tile
+          label="Rentabilidad ajustada por financiación"
+          note="económica − costo financiero"
+          tone={marginTone(m.total.adjustedPct)}
+          value={`${money(m.total.adjusted)} · ${share(m.total.adjustedPct)}`}
+        />
+      </div>
+      {m.total.taxes === 0 && m.total.financial === 0 ? (
+        <p className="text-muted-foreground text-xs">
+          Cargá Ingresos Brutos, impuesto al cheque y la tasa de referencia en
+          Configuración para ver la rentabilidad económica y la ajustada.
+        </p>
+      ) : null}
       {m.total.uncostedAmount > 0 ? (
         <p className="text-muted-foreground text-xs">
           {money(m.total.uncostedAmount)} vendidos en productos sin costo
@@ -434,6 +488,14 @@ export function MarginTab({
               <th className="px-3 py-2 text-right font-medium">Margen</th>
               <th className="px-3 py-2 text-right font-medium">Margen %</th>
               <th className="px-3 py-2 text-right font-medium">A reposición</th>
+              <th className="px-3 py-2 text-right font-medium">NC</th>
+              <th className="px-3 py-2 text-right font-medium">
+                Rent. económica
+              </th>
+              <th className="px-3 py-2 text-right font-medium">Financiero</th>
+              <th className="px-3 py-2 text-right font-medium">
+                Rent. ajustada
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -477,6 +539,28 @@ export function MarginTab({
                   )}
                 >
                   {share(r.replacementMarginPct)}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums">
+                  {r.creditNotes ? money(r.creditNotes) : "—"}
+                </td>
+                <td
+                  className={cn(
+                    "px-3 py-2 text-right tabular-nums",
+                    marginTone(r.economicPct)
+                  )}
+                >
+                  {share(r.economicPct)}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums">
+                  {money(r.financial)}
+                </td>
+                <td
+                  className={cn(
+                    "px-3 py-2 text-right tabular-nums",
+                    marginTone(r.adjustedPct)
+                  )}
+                >
+                  {share(r.adjustedPct)}
                 </td>
               </tr>
             ))}

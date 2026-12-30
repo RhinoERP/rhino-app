@@ -201,6 +201,90 @@ function ExtrasManager({
   );
 }
 
+const DECIMAL = /,/g;
+const parseNum = (v: string) => Number(v.replace(DECIMAL, ".")) || 0;
+
+type ProfitField = "iibbPct" | "bankTaxPct" | "monthlyRatePct";
+const PROFIT_FIELDS: { key: ProfitField; label: string; help: string }[] = [
+  {
+    key: "iibbPct",
+    label: "Ingresos Brutos (%)",
+    help: "Alícuota efectiva sobre la venta neta.",
+  },
+  {
+    key: "bankTaxPct",
+    label: "Impuesto al cheque (%)",
+    help: "Costo efectivo de débitos y créditos (ej. 1,2).",
+  },
+  {
+    key: "monthlyRatePct",
+    label: "Tasa de referencia mensual (%)",
+    help: "Para valuar los días de cobro y de pago (ej. 3).",
+  },
+];
+
+function ProfitSection({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: CostSettings["profit"];
+  onChange: (v: CostSettings["profit"]) => void;
+  disabled: boolean;
+}) {
+  return (
+    <Section
+      text="Para la rentabilidad económica (margen − impuestos) y la ajustada por financiación (− costo de los plazos)."
+      title="Rentabilidad"
+    >
+      <div className="grid gap-3 md:grid-cols-4">
+        {PROFIT_FIELDS.map((f) => (
+          <div className="space-y-1" key={f.key}>
+            <label className="font-medium text-sm" htmlFor={`profit-${f.key}`}>
+              {f.label}
+            </label>
+            <Input
+              disabled={disabled}
+              id={`profit-${f.key}`}
+              inputMode="decimal"
+              onChange={(e) =>
+                onChange({ ...value, [f.key]: parseNum(e.target.value) })
+              }
+              value={String(value[f.key])}
+            />
+            <p className="text-muted-foreground text-xs">{f.help}</p>
+          </div>
+        ))}
+        <div className="space-y-1">
+          <label className="font-medium text-sm" htmlFor="profit-supplier-days">
+            Días de pago a proveedores
+          </label>
+          <Input
+            disabled={disabled}
+            id="profit-supplier-days"
+            inputMode="numeric"
+            onChange={(e) =>
+              onChange({
+                ...value,
+                supplierDays: e.target.value.trim()
+                  ? parseNum(e.target.value)
+                  : null,
+              })
+            }
+            placeholder="Los reales"
+            value={
+              value.supplierDays === null ? "" : String(value.supplierDays)
+            }
+          />
+          <p className="text-muted-foreground text-xs">
+            Vacío = se calculan de los pagos del último año.
+          </p>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
 export function CostSettingsTab({
   orgSlug,
   config,
@@ -335,6 +419,12 @@ export function CostSettingsTab({
             </div>
           </div>
         </Section>
+
+        <ProfitSection
+          disabled={locked}
+          onChange={(profit) => set({ profit })}
+          value={draft.profit}
+        />
 
         <Section title="Alertas">
           <div className="flex items-center justify-between gap-3 text-sm">

@@ -113,6 +113,32 @@ Se puede abrir una sección o ficha por URL: `?seccion=reportes|rhino|…`,
     diario por WhatsApp (config `tablero_whatsapp` en `commercial_ai_settings`,
     lun-vie, solo si hay objetivo) desde el mismo cron; fuera de 24 h queda en
     `commercial_ai_whatsapp_pending` hasta "Ver reporte".
+  - **Pedido de Souverain (30/12)**: Reportes tiene 5 vistas (Tablero
+    comercial, Cobranzas, Desarrollo comercial, Precios de la competencia,
+    Reportes a medida; `?vista=cobranzas|desarrollo|precios`). Migración
+    20261230000000.
+    - **Cobranzas** (`collections.ts` puro y testeado, `collections.service.ts`,
+      `loadReceivableFacts` en loaders, UI `collections-view/parts.tsx`):
+      deuda, vencido y DSO (saldo ÷ ventas de 90 días × 90) a cualquier fecha
+      (saldo histórico = pendiente de hoy + lo cobrado después), días reales de
+      cobro ponderados, mes a mes 12 meses (facturado, cobrado, "a cobrar"
+      = vencido al empezar + lo que vencía, cobrado de eso = efectividad, %
+      vencido, DSO), antigüedad, por vendedor/zona/cliente, etapas de gestión
+      por días de vencido (default 1 recordatorio, 15 llamado, 30 visita, 60
+      bloqueo; editables), compromisos de pago (`collection_promises`;
+      cumplido si pagó el monto entre que se cargó y la fecha) y objetivos
+      máximos de vencido, % vencido y DSO (`collection_settings`).
+    - **Desarrollo comercial** (`development.ts`, `development.service.ts`):
+      retención (90 días vs. los 90 anteriores), nuevos / recuperados /
+      perdidos mes a mes, clientes perdidos para recuperar, cobertura de
+      cartera por zona y vendedor, distribución (penetración por marca,
+      categoría, proveedor; productos por cliente) y productividad (venta por
+      cliente, ticket, acciones de `commercial_ai_events`, venta por acción).
+    - **Precios de la competencia** (`competitors.ts`, `competitors.service.ts`,
+      tabla `competitor_prices`): carga web y por WhatsApp del vendedor
+      (`registrar_precio_competencia`); compara el último precio de cada
+      competidor contra `calculated_sale_price` (±3% = parejo), índice de
+      precio, posicionamiento por competidor.
   - UI interactiva (`components/commercial-ai/reports/*`): opciones plegadas
     (`builder-panel`), los números eligen la métrica del gráfico, tocar barra/
     porción/punto/fila abre la ficha y permite profundizar (`explore.ts`:
@@ -224,6 +250,14 @@ vendedor, canal), Alertas y Configuración. Excel y PDF.
     pendiente cargada a mano y baja de un lote vencido. Falta probar el aviso
     (campanita/WhatsApp) con un usuario no administrador. Lo viejo sin registro agrupa el motivo
     del texto (`shrinkageMotive`). Motivos y montos en Configuración.
+- **Rentabilidad** (pedido de Souverain, `profitability.ts`): Costo de lo
+  vendido resta notas de crédito comerciales (sin devolución,
+  `loadCommercialCreditLines`), Ingresos Brutos e impuesto al cheque (%
+  en Configuración → `cost_settings.iibb_pct/bank_tax_pct`) → rentabilidad
+  económica, y costo financiero = tasa mensual/30 × (venta × días reales de
+  cobro del cliente − costo × días de pago a proveedores, reales o
+  `supplier_days`) → rentabilidad ajustada. Mostrador cobra en 0 días. Nuevas
+  vistas por marca y proveedor.
 - **Costo de reposición** (`replacementCost`): lo más nuevo entre la lista del
   proveedor y la última compra; si la lista la escribió el Kardex (último
   `product_cost_updates` = costo de lista), vale la última compra. Se ve en

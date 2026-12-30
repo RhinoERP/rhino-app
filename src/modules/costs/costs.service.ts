@@ -3,7 +3,11 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin-client";
 import { createClient } from "@/lib/supabase/server";
-import { createDatasetReader } from "@/modules/commercial-ai/reports/loaders";
+import {
+  createDatasetReader,
+  loadCommercialCreditLines,
+  loadReceivableFacts,
+} from "@/modules/commercial-ai/reports/loaders";
 import { getOrganizationLayoutData } from "@/modules/organizations/service/organizations.service";
 import {
   type CostSettings,
@@ -20,6 +24,11 @@ import {
   type KardexMovement,
   movementKind,
 } from "./kardex";
+import {
+  type FinanceDays,
+  type ProfitSettings,
+  weightedDays,
+} from "./profitability";
 
 /*
  * Costos (Kardex): lee movimientos de stock, recepciones de compra y listas
@@ -127,6 +136,12 @@ export async function getCostSettings(
     nonRecoverableTaxIds: (data.non_recoverable_tax_ids as string[]) ?? [],
     autoUpdateCost: data.auto_update_cost !== false,
     costJumpPct: num(data.cost_jump_pct) || DEFAULT_COST_SETTINGS.costJumpPct,
+    profit: {
+      iibbPct: num(data.iibb_pct),
+      bankTaxPct: num(data.bank_tax_pct),
+      monthlyRatePct: num(data.monthly_rate_pct),
+      supplierDays: data.supplier_days == null ? null : num(data.supplier_days),
+    },
   };
 }
 
@@ -829,61 +844,163 @@ export async function buildCostBook(
 
 // ─── Ventas para el costo de lo vendido ────────────────────────────────────
 
+type Fact = Record<string, unknown>;
+
+function distributionLine(r: Fact): SaleLine {
+  return {
+    date: String(r.fecha),
+    productId: String(r.producto_id),
+    product: String(r.producto ?? "Producto"),
+    category: String(r.categoria ?? "Sin categoría"),
+    customer: String(r.cliente ?? "Sin cliente"),
+    seller: String(r.vendedor ?? "Sin asignar"),
+    channel: "Distribución",
+    brand: String(r.marca ?? "Sin marca"),
+    supplier: String(r.proveedor ?? "Sin proveedor"),
+    // Por kilo/litro el stock se lleva en kilos: la venta también.
+    qty: num(r.kilos) > 0 ? num(r.kilos) : num(r.unidades),
+    amount: num(r.importe),
+  };
+}
+
+function counterLine(r: Fact): SaleLine {
+  return {
+    date: String(r.fecha),
+    productId: String(r.producto_id),
+    product: String(r.producto ?? "Producto"),
+    category: String(r.categoria ?? "Sin categoría"),
+    customer: "Consumidor final",
+    seller: "Mostrador",
+    channel: "Mostrador",
+    brand: String(r.marca ?? "Sin marca"),
+    supplier: String(r.proveedor ?? "Sin proveedor"),
+    qty: num(r.cantidad),
+    amount: num(r.total),
+  };
+}
+
+const NO_ROWS = { rows: [], truncated: false, notes: [] };
+
 export async function loadSaleLines(
   access: CostsAccess,
   range: { from: string; to: string }
 ): Promise<{ lines: SaleLine[]; truncated: boolean }> {
-  const read = createDatasetReader({
+  const ctx = {
     db: serviceDb(),
     userDb: (await createClient()) as unknown as SupabaseClient,
     organizationId: access.organizationId,
     orgSlug: access.orgSlug,
     today: new Date().toISOString().slice(0, 10),
     restrictToUserId: null,
-  });
-  const [sales, counter] = await Promise.all([
+  };
+  const read = createDatasetReader(ctx);
+  const [sales, counter, credits] = await Promise.all([
     read("ventas_productos", range),
-    read("mostrador_productos", range).catch(() => ({
-      rows: [],
-      truncated: false,
-      notes: [],
-    })),
+    read("mostrador_productos", range).catch(() => NO_ROWS),
+    loadCommercialCreditLines(ctx, range).catch(() => NO_ROWS),
   ]);
-  const lines: SaleLine[] = [];
-  for (const r of sales.rows) {
-    if (!r.producto_id) {
+  const lines: SaleLine[] = [
+    ...sales.rows.filter((r) => r.producto_id).map(distributionLine),
+    ...counter.rows.filter((r) => r.producto_id).map(counterLine),
+    ...creditSaleLines(credits.rows),
+  ];
+  return {
+    lines,
+    truncated: sales.truncated || counter.truncated || credits.truncated,
+  };
+}
+
+function creditSaleLines(rows: Record<string, unknown>[]): SaleLine[] {
+  return rows.map((r) => ({
+    date: String(r.fecha),
+    productId: String(r.producto_id ?? ""),
+    product: String(r.producto ?? "Nota de crédito sin producto"),
+    category: String(r.categoria ?? "Sin categoría"),
+    customer: String(r.cliente ?? "Sin cliente"),
+    seller: String(r.vendedor ?? "Sin asignar"),
+    channel: "Distribución",
+    brand: String(r.marca ?? "Sin marca"),
+    supplier: String(r.proveedor ?? "Sin proveedor"),
+    qty: 0,
+    amount: num(r.neto),
+    creditNote: true,
+  }));
+}
+
+/** Días reales de cobro por cliente y de pago a proveedores (último año). */
+export async function loadFinanceDays(
+  access: CostsAccess,
+  profit: ProfitSettings
+): Promise<FinanceDays> {
+  const today = new Date().toISOString().slice(0, 10);
+  const since = new Date(Date.now() - 365 * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const ctx = {
+    db: serviceDb(),
+    userDb: serviceDb(),
+    organizationId: access.organizationId,
+    orgSlug: access.orgSlug,
+    today,
+    restrictToUserId: null,
+  };
+  const facts = await loadReceivableFacts(ctx).catch(() => ({
+    receivables: [],
+    payments: [],
+    truncated: false,
+  }));
+  const byId = new Map(facts.receivables.map((r) => [r.id, r]));
+  const perCustomer = new Map<
+    string,
+    { issued: string; paid: string; amount: number }[]
+  >();
+  const all: { issued: string; paid: string; amount: number }[] = [];
+  for (const p of facts.payments) {
+    const r = byId.get(p.receivableId);
+    if (!r || p.date < since) {
       continue;
     }
-    lines.push({
-      date: String(r.fecha),
-      productId: String(r.producto_id),
-      product: String(r.producto ?? "Producto"),
-      category: String(r.categoria ?? "Sin categoría"),
-      customer: String(r.cliente ?? "Sin cliente"),
-      seller: String(r.vendedor ?? "Sin asignar"),
-      channel: "Distribución",
-      // Por kilo/litro el stock se lleva en kilos: la venta también.
-      qty: num(r.kilos) > 0 ? num(r.kilos) : num(r.unidades),
-      amount: num(r.importe),
-    });
+    const row = { issued: r.issued, paid: p.date, amount: p.amount };
+    all.push(row);
+    const key = r.cliente ?? "Sin cliente";
+    perCustomer.set(key, [...(perCustomer.get(key) ?? []), row]);
   }
-  for (const r of counter.rows) {
-    if (!r.producto_id) {
-      continue;
+  const customerDays = new Map<string, number>();
+  for (const [k, rows] of perCustomer) {
+    const d = weightedDays(rows);
+    if (d !== null) {
+      customerDays.set(k, d);
     }
-    lines.push({
-      date: String(r.fecha),
-      productId: String(r.producto_id),
-      product: String(r.producto ?? "Producto"),
-      category: String(r.categoria ?? "Sin categoría"),
-      customer: "Consumidor final",
-      seller: "Mostrador",
-      channel: "Mostrador",
-      qty: num(r.cantidad),
-      amount: num(r.total),
-    });
   }
-  return { lines, truncated: sales.truncated || counter.truncated };
+  return {
+    customerDays,
+    defaultCustomerDays: weightedDays(all) ?? 30,
+    supplierDays:
+      profit.supplierDays ?? (await realSupplierDays(access, since)),
+  };
+}
+
+async function realSupplierDays(
+  access: CostsAccess,
+  since: string
+): Promise<number> {
+  const { data } = await serviceDb()
+    .from("payable_payments")
+    .select(
+      "payment_date, amount_ars, amount, accounts_payable!inner(created_at)"
+    )
+    .eq("organization_id", access.organizationId)
+    .is("cancelled_at", null)
+    .gte("payment_date", since)
+    .limit(5000);
+  const rows = ((data ?? []) as Record<string, unknown>[]).map((p) => ({
+    issued: String(
+      (p.accounts_payable as Record<string, unknown>)?.created_at ?? ""
+    ),
+    paid: String(p.payment_date ?? ""),
+    amount: num(p.amount_ars ?? p.amount),
+  }));
+  return weightedDays(rows) ?? 0;
 }
 
 // ─── Actualización del costo del producto ──────────────────────────────────
