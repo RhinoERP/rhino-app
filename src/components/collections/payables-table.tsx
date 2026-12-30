@@ -62,11 +62,19 @@ const STATUS_CONFIG: Record<
   },
 };
 
+const STATUS_ENTRIES = Object.entries(STATUS_CONFIG);
+const OVERDUE_STATUS_ENTRIES = STATUS_ENTRIES.filter(([key]) => key !== "PAID");
+
+function selectedStatus(status: string, overdueOnly: boolean) {
+  return overdueOnly && status === "PAID" ? "ALL" : status || "ALL";
+}
+
 type PayablesTableProps = {
   initialData: PayableAccount[];
   orgSlug: string;
   orgId?: string;
   pageCount: number;
+  overdueOnly?: boolean;
 };
 
 export function PayablesTable({
@@ -74,6 +82,7 @@ export function PayablesTable({
   orgSlug,
   orgId,
   pageCount,
+  overdueOnly = false,
 }: PayablesTableProps) {
   const [bulkPaymentDialogOpen, setBulkPaymentDialogOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -81,7 +90,7 @@ export function PayablesTable({
   const { isSearching, search, setSearch, status, setStatus, clearFilters } =
     useCollectionFilters();
 
-  const currentStatus = status || "ALL";
+  const currentStatus = selectedStatus(status, overdueOnly);
   const hasActiveFilters = search || status;
 
   const handleStatusChange = (value: string) => {
@@ -143,9 +152,15 @@ export function PayablesTable({
             <EmptyMedia variant="icon">
               <BankIcon className="size-6" weight="duotone" />
             </EmptyMedia>
-            <EmptyTitle>Sin cuentas por pagar</EmptyTitle>
+            <EmptyTitle>
+              {overdueOnly
+                ? "Sin cuentas vencidas por pagar"
+                : "Sin cuentas por pagar"}
+            </EmptyTitle>
             <EmptyDescription>
-              Aún no registras deudas con proveedores en esta organización.
+              {overdueOnly
+                ? "No hay deudas con proveedores vencidas con saldo pendiente."
+                : "Aún no registras deudas con proveedores en esta organización."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -161,16 +176,18 @@ export function PayablesTable({
         value={currentStatus}
       >
         <TabsList className="h-auto w-full max-w-full flex-wrap justify-start gap-1 sm:w-fit">
-          {Object.entries(STATUS_CONFIG).map(([key, config]) => (
-            <TabsTrigger
-              className="h-9 flex-none cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
-              key={key}
-              value={key}
-            >
-              <span className={config.color}>{config.icon}</span>
-              <span className="ml-1.5">{config.label}</span>
-            </TabsTrigger>
-          ))}
+          {(overdueOnly ? OVERDUE_STATUS_ENTRIES : STATUS_ENTRIES).map(
+            ([key, config]) => (
+              <TabsTrigger
+                className="h-9 flex-none cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
+                key={key}
+                value={key}
+              >
+                <span className={config.color}>{config.icon}</span>
+                <span className="ml-1.5">{config.label}</span>
+              </TabsTrigger>
+            )
+          )}
         </TabsList>
       </Tabs>
 
@@ -213,11 +230,14 @@ export function PayablesTable({
             }
             table={table}
           >
-            <Button onClick={() => setBulkPaymentDialogOpen(true)}>
-              Pago Masivo
-            </Button>
+            {!overdueOnly && (
+              <Button onClick={() => setBulkPaymentDialogOpen(true)}>
+                Pago Masivo
+              </Button>
+            )}
             <CollectionsExportButton
               orgSlug={orgSlug}
+              overdueOnly={overdueOnly}
               table={table}
               variant="payable"
             />
@@ -225,13 +245,18 @@ export function PayablesTable({
         </DataTable>
       )}
 
-      <BulkSupplierPaymentDialog
-        onOpenChange={setBulkPaymentDialogOpen}
-        open={bulkPaymentDialogOpen}
-        orgId={orgId}
-        orgSlug={orgSlug}
-        suppliers={supplierOptions.map((s) => ({ id: s.value, name: s.label }))}
-      />
+      {!overdueOnly && (
+        <BulkSupplierPaymentDialog
+          onOpenChange={setBulkPaymentDialogOpen}
+          open={bulkPaymentDialogOpen}
+          orgId={orgId}
+          orgSlug={orgSlug}
+          suppliers={supplierOptions.map((s) => ({
+            id: s.value,
+            name: s.label,
+          }))}
+        />
+      )}
     </div>
   );
 }

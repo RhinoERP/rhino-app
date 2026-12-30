@@ -75,7 +75,7 @@ async function OrganizationLayoutContent({
             avatar: user?.picture as string | undefined,
           }}
         />
-        <SidebarInset>
+        <SidebarInset className="min-w-0">
           <MobileOrganizationSwitcher
             currentOrganization={currentOrganization}
             organizations={organizations}

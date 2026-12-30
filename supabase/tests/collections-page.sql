@@ -1,5 +1,6 @@
 -- Run with psql -v ON_ERROR_STOP=1 in an EMPTY disposable PostgreSQL database.
 begin;
+set local time zone 'UTC';
 create role anon;
 create role authenticated;
 create schema auth;
@@ -14,7 +15,7 @@ create table organizations(id uuid, slug text, is_active boolean);
 create table customers(id uuid, organization_id uuid, business_name text, fantasy_name text, city text);
 create table suppliers(id uuid, organization_id uuid, name text);
 create table sales_orders(id uuid, organization_id uuid, user_id uuid, status text,
-  dispatched_at timestamptz, invoice_number text, remittance_number text, sale_number int);
+  dispatched_at timestamptz, invoice_number text, remittance_number text, sale_number int, document_type text);
 create table manual_fiscal_invoices(id uuid, organization_id uuid, created_by uuid);
 create table sales_order_items(organization_id uuid, sales_order_id uuid, product_supplier_id_snapshot uuid);
 create table accounts_receivable(id uuid, organization_id uuid, customer_id uuid, sales_order_id uuid,
@@ -26,13 +27,14 @@ create table receivable_payments(account_receivable_id uuid, payment_date date);
 create table payable_payments(account_payable_id uuid, payment_date date, organization_id uuid);
 
 \ir ../migrations/20261229120000_collections_page.sql
+\ir ../migrations/20261230120000_collections_visibility.sql
 
 insert into organizations values (md5('org')::uuid, 'org', true);
 insert into customers values (md5('c')::uuid, md5('org')::uuid, 'Comercio', 'Local 100%', 'Sur');
 insert into sales_orders
 select md5(i::text)::uuid, md5('org')::uuid, md5('seller')::uuid,
   case when i = 2001 then 'CANCELLED' else 'DELIVERED' end,
-  now(), 'F-'||i, 'R-'||i, i from generate_series(1,2002) i;
+  now(), 'F-'||i, 'R-'||i, i, 'STANDARD' from generate_series(1,2002) i;
 insert into accounts_receivable
 select id, organization_id, md5('c')::uuid, id, null, sale_number=2002,
   sale_number, 2000, now(), current_date from sales_orders;
@@ -71,6 +73,19 @@ begin
   assert r.ids = array[md5('own')::uuid];
   select * into r from get_collections_page(org,'payable','{"search":"ma"}',1,500);
   assert r.total_count = 1200 and cardinality(r.ids) = 100;
+  update sales_orders set status = 'PENDING' where sale_number in (1,2);
+  update sales_orders set document_type = 'DIRECT' where sale_number = 2;
+  update sales_orders set status = 'DISPATCH' where sale_number = 3;
+  update accounts_receivable set due_date = current_date - 1
+    where id in (md5('1')::uuid,md5('2')::uuid,md5('3')::uuid,md5('own')::uuid);
+  select * into r from get_collections_page(org,'receivable','{}',1,20);
+  assert r.total_count = 2000;
+  select * into r from get_collections_page(org,'receivable',
+    '{"overdueOnly":true,"sort":[{"id":"pending_balance"}]}',2,1);
+  assert r.total_count = 2 and r.ids = array[md5('3')::uuid];
+  update accounts_payable set due_date = current_date - 1 where id = md5('1')::uuid;
+  select * into r from get_collections_page(org,'payable','{"overdueOnly":true}',1,20);
+  assert r.total_count = 1 and r.ids = array[md5('1')::uuid];
   set local test.permission = 'collections.read';
   select * into r from get_collections_page(org,'receivable','{}',1,20);
   assert r.ids = array[md5('own')::uuid];

@@ -33,13 +33,11 @@ export default async function AccountsLayout({
           Gestiona cuentas por cobrar y por pagar con pagos parciales.
         </p>
       </div>
-      {sections.mercadoLibre && (
-        <CollectionsSectionNav
-          active="currentAccounts"
-          orgSlug={orgSlug}
-          {...sections}
-        />
-      )}
+      <CollectionsSectionNav
+        active="currentAccounts"
+        orgSlug={orgSlug}
+        {...sections}
+      />
       <CollectionsMetrics
         payablesMetrics={payablesMetrics}
         receivablesMetrics={receivablesMetrics}

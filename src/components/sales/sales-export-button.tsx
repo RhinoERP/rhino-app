@@ -35,6 +35,7 @@ type SaleItem = NonNullable<SalesOrderWithCustomer["items"]>[number];
 
 const columnWidthOverrides: Partial<Record<string, number>> = {
   sale_number: 10,
+  invoice_number: 22,
   customer: 28,
   seller: 22,
   sale_date: 14,
@@ -95,6 +96,7 @@ type ColumnFormatter = (
 
 const columnFormatters: Record<string, ColumnFormatter> = {
   sale_number: (_rawValue, sale) => formatInvoiceNumber(sale),
+  invoice_number: (_rawValue, sale) => sale.invoice_number || "—",
   customer: (_rawValue, sale) => getCustomerDisplayName(sale),
   seller: (_rawValue, sale) => formatSellerName(sale),
   sale_date: (_rawValue, sale) => formatExportDate(sale.sale_date),

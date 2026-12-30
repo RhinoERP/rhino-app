@@ -196,6 +196,7 @@ export type ReceivablesPaginatedParams = {
   sellerIds?: string[];
   supplierIds?: string[];
   statusFilter?: string[];
+  overdueOnly?: boolean;
 };
 
 export type PayablesPaginatedParams = {
@@ -209,6 +210,7 @@ export type PayablesPaginatedParams = {
   supplierId?: string;
   supplierIds?: string[];
   statusFilter?: string[];
+  overdueOnly?: boolean;
 };
 
 export type ReceivablesMetrics = {
