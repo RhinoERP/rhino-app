@@ -422,6 +422,11 @@ export function DashboardView({ orgSlug }: { orgSlug: string }) {
               ? "El mes se determina por la fecha de despacho. Solo se incluyen ventas despachadas o entregadas con fecha de despacho."
               : "El mes se determina por la fecha de venta. El despacho y el cobro pueden corresponder a otro mes."}
           </p>
+          {supplier ? (
+            <p className="text-muted-foreground text-xs">
+              Los objetivos generales no se comparan con un proveedor filtrado.
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Filters

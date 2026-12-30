@@ -331,15 +331,23 @@ export async function loadDashboard(
     salesByDispatch,
     isManager,
     sellerId,
-    hasGoals:
-      scopedGoals.length > 0 ||
-      revenueTargetFor(visibleRevenue, sellerIds) !== null,
+    hasGoals: supplier
+      ? scopedGoals.some(
+          (goal) =>
+            goal.supplier &&
+            goal.supplier.localeCompare(supplier, "es", {
+              sensitivity: "base",
+            }) === 0
+        )
+      : scopedGoals.length > 0 ||
+        revenueTargetFor(visibleRevenue, sellerIds) !== null,
     zones:
       isManager && !sellerId
         ? zoneSummary(allRows, {
             today,
             goals: visibleGoals,
             revenueTargets: visibleRevenue,
+            supplier,
             sellers: sellers.filter(
               (s) =>
                 allRows.some((r) => r.vendedor_id === s.id) ||

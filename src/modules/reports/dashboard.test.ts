@@ -252,6 +252,100 @@ describe("tablero", () => {
     expect(data.suppliers[0]?.brands[0]?.units.actual).toBe(6);
   });
 
+  it("filtra todos los indicadores y desgloses por proveedor sin comparar metas generales", () => {
+    const mixedRows = [
+      line("2026-09-02", "a", 2, { producto_id: "p1" }),
+      line("2026-10-02", "b", 4, { producto_id: "p1" }),
+      line("2026-10-03", "c", 200, {
+        producto_id: "p2",
+        producto: "Leche",
+        categoria: "Lácteos",
+        proveedor: "Roberto LV",
+      }),
+      line("2026-11-02", "d", 3, {
+        producto_id: "p3",
+        proveedor: "Roberto LV",
+      }),
+      line("2026-12-02", "e", 5, { producto_id: "p1", kilos_kg: 2, cajas: 1 }),
+      line("2026-12-03", "v", 20, {
+        producto_id: "p4",
+        proveedor: "Roberto LV",
+        volumetrico: 1,
+      }),
+    ];
+    const options = {
+      rows: mixedRows,
+      today: TODAY,
+      goals,
+      revenueTarget: 100_000,
+      sellerIds: ["v1"],
+    };
+    const all = buildDashboard({ ...options, supplier: null });
+    const filtered = buildDashboard({ ...options, supplier: "  campari  " });
+
+    expect(all.units.actual).toBe(5);
+    expect(all.breakdown.proveedor).toHaveLength(2);
+    expect(filtered.units.actual).toBe(5);
+    expect(filtered.units.target).toBeNull();
+    expect(filtered.kilos.actual).toBe(2);
+    expect(filtered.boxes.actual).toBe(1);
+    expect(filtered.outlets.actual).toBe(1);
+    expect(filtered.revenue.actual).toBe(5000);
+    expect(filtered.revenue.target).toBeNull();
+    expect(filtered.evolution.map((point) => point.units)).toEqual([
+      2, 4, 0, 5,
+    ]);
+    expect(filtered.breakdown.categoria.map((row) => row.name)).toEqual([
+      "Aperitivos",
+    ]);
+    expect(filtered.breakdown.producto.map((row) => row.key)).toEqual(["p1"]);
+    expect(filtered.breakdown.proveedor.map((row) => row.name)).toEqual([
+      "Campari",
+    ]);
+    expect(filtered.categories[0]?.goal).toBeNull();
+    expect(filtered.suppliers.map((supplier) => supplier.name)).toEqual([
+      "Campari",
+    ]);
+    expect(filtered.suppliers[0]?.customers.target).toBe(4);
+    expect(filtered.buyers.customers.map((customer) => customer.id)).toEqual([
+      "a",
+      "b",
+      "e",
+    ]);
+    expect(all.units.target).toBe(46);
+    expect(all.revenue.target).toBe(100_000);
+  });
+
+  it("excluye unidades y puntos de venta volumétricos del proveedor, pero mantiene su facturación", () => {
+    const data = buildDashboard({
+      rows: [
+        line("2026-12-02", "v", 20, {
+          proveedor: "Roberto LV",
+          volumetrico: 1,
+          importe: 4000,
+        }),
+        line("2026-12-03", "a", 2, {
+          proveedor: "Roberto LV",
+          importe: 200,
+        }),
+        line("2026-12-04", "b", 10),
+      ],
+      today: TODAY,
+      goals,
+      revenueTarget: 100_000,
+      sellerIds: ["v1"],
+      supplier: "Roberto LV",
+    });
+    expect(data.units.actual).toBe(2);
+    expect(data.outlets.actual).toBe(1);
+    expect(data.revenue.actual).toBe(4200);
+    expect(data.breakdown.proveedor[0]?.months.at(-1)).toMatchObject({
+      units: 2,
+      outlets: 1,
+      revenue: 4200,
+    });
+  });
+
   it("suma kilos y cajas del mes sin modificar las unidades, y respeta objetivos", () => {
     const data = buildDashboard({
       rows: [
@@ -295,5 +389,29 @@ describe("tablero", () => {
       customers: 2,
       units: 8,
     });
+  });
+
+  it("acota el resumen por zona al proveedor sin usar objetivos globales", () => {
+    const zones = zoneSummary(
+      [
+        line("2026-12-01", "a", 6),
+        line("2026-12-02", "b", 3, { proveedor: "Roberto LV" }),
+      ],
+      {
+        today: TODAY,
+        goals,
+        revenueTargets: new Map([["v1", 10_000]]),
+        sellers: [{ id: "v1", name: "Ana" }],
+        supplier: "Campari",
+      }
+    );
+    expect(zones[0]?.units.actual).toBe(6);
+    expect(zones[0]?.units.target).toBeNull();
+    expect(zones[0]?.outlets.actual).toBe(1);
+    expect(zones[0]?.revenue.actual).toBe(6000);
+    expect(zones[0]?.revenue.target).toBeNull();
+    expect(zones[0]?.suppliers).toEqual([
+      { name: "Campari", customers: 1, units: 6 },
+    ]);
   });
 });
