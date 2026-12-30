@@ -7,7 +7,7 @@ import {
 } from "@/lib/legal";
 
 export const metadata: Metadata = {
-  title: "Política de privacidad | RhinosApp",
+  title: "Política de privacidad",
   description:
     "Cómo RhinosApp trata los datos personales de su plataforma y asistente de WhatsApp, y cómo ejercer tus derechos.",
 };

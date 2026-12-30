@@ -14,6 +14,8 @@ type ArcaInvoicesPageProps = {
   }>;
 };
 
+export const metadata = { title: "Facturas ARCA" };
+
 export default async function ArcaInvoicesPage({
   params,
 }: ArcaInvoicesPageProps) {

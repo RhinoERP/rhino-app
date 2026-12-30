@@ -7,6 +7,8 @@ import { formatCurrency } from "@/lib/format";
 import { getMeliCommercialReport } from "@/modules/mercadolibre/service/meli-read.service";
 import { meliReportPeriodSchema } from "@/modules/mercadolibre/utils/commercial-report";
 
+export const metadata = { title: "Reportes de Mercado Libre" };
+
 export default async function MeliReportsPage({
   params,
   searchParams,

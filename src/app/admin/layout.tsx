@@ -1,7 +1,10 @@
 import { Suspense } from "react";
 import { AdminGuard } from "@/components/admin/admin-guard";
 import { AdminNavbar } from "@/components/admin/admin-navbar";
+import { sectionTitle } from "@/lib/section-title";
 import { createClient } from "@/lib/supabase/server";
+
+export const metadata = { title: sectionTitle("Administración") };
 
 function LoadingSpinner() {
   return (

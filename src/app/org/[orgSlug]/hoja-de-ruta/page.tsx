@@ -11,6 +11,8 @@ type RouteSheetPageProps = {
   params: Promise<{ orgSlug: string }>;
 };
 
+export const metadata = { title: "Hoja de Ruta" };
+
 export default async function RouteSheetPage({ params }: RouteSheetPageProps) {
   const { orgSlug } = await params;
   await guardOrganizationModuleAccess(orgSlug, "route_sheets");

@@ -2,10 +2,10 @@
 
 import { CaretDownIcon } from "@phosphor-icons/react";
 import { SignOutIcon } from "@phosphor-icons/react/ssr";
-import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { BrandLogo } from "@/components/layout/brand-logo";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -39,13 +39,7 @@ export function AdminNavbar({ userEmail }: AdminNavbarProps) {
       <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-4 px-5">
         {/* Logo on Left */}
         <div className="flex items-center gap-4">
-          <Image
-            alt="Rhino Logo"
-            className="h-32 w-auto"
-            height={32}
-            src="/images/sidebar_logo.svg"
-            width={32}
-          />
+          <BrandLogo className="w-28 shrink-0 sm:w-36" />
           <div className="flex items-center gap-2">
             <Button asChild size="sm" variant="ghost">
               <Link href="/admin">Dashboard</Link>

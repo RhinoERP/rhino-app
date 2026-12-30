@@ -17,6 +17,8 @@ type SalesPriceListsPageProps = {
   }>;
 };
 
+export const metadata = { title: "Listas especiales" };
+
 export default async function SalesPriceListsPage({
   params,
 }: SalesPriceListsPageProps) {

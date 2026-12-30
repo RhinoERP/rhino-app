@@ -12,6 +12,8 @@ type SupplierCommissionRatesPageProps = {
   params: Promise<{ orgSlug: string }>;
 };
 
+export const metadata = { title: "Comisiones por proveedor" };
+
 export default async function SupplierCommissionRatesPage({
   params,
 }: SupplierCommissionRatesPageProps) {

@@ -14,6 +14,8 @@ type NewSalesQuoteRequestPageProps = {
   searchParams: Promise<{ draft?: string }>;
 };
 
+export const metadata = { title: "Nueva cotización" };
+
 export default async function NewSalesQuoteRequestPage({
   params,
   searchParams,

@@ -7,6 +7,8 @@ type DiscountsSettingsPageProps = {
   }>;
 };
 
+export const metadata = { title: "Descuentos" };
+
 export default async function DiscountsSettingsPage({
   params,
 }: DiscountsSettingsPageProps) {

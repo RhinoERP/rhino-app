@@ -17,6 +17,8 @@ type PurchaseReceiptPageProps = {
   }>;
 };
 
+export const metadata = { title: "Recibir compra" };
+
 export default async function PurchaseReceiptPage({
   params,
 }: PurchaseReceiptPageProps) {

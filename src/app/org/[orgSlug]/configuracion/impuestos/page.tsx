@@ -10,6 +10,8 @@ type TaxesPageProps = {
   }>;
 };
 
+export const metadata = { title: "Impuestos" };
+
 export default async function TaxesPage({ params }: TaxesPageProps) {
   const { orgSlug } = await params;
   const queryClient = getQueryClient();

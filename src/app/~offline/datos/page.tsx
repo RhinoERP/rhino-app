@@ -106,7 +106,7 @@ export default function OfflineDataPage() {
             className="rounded-lg"
             height={40}
             priority
-            src="/icons/pwa-192x192.png"
+            src="/icons/pwa-v2-192x192.png"
             width={40}
           />
           <div className="min-w-0 flex-1">

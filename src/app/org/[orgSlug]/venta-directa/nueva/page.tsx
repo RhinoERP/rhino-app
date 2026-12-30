@@ -14,6 +14,8 @@ type DirectSaleCreatePageProps = {
   }>;
 };
 
+export const metadata = { title: "Nueva venta directa" };
+
 export default async function DirectSaleCreatePage({
   params,
 }: DirectSaleCreatePageProps) {

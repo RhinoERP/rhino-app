@@ -1,5 +1,7 @@
 import WhatsAppConfigurationPage from "../../whatsapp/configuracion/page";
 
+export const metadata = { title: "Configuración de WhatsApp" };
+
 export default function WhatsAppSettingsPage({
   params,
 }: {

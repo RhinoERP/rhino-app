@@ -2,6 +2,8 @@ import { WhatsAppInbox } from "@/components/whatsapp/whatsapp-inbox";
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 import { getWhatsAppUserAccess } from "@/modules/whatsapp/server/conversation-control";
 
+export const metadata = { title: "Conversaciones de WhatsApp" };
+
 export default async function WhatsAppConversationsPage({
   params,
 }: {

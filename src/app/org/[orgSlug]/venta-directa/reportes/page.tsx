@@ -3,6 +3,8 @@ import { guardOrganizationModuleAccess } from "@/modules/organizations/service/m
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 
 /** Reportes del local: solo para empresas con el módulo Venta directa. */
+export const metadata = { title: "Reportes del local" };
+
 export default async function PosReportsPage({
   params,
 }: {

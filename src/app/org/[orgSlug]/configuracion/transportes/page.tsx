@@ -9,6 +9,8 @@ type TransportesPageProps = {
   params: Promise<{ orgSlug: string }>;
 };
 
+export const metadata = { title: "Transportes" };
+
 export default async function TransportesPage({
   params,
 }: TransportesPageProps) {

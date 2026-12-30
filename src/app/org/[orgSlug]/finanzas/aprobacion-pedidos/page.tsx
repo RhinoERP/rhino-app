@@ -16,6 +16,8 @@ type FinanceApprovalPageProps = {
   params: Promise<{ orgSlug: string }>;
 };
 
+export const metadata = { title: "Aprobación Finanzas" };
+
 export default async function FinanceApprovalPage({
   params,
 }: FinanceApprovalPageProps) {

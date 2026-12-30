@@ -7,6 +7,8 @@ type AccountingSettingsPageProps = {
   }>;
 };
 
+export const metadata = { title: "Configuración de contabilidad" };
+
 export default async function AccountingSettingsPage({
   params,
 }: AccountingSettingsPageProps) {

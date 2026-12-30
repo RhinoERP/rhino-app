@@ -4,6 +4,8 @@ import { getOrganizationBySlug } from "@/modules/organizations/service/organizat
 
 type Props = { params: Promise<{ orgSlug: string }> };
 
+export const metadata = { title: "Libro IVA" };
+
 export default async function IVAPage({ params }: Props) {
   const { orgSlug } = await params;
   const org = await getOrganizationBySlug(orgSlug);

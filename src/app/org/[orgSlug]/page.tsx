@@ -109,6 +109,8 @@ function resolveActiveTab(tab?: string): DashboardTab {
   return VALID_TABS.includes(candidate) ? candidate : "control";
 }
 
+export const metadata = { title: "Torre de Control" };
+
 export default async function OrganizationPage({
   params,
   searchParams,

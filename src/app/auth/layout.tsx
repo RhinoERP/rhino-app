@@ -1,5 +1,5 @@
-import Image from "next/image";
 import Link from "next/link";
+import { BrandLogo } from "@/components/layout/brand-logo";
 import { DATA_DELETION_PATH, PRIVACY_PATH } from "@/lib/legal";
 
 export default function AuthLayout({
@@ -10,14 +10,8 @@ export default function AuthLayout({
   return (
     <div className="flex min-h-svh w-full items-center justify-center p-6 md:p-10">
       <div className="w-full max-w-sm">
-        <div className="mb-2 flex flex-col items-center gap-3">
-          <Image
-            alt="Rhinos"
-            className="h-80 w-auto"
-            height={320}
-            src="/images/logo.svg"
-            width={320}
-          />
+        <div className="mb-8 flex justify-center">
+          <BrandLogo className="w-full max-w-xs" />
         </div>
         {children}
         <nav

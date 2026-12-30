@@ -1,4 +1,7 @@
+import { sectionTitle } from "@/lib/section-title";
 import { guardOrganizationModuleAccess } from "@/modules/organizations/service/module-access.service";
+
+export const metadata = { title: sectionTitle("Terminales POS") };
 
 type PosTerminalsModuleLayoutProps = {
   children: React.ReactNode;

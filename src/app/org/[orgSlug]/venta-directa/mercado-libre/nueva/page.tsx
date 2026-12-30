@@ -2,6 +2,8 @@ import Link from "next/link";
 import { MeliSaleForm } from "@/components/mercadolibre/meli-sale-form";
 import { getMeliSetup } from "@/modules/mercadolibre/service/meli-read.service";
 
+export const metadata = { title: "Nueva venta Mercado Libre" };
+
 export default async function NewMeliSalePage({
   params,
 }: {

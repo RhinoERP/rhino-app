@@ -18,6 +18,8 @@ type DispatchPageProps = {
   params: Promise<{ orgSlug: string }>;
 };
 
+export const metadata = { title: "Despacho" };
+
 export default async function DispatchPage({ params }: DispatchPageProps) {
   const { orgSlug } = await params;
   await guardOrganizationModuleAccess(orgSlug, "production");

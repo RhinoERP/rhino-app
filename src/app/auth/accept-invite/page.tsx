@@ -107,6 +107,8 @@ async function AcceptInvitePageContent({
   );
 }
 
+export const metadata = { title: "Aceptar invitación" };
+
 export default function AcceptInvitePage(props: AcceptInvitePageProps) {
   return (
     <Suspense

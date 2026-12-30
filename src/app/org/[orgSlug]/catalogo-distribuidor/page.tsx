@@ -12,6 +12,8 @@ type DistributorCatalogPageProps = {
   searchParams: Promise<SearchParamsInput>;
 };
 
+export const metadata = { title: "Catálogo Distribuidor" };
+
 export default async function DistributorCatalogPage({
   params,
   searchParams,

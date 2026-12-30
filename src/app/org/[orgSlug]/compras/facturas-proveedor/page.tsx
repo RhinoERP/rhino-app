@@ -9,6 +9,8 @@ type SupplierInvoicesPageProps = {
   params: Promise<{ orgSlug: string }>;
 };
 
+export const metadata = { title: "Facturas proveedor" };
+
 export default async function SupplierInvoicesPage({
   params,
 }: SupplierInvoicesPageProps) {

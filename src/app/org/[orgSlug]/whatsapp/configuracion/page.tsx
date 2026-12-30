@@ -9,6 +9,8 @@ type WhatsAppConfigurationPageProps = {
   params: Promise<{ orgSlug: string }>;
 };
 
+export const metadata = { title: "Configuración de WhatsApp" };
+
 export default async function WhatsAppConfigurationPage({
   params,
 }: WhatsAppConfigurationPageProps) {

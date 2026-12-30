@@ -6,6 +6,8 @@ type InvoiceEmailsPageProps = {
   }>;
 };
 
+export const metadata = { title: "Emails de factura" };
+
 export default async function InvoiceEmailsPage({
   params,
 }: InvoiceEmailsPageProps) {

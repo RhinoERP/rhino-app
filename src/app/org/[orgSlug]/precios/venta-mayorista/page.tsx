@@ -7,6 +7,8 @@ type PageProps = {
   }>;
 };
 
+export const metadata = { title: "Precios de venta mayorista" };
+
 export default async function VentaMayoristaPage({ params }: PageProps) {
   const { orgSlug } = await params;
 

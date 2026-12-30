@@ -14,6 +14,8 @@ type StockOrdersPageProps = {
   params: Promise<{ orgSlug: string }>;
 };
 
+export const metadata = { title: "Stock Pedidos" };
+
 export default async function StockOrdersPage({
   params,
 }: StockOrdersPageProps) {

@@ -7,6 +7,8 @@ type DepositosPageProps = {
   params: Promise<{ orgSlug: string }>;
 };
 
+export const metadata = { title: "Depósitos" };
+
 export default async function DepositosPage({ params }: DepositosPageProps) {
   const { orgSlug } = await params;
   const queryClient = getQueryClient();

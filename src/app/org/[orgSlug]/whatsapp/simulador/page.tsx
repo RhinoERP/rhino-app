@@ -3,6 +3,8 @@ import { getOrganizationBySlug } from "@/modules/organizations/service/organizat
 import { ensure } from "@/modules/organizations/utils/with-permission-guard";
 import { getWhatsAppSimulationOptions } from "@/modules/whatsapp/server/simulation";
 
+export const metadata = { title: "Simulador WhatsApp" };
+
 export default async function WhatsAppSimulatorPage({
   params,
 }: {

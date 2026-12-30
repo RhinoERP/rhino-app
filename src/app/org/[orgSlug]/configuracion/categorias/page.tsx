@@ -13,6 +13,8 @@ type CategoriesPageProps = {
   }>;
 };
 
+export const metadata = { title: "Categorías" };
+
 export default async function CategoriesPage({ params }: CategoriesPageProps) {
   const { orgSlug } = await params;
   const queryClient = getQueryClient();

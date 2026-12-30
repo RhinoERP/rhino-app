@@ -1,4 +1,3 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { GroupedHistorySection } from "@/components/history/grouped-history-section";
@@ -7,11 +6,6 @@ import { HistoricalSalesDataTable } from "@/components/sales/historical-sales-da
 import { Button } from "@/components/ui/button";
 import { parseSearchParams } from "@/lib/parse-search-params";
 import { getChessHistoricalSalesPage } from "@/modules/sales/historical/service/chess-historical-sales.service";
-
-export const metadata: Metadata = {
-  title: "Ventas históricas CHESS",
-  description: "Consulta comprobantes históricos importados desde CHESS",
-};
 
 type HistoricalSalesPageProps = {
   params: Promise<{ orgSlug: string }>;

@@ -4,6 +4,8 @@ import { PosSalesAccountingInbox } from "@/components/accounting/pos-sales-accou
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
 
+export const metadata = { title: "Asientos informales" };
+
 type Props = {
   params: Promise<{ orgSlug: string }>;
   searchParams: Promise<{ tab?: string }>;

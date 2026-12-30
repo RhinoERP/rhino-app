@@ -1,5 +1,5 @@
-import Image from "next/image";
 import Link from "next/link";
+import { BrandLogo } from "@/components/layout/brand-logo";
 import {
   DATA_DELETION_PATH,
   PRIVACY_EMAIL,
@@ -17,7 +17,7 @@ export default function LegalLayout({
       <header className="border-border border-b bg-card">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-5">
           <Link className="flex items-center gap-3" href="/auth/login">
-            <Image alt="" height={36} src="/images/logo_solo.svg" width={36} />
+            <BrandLogo alt="" className="w-9" variant="symbol" />
             <span className="font-semibold text-lg">RhinosApp</span>
           </Link>
           <nav

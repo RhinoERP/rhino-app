@@ -9,6 +9,8 @@ type Props = {
   searchParams: Promise<Record<string, string>>;
 };
 
+export const metadata = { title: "Libro mayor de finanzas" };
+
 export default async function LibroMayorPage({ params, searchParams }: Props) {
   const { orgSlug } = await params;
   const sp = await searchParams;

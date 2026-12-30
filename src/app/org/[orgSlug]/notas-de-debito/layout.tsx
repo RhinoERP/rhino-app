@@ -1,5 +1,8 @@
+import { sectionTitle } from "@/lib/section-title";
 import { guardOrganizationPermissionAccess } from "@/modules/organizations/service/module-access.service";
 import { READ_PERMISSIONS } from "@/modules/organizations/utils/permission-groups";
+
+export const metadata = { title: sectionTitle("Notas de Débito") };
 
 export default async function DebitNotesLayout({
   children,

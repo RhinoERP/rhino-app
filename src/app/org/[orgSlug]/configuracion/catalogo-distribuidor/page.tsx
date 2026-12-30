@@ -6,6 +6,8 @@ type CatalogoDistribuidorPageProps = {
   }>;
 };
 
+export const metadata = { title: "Configuración del catálogo" };
+
 export default async function CatalogoDistribuidorPage({
   params,
 }: CatalogoDistribuidorPageProps) {
