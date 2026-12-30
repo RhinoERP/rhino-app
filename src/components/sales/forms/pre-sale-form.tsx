@@ -18,6 +18,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PreSaleCustomerAccount } from "@/components/collections/pre-sale-customer-account";
+import { useProductGoalAlerts } from "@/components/product-goals/product-goal-alert";
 import { CaseUnitQuantityFields } from "@/components/products/case-unit-quantity-fields";
 import { CaseUnitQuantitySummary } from "@/components/products/case-unit-quantity-summary";
 import { OperationalWarehouseField } from "@/components/stock/operational-warehouse-field";
@@ -556,6 +557,7 @@ export function PreSaleForm({
   warehouses,
 }: PreSaleFormProps) {
   const router = useRouter();
+  const productGoalAlerts = useProductGoalAlerts(orgSlug, "sale");
   const [customerId, setCustomerId] = useState<string>(initialCustomerId ?? "");
   const [warehouseId, setWarehouseId] = useState<string>(
     initialWarehouseId ?? warehouses[0]?.id ?? ""
@@ -2467,6 +2469,7 @@ export function PreSaleForm({
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {productGoalAlerts.alert}
               <div className="grid gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="supplierFilter">Proveedor</Label>
@@ -2519,6 +2522,11 @@ export function PreSaleForm({
                                 key={supplier.id}
                                 onSelect={() => {
                                   setSupplierFilter(supplier.id);
+                                  productGoalAlerts.notify({
+                                    source: "supplier",
+                                    supplierId: supplier.id,
+                                    categoryId: categoryFilter || undefined,
+                                  });
                                   setIsSupplierFilterOpen(false);
                                 }}
                                 value={supplier.label}
@@ -2616,7 +2624,7 @@ export function PreSaleForm({
                   </Popover>
                 </div>
 
-                <div className="hidden">
+                <div>
                   <Label htmlFor="categoryFilter">Categoría</Label>
                   <Popover
                     onOpenChange={setIsCategoryFilterOpen}
@@ -2667,6 +2675,11 @@ export function PreSaleForm({
                                 key={category.id}
                                 onSelect={() => {
                                   setCategoryFilter(category.id);
+                                  productGoalAlerts.notify({
+                                    source: "category",
+                                    categoryId: category.id,
+                                    supplierId: supplierFilter || undefined,
+                                  });
                                   setIsCategoryFilterOpen(false);
                                 }}
                                 value={category.label}
@@ -2770,6 +2783,10 @@ export function PreSaleForm({
                                     keywords={[product.name, product.sku]}
                                     onSelect={() => {
                                       setSelectedProductId(product.id);
+                                      productGoalAlerts.notify({
+                                        source: "product",
+                                        productId: product.id,
+                                      });
                                       setSelectedQuantity(0);
                                       setSelectedCaseTotalUnits(0);
                                       setIsProductPickerOpen(false);

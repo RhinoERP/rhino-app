@@ -14,6 +14,10 @@ vi.mock("@/modules/seller-progress/progress.actions", () => ({
   saveProgressGoalAction: vi.fn(),
   saveProgressLayoutAction: vi.fn(),
 }));
+vi.mock("@/modules/product-goals/goals.actions", () => ({
+  getGoalCatalogAction: vi.fn(),
+  saveProductGoalAction: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 const snapshot: SellerProgressSnapshot = {
@@ -98,6 +102,7 @@ describe("KPI de progreso", () => {
     expect(html).not.toContain('type="number"');
     expect(html).not.toContain("Guardar objetivos");
     expect(html).toContain("Editar progreso");
+    expect(html).toContain(">Metas</button>");
   });
 
   it("oculta la edición de objetivos al vendedor", () => {
@@ -108,6 +113,7 @@ describe("KPI de progreso", () => {
     expect(html).not.toContain('type="number"');
     expect(html).not.toContain("Guardar objetivos");
     expect(html).not.toContain("Editar progreso");
+    expect(html).not.toContain(">Metas</button>");
     expect(html).not.toContain("Seleccionar persona");
     expect(html).not.toContain('type="date"');
     expect(html).not.toContain("Visualización de venta por marcas");

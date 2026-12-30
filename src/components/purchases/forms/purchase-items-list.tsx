@@ -18,6 +18,7 @@ import {
 import { useVariantLoader } from "@/hooks/use-variant-loader";
 import type { Category } from "@/modules/categories/types";
 import { useOrgSettings } from "@/modules/organizations/hooks/use-org-settings";
+import type { GoalAlertSelection } from "@/modules/product-goals/goals";
 import type { ProductWithPrice } from "@/modules/purchases/service/purchases.service";
 import type { ItemTaxInput } from "@/modules/taxes/item-tax-calculations";
 import type { Tax } from "@/modules/taxes/types";
@@ -40,6 +41,7 @@ type PurchaseItemsListProps = {
   fallbackTaxes?: ItemTaxInput[];
   taxes: Tax[];
   globalDiscountPercent: number;
+  onProductGoalSelection?: (selection: GoalAlertSelection) => void;
 };
 
 export function PurchaseItemsList({
@@ -55,6 +57,7 @@ export function PurchaseItemsList({
   fallbackTaxes = [],
   taxes,
   globalDiscountPercent,
+  onProductGoalSelection,
 }: PurchaseItemsListProps) {
   const { data: settings } = useOrgSettings(orgSlug);
   const { variantMetaMap } = useVariantLoader(orgSlug, items);
@@ -115,6 +118,16 @@ export function PurchaseItemsList({
       })),
     [categoryOptions]
   );
+  const selectProduct = (productId: string) => {
+    setSelectedProductId(productId);
+    onProductGoalSelection?.({ source: "product", productId });
+  };
+  const selectCategory = (categoryId: string) => {
+    setCategoryFilter(categoryId);
+    if (categoryId) {
+      onProductGoalSelection?.({ source: "category", categoryId });
+    }
+  };
 
   return (
     <Card>
@@ -137,7 +150,7 @@ export function PurchaseItemsList({
               />
               <FilterPopover
                 label="Categoría"
-                onSelect={setCategoryFilter}
+                onSelect={selectCategory}
                 options={categoryFilterOptions}
                 placeholder="Buscar categoría..."
                 selectedValue={categoryFilter}
@@ -154,7 +167,7 @@ export function PurchaseItemsList({
               onOpenChange={setOpenProduct}
               onQuantityChange={setQuantity}
               onQuantityKeyDown={handleQuantityKeyDown}
-              onSelectProduct={setSelectedProductId}
+              onSelectProduct={selectProduct}
               onUnitChange={setInputUnit}
               quantity={quantity}
               selectButtonLabel={selectButtonLabel}

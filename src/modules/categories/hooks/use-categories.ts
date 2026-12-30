@@ -8,5 +8,6 @@ export function useCategories(orgSlug: string) {
   return useQuery<Category[]>({
     ...categoriesClientQueryOptions(orgSlug),
     initialData: [],
+    initialDataUpdatedAt: 0,
   });
 }

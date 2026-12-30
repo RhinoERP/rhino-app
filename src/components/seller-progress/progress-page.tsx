@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
+import { ProductGoalsEditor } from "@/components/product-goals/product-goals-editor";
 import {
   hasProgressLayoutChanges,
   ProgressLayoutEditor,
@@ -17,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatAmountInput, parseAmountInput } from "@/lib/amounts";
 import {
   KPI_FIELDS,
@@ -718,312 +720,329 @@ export function ProgressPage({
   };
   return (
     <main className="mx-auto w-full max-w-5xl space-y-5 p-2 pb-8">
-      <header>
-        <h1 className="font-bold text-2xl">
-          {snapshot.isAdmin ? "Progreso del equipo" : "Mi progreso"}
-        </h1>
-        <p className="text-muted-foreground">
-          {label} · Avance mensual de ventas, clientes, productos y visitas.
-        </p>
-        <p className="text-muted-foreground text-sm">
-          Disponible con conexión. La actividad de la PWA aparece al
-          sincronizarse.
-        </p>
-        {!editing && (
-          <nav
-            aria-label="Mes del progreso"
-            className="mt-3 flex gap-4 text-sm"
-          >
-            <Link
-              className="text-primary underline"
-              href={`/org/${orgSlug}/mi-progreso`}
-            >
-              Mes actual
-            </Link>
-            <Link
-              className="text-primary underline"
-              href={`/org/${orgSlug}/mi-progreso?mes=${nextMonth}`}
-            >
-              Mes siguiente
-            </Link>
-          </nav>
-        )}
-        {snapshot.isAdmin && !editing && (
-          <div className="mt-3 flex flex-wrap items-end gap-2 text-sm">
-            <label>
-              Desde
-              <input
-                aria-label="Desde"
-                className="ml-2 rounded-md border bg-background p-2"
-                max={rangeTo}
-                min={snapshot.month}
-                onChange={(event) => setRangeFrom(event.target.value)}
-                type="date"
-                value={rangeFrom}
-              />
-            </label>
-            <label>
-              Hasta
-              <input
-                aria-label="Hasta"
-                className="ml-2 rounded-md border bg-background p-2"
-                max={new Date(
-                  Date.UTC(
-                    Number(snapshot.month.slice(0, 4)),
-                    Number(snapshot.month.slice(5, 7)),
-                    0
-                  )
-                )
-                  .toISOString()
-                  .slice(0, 10)}
-                min={rangeFrom}
-                onChange={(event) => setRangeTo(event.target.value)}
-                type="date"
-                value={rangeTo}
-              />
-            </label>
-            <Button
-              disabled={!(rangeFrom && rangeTo) || rangeFrom > rangeTo}
-              onClick={() =>
-                router.push(
-                  `/org/${orgSlug}/mi-progreso?mes=${snapshot.month}&desde=${rangeFrom}&hasta=${rangeTo}`
-                )
-              }
-              type="button"
-              variant="outline"
-            >
-              Aplicar período
-            </Button>
-            {snapshot.range && (
-              <Link
-                className="text-primary underline"
-                href={`/org/${orgSlug}/mi-progreso?mes=${snapshot.month}`}
-              >
-                Ver mes completo
-              </Link>
-            )}
-          </div>
-        )}
+      <Tabs defaultValue="progreso">
         {snapshot.isAdmin && (
-          <div className="mt-4">
-            {editing ? (
-              <p className="font-medium text-primary text-sm">
-                Editando diseño · las metas se gestionan fuera de este modo
-              </p>
-            ) : (
-              <Button
-                onClick={() => {
-                  setDraftHidden(hidden);
-                  setDraftBrands(brands);
-                  setDraftSuppliers(suppliers);
-                  setDraftSuppliersHidden(suppliersHidden);
-                  setDraftBrandMeasures(brandMeasures);
-                  setDraftSupplierMeasures(supplierMeasures);
-                  setDraftPrimary(primary);
-                  setLayoutMessage("");
-                  setEditing(true);
-                }}
-                type="button"
-                variant="outline"
+          <TabsList aria-label="Secciones de Progreso comercial">
+            <TabsTrigger value="progreso">Progreso comercial</TabsTrigger>
+            <TabsTrigger value="metas">Metas</TabsTrigger>
+          </TabsList>
+        )}
+        <TabsContent className="space-y-5" value="progreso">
+          <header>
+            <h1 className="font-bold text-2xl">
+              {snapshot.isAdmin ? "Progreso del equipo" : "Mi progreso"}
+            </h1>
+            <p className="text-muted-foreground">
+              {label} · Avance mensual de ventas, clientes, productos y visitas.
+            </p>
+            <p className="text-muted-foreground text-sm">
+              Disponible con conexión. La actividad de la PWA aparece al
+              sincronizarse.
+            </p>
+            {!editing && (
+              <nav
+                aria-label="Mes del progreso"
+                className="mt-3 flex gap-4 text-sm"
               >
-                Editar progreso
-              </Button>
+                <Link
+                  className="text-primary underline"
+                  href={`/org/${orgSlug}/mi-progreso`}
+                >
+                  Mes actual
+                </Link>
+                <Link
+                  className="text-primary underline"
+                  href={`/org/${orgSlug}/mi-progreso?mes=${nextMonth}`}
+                >
+                  Mes siguiente
+                </Link>
+              </nav>
             )}
-          </div>
-        )}
-        {layoutMessage && (
-          <p aria-live="polite" className="mt-2 text-sm">
-            {layoutMessage}
-          </p>
-        )}
-      </header>
-      {snapshot.isAdmin && editing && (
-        <>
-          <div className="space-y-3 rounded-lg border p-4">
-            <label
-              className="mb-2 block text-sm"
-              htmlFor="seller-progress-primary"
-            >
-              Meta principal del inicio PWA
-            </label>
-            <Combobox
-              className="w-full"
-              emptyText="No hay indicadores que coincidan."
-              id="seller-progress-primary"
-              onChange={(measure) =>
-                setDraftPrimary({
-                  kind: "kpi",
-                  measure:
-                    measure as SellerProgressSnapshot["primary"]["measure"],
-                  ref: "",
-                })
-              }
-              options={PRIMARY_KPI_OPTIONS}
-              searchPlaceholder="Buscar indicador..."
-              value={draftPrimary.measure}
-            />
-          </div>
-          <ProgressLayoutEditor
-            brandMeasures={draftBrandMeasures}
-            brandOptions={snapshot.brandOptions}
-            brands={draftBrands}
-            changed={layoutChanged}
-            hidden={draftHidden}
-            onAddBrand={(brand) =>
-              setDraftBrands((current) =>
-                current.includes(brand) ? current : [...current, brand]
-              )
-            }
-            onAddSupplier={(id) =>
-              setDraftSuppliers((current) =>
-                current.includes(id) ? current : [...current, id]
-              )
-            }
-            onBrandMeasure={(brand, measure) =>
-              setDraftBrandMeasures((current) => ({
-                ...current,
-                [brand]: measure,
-              }))
-            }
-            onCancel={cancelLayout}
-            onRemoveBrand={(brand) => {
-              setDraftBrands((current) =>
-                current.filter((item) => item !== brand)
-              );
-              setDraftPrimary((current) =>
-                current.kind === "brand" && current.ref === brand
-                  ? { kind: "kpi", ref: "", measure: "billing" }
-                  : current
-              );
-            }}
-            onRemoveSupplier={(id) => {
-              setDraftSuppliers((current) =>
-                current.filter((item) => item !== id)
-              );
-              setDraftPrimary((current) =>
-                current.kind === "supplier" && current.ref === id
-                  ? { kind: "kpi", ref: "", measure: "billing" }
-                  : current
-              );
-            }}
-            onSave={saveLayout}
-            onSupplierMeasure={(id, measure) =>
-              setDraftSupplierMeasures((current) => ({
-                ...current,
-                [id]: measure,
-              }))
-            }
-            onToggle={toggleKpi}
-            onToggleSuppliers={() =>
-              setDraftSuppliersHidden((current) => !current)
-            }
-            preview={snapshot.rows[0]}
-            saving={savingLayout}
-            supplierMeasures={draftSupplierMeasures}
-            supplierOptions={snapshot.supplierOptions}
-            suppliers={draftSuppliers}
-            suppliersHidden={draftSuppliersHidden}
-          />
-        </>
-      )}
-      {!(editing || snapshot.goalsAvailable) && (
-        <output className="block rounded-lg border border-amber-500/50 bg-amber-500/10 p-4 text-sm">
-          {snapshot.isAdmin
-            ? "El avance se puede consultar, pero para asignar objetivos hay que aplicar las migraciones de progreso 20261127160000 y 20261127170000 en este entorno."
-            : "El avance está disponible; los objetivos aún no están habilitados."}
-        </output>
-      )}
-      {snapshot.isAdmin && !editing && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Objetivos del equipo · {label}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2 text-sm">
-            {visible.map((key) => (
-              <p key={key}>
-                {KPI_LABELS[key]}:{" "}
-                <strong>{display(key, team.actual[key])}</strong> / meta{" "}
-                {display(key, team.targets[key])}
+            {snapshot.isAdmin && !editing && (
+              <div className="mt-3 flex flex-wrap items-end gap-2 text-sm">
+                <label>
+                  Desde
+                  <input
+                    aria-label="Desde"
+                    className="ml-2 rounded-md border bg-background p-2"
+                    max={rangeTo}
+                    min={snapshot.month}
+                    onChange={(event) => setRangeFrom(event.target.value)}
+                    type="date"
+                    value={rangeFrom}
+                  />
+                </label>
+                <label>
+                  Hasta
+                  <input
+                    aria-label="Hasta"
+                    className="ml-2 rounded-md border bg-background p-2"
+                    max={new Date(
+                      Date.UTC(
+                        Number(snapshot.month.slice(0, 4)),
+                        Number(snapshot.month.slice(5, 7)),
+                        0
+                      )
+                    )
+                      .toISOString()
+                      .slice(0, 10)}
+                    min={rangeFrom}
+                    onChange={(event) => setRangeTo(event.target.value)}
+                    type="date"
+                    value={rangeTo}
+                  />
+                </label>
+                <Button
+                  disabled={!(rangeFrom && rangeTo) || rangeFrom > rangeTo}
+                  onClick={() =>
+                    router.push(
+                      `/org/${orgSlug}/mi-progreso?mes=${snapshot.month}&desde=${rangeFrom}&hasta=${rangeTo}`
+                    )
+                  }
+                  type="button"
+                  variant="outline"
+                >
+                  Aplicar período
+                </Button>
+                {snapshot.range && (
+                  <Link
+                    className="text-primary underline"
+                    href={`/org/${orgSlug}/mi-progreso?mes=${snapshot.month}`}
+                  >
+                    Ver mes completo
+                  </Link>
+                )}
+              </div>
+            )}
+            {snapshot.isAdmin && (
+              <div className="mt-4">
+                {editing ? (
+                  <p className="font-medium text-primary text-sm">
+                    Editando diseño · las metas se gestionan fuera de este modo
+                  </p>
+                ) : (
+                  <Button
+                    onClick={() => {
+                      setDraftHidden(hidden);
+                      setDraftBrands(brands);
+                      setDraftSuppliers(suppliers);
+                      setDraftSuppliersHidden(suppliersHidden);
+                      setDraftBrandMeasures(brandMeasures);
+                      setDraftSupplierMeasures(supplierMeasures);
+                      setDraftPrimary(primary);
+                      setLayoutMessage("");
+                      setEditing(true);
+                    }}
+                    type="button"
+                    variant="outline"
+                  >
+                    Editar progreso
+                  </Button>
+                )}
+              </div>
+            )}
+            {layoutMessage && (
+              <p aria-live="polite" className="mt-2 text-sm">
+                {layoutMessage}
               </p>
-            ))}
-            {visibleBrands.map((brand) => (
-              <TeamBrandSummary
-                brand={brand}
-                key={brand}
-                measure={snapshot.brandMeasuresSelected[brand] ?? "units"}
-                rows={snapshot.rows}
+            )}
+          </header>
+          {snapshot.isAdmin && editing && (
+            <>
+              <div className="space-y-3 rounded-lg border p-4">
+                <label
+                  className="mb-2 block text-sm"
+                  htmlFor="seller-progress-primary"
+                >
+                  Meta principal del inicio PWA
+                </label>
+                <Combobox
+                  className="w-full"
+                  emptyText="No hay indicadores que coincidan."
+                  id="seller-progress-primary"
+                  onChange={(measure) =>
+                    setDraftPrimary({
+                      kind: "kpi",
+                      measure:
+                        measure as SellerProgressSnapshot["primary"]["measure"],
+                      ref: "",
+                    })
+                  }
+                  options={PRIMARY_KPI_OPTIONS}
+                  searchPlaceholder="Buscar indicador..."
+                  value={draftPrimary.measure}
+                />
+              </div>
+              <ProgressLayoutEditor
+                brandMeasures={draftBrandMeasures}
+                brandOptions={snapshot.brandOptions}
+                brands={draftBrands}
+                changed={layoutChanged}
+                hidden={draftHidden}
+                onAddBrand={(brand) =>
+                  setDraftBrands((current) =>
+                    current.includes(brand) ? current : [...current, brand]
+                  )
+                }
+                onAddSupplier={(id) =>
+                  setDraftSuppliers((current) =>
+                    current.includes(id) ? current : [...current, id]
+                  )
+                }
+                onBrandMeasure={(brand, measure) =>
+                  setDraftBrandMeasures((current) => ({
+                    ...current,
+                    [brand]: measure,
+                  }))
+                }
+                onCancel={cancelLayout}
+                onRemoveBrand={(brand) => {
+                  setDraftBrands((current) =>
+                    current.filter((item) => item !== brand)
+                  );
+                  setDraftPrimary((current) =>
+                    current.kind === "brand" && current.ref === brand
+                      ? { kind: "kpi", ref: "", measure: "billing" }
+                      : current
+                  );
+                }}
+                onRemoveSupplier={(id) => {
+                  setDraftSuppliers((current) =>
+                    current.filter((item) => item !== id)
+                  );
+                  setDraftPrimary((current) =>
+                    current.kind === "supplier" && current.ref === id
+                      ? { kind: "kpi", ref: "", measure: "billing" }
+                      : current
+                  );
+                }}
+                onSave={saveLayout}
+                onSupplierMeasure={(id, measure) =>
+                  setDraftSupplierMeasures((current) => ({
+                    ...current,
+                    [id]: measure,
+                  }))
+                }
+                onToggle={toggleKpi}
+                onToggleSuppliers={() =>
+                  setDraftSuppliersHidden((current) => !current)
+                }
+                preview={snapshot.rows[0]}
+                saving={savingLayout}
+                supplierMeasures={draftSupplierMeasures}
+                supplierOptions={snapshot.supplierOptions}
+                suppliers={draftSuppliers}
+                suppliersHidden={draftSuppliersHidden}
+              />
+            </>
+          )}
+          {!(editing || snapshot.goalsAvailable) && (
+            <output className="block rounded-lg border border-amber-500/50 bg-amber-500/10 p-4 text-sm">
+              {snapshot.isAdmin
+                ? "El avance se puede consultar, pero para asignar objetivos hay que aplicar las migraciones de progreso 20261127160000 y 20261127170000 en este entorno."
+                : "El avance está disponible; los objetivos aún no están habilitados."}
+            </output>
+          )}
+          {snapshot.isAdmin && !editing && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Objetivos del equipo · {label}</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm">
+                {visible.map((key) => (
+                  <p key={key}>
+                    {KPI_LABELS[key]}:{" "}
+                    <strong>{display(key, team.actual[key])}</strong> / meta{" "}
+                    {display(key, team.targets[key])}
+                  </p>
+                ))}
+                {visibleBrands.map((brand) => (
+                  <TeamBrandSummary
+                    brand={brand}
+                    key={brand}
+                    measure={snapshot.brandMeasuresSelected[brand] ?? "units"}
+                    rows={snapshot.rows}
+                  />
+                ))}
+                {visibleSuppliers.map((supplier) => (
+                  <p key={supplier.id}>
+                    Venta x proveedor · {supplier.name}:{" "}
+                    {[
+                      snapshot.supplierMeasuresSelected[supplier.id] ?? "units",
+                    ].map((measure) => {
+                      const actual = snapshot.rows.reduce(
+                        (sum, row) =>
+                          sum +
+                          (row.supplierMeasures[supplier.id]?.[measure] ?? 0),
+                        0
+                      );
+                      const target = snapshot.rows.reduce(
+                        (sum, row) =>
+                          sum +
+                          (row.supplierGoals[supplier.id]?.[measure] ?? 0),
+                        0
+                      );
+                      return (
+                        <span className="mr-3" key={measure}>
+                          {PRODUCT_LABELS[measure]}:{" "}
+                          {measure === "billing"
+                            ? money.format(actual)
+                            : number.format(actual)}{" "}
+                          / meta{" "}
+                          {measure === "billing"
+                            ? money.format(target)
+                            : number.format(target)}
+                        </span>
+                      );
+                    })}
+                  </p>
+                ))}
+                <p className="text-muted-foreground">
+                  {snapshot.range
+                    ? `Avance del ${snapshot.range.from} al ${snapshot.range.to}; las metas son mensuales y no se prorratean. `
+                    : ""}
+                  Las metas del equipo son la suma de las metas individuales.
+                  Elegí a quién cargar objetivos debajo. Las metas anteriores a
+                  este cambio deben definirse nuevamente.
+                </p>
+              </CardContent>
+            </Card>
+          )}
+          {snapshot.isAdmin && !editing && (
+            <AdminGoalsPicker
+              configuredBrands={brands}
+              key={snapshot.month}
+              onSaved={() => router.refresh()}
+              orgSlug={orgSlug}
+              periodLabel={label}
+              snapshot={snapshot}
+              suppliers={visibleSuppliers}
+              visible={visible}
+              visibleBrands={visibleBrands}
+            />
+          )}
+          {!(snapshot.isAdmin || editing) &&
+            snapshot.rows.map((row) => (
+              <SellerCard
+                brandMeasuresSelected={snapshot.brandMeasuresSelected}
+                brands={visibleBrands}
+                configuredBrands={brands}
+                key={`${snapshot.month}:${row.sellerId}`}
+                orgSlug={orgSlug}
+                row={row}
+                snapshot={snapshot}
+                supplierMeasuresSelected={snapshot.supplierMeasuresSelected}
+                suppliers={visibleSuppliers}
+                visible={visible}
               />
             ))}
-            {visibleSuppliers.map((supplier) => (
-              <p key={supplier.id}>
-                Venta x proveedor · {supplier.name}:{" "}
-                {[
-                  snapshot.supplierMeasuresSelected[supplier.id] ?? "units",
-                ].map((measure) => {
-                  const actual = snapshot.rows.reduce(
-                    (sum, row) =>
-                      sum + (row.supplierMeasures[supplier.id]?.[measure] ?? 0),
-                    0
-                  );
-                  const target = snapshot.rows.reduce(
-                    (sum, row) =>
-                      sum + (row.supplierGoals[supplier.id]?.[measure] ?? 0),
-                    0
-                  );
-                  return (
-                    <span className="mr-3" key={measure}>
-                      {PRODUCT_LABELS[measure]}:{" "}
-                      {measure === "billing"
-                        ? money.format(actual)
-                        : number.format(actual)}{" "}
-                      / meta{" "}
-                      {measure === "billing"
-                        ? money.format(target)
-                        : number.format(target)}
-                    </span>
-                  );
-                })}
-              </p>
-            ))}
-            <p className="text-muted-foreground">
-              {snapshot.range
-                ? `Avance del ${snapshot.range.from} al ${snapshot.range.to}; las metas son mensuales y no se prorratean. `
-                : ""}
-              Las metas del equipo son la suma de las metas individuales. Elegí
-              a quién cargar objetivos debajo. Las metas anteriores a este
-              cambio deben definirse nuevamente.
-            </p>
-          </CardContent>
-        </Card>
-      )}
-      {snapshot.isAdmin && !editing && (
-        <AdminGoalsPicker
-          configuredBrands={brands}
-          key={snapshot.month}
-          onSaved={() => router.refresh()}
-          orgSlug={orgSlug}
-          periodLabel={label}
-          snapshot={snapshot}
-          suppliers={visibleSuppliers}
-          visible={visible}
-          visibleBrands={visibleBrands}
-        />
-      )}
-      {!(snapshot.isAdmin || editing) &&
-        snapshot.rows.map((row) => (
-          <SellerCard
-            brandMeasuresSelected={snapshot.brandMeasuresSelected}
-            brands={visibleBrands}
-            configuredBrands={brands}
-            key={`${snapshot.month}:${row.sellerId}`}
-            orgSlug={orgSlug}
-            row={row}
-            snapshot={snapshot}
-            supplierMeasuresSelected={snapshot.supplierMeasuresSelected}
-            suppliers={visibleSuppliers}
-            visible={visible}
-          />
-        ))}
+        </TabsContent>
+        {snapshot.isAdmin && (
+          <TabsContent value="metas">
+            <ProductGoalsEditor orgSlug={orgSlug} />
+          </TabsContent>
+        )}
+      </Tabs>
     </main>
   );
 }
