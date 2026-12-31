@@ -15,6 +15,7 @@ import {
   type ZoneRow,
   zoneSummary,
 } from "./dashboard";
+import { ESTIMATED_SALES_MEASURES_NOTE } from "./dashboard-measures";
 import { excludeReportRows } from "./exclusions";
 import { createDatasetReader, MAX_ROWS } from "./loaders";
 import { readReportSettings } from "./report-settings";
@@ -321,6 +322,14 @@ export async function loadDashboard(
     ? visibleGoals.filter((g) => g.sellerId === sellerId)
     : visibleGoals;
   const notes: string[] = [];
+  if (
+    rows.some(
+      (row: FactRow) =>
+        row.unidad_medida !== "LT" && row.__estimated_sales_measure === 1
+    )
+  ) {
+    notes.push(ESTIMATED_SALES_MEASURES_NOTE);
+  }
   if (loaded.truncated) {
     notes.push(
       `Hay más de ${MAX_ROWS.toLocaleString("es-AR")} líneas de venta en 4 meses: el tablero usa las primeras.`

@@ -21,6 +21,7 @@ import {
   sanitizeSpec,
   withSalesDate,
 } from "./catalog";
+import { ESTIMATED_SALES_MEASURES_NOTE } from "./dashboard-measures";
 import { excludeReportRows, type ReportExclusions } from "./exclusions";
 import { createDatasetReader, type LoadResult, MAX_ROWS } from "./loaders";
 import {
@@ -223,23 +224,16 @@ function byKey(rows: ReportRow[]): Record<string, Record<string, number>> {
 }
 
 function compareWith(
-  previous: LoadResult | null,
+  rows: FactRow[] | null,
   dataset: Dataset,
-  spec: ReportSpec,
-  exclusions: ReportExclusions
+  spec: ReportSpec
 ): {
   previousTotals: Record<string, number> | null;
   previousByKey: Record<string, Record<string, number>> | null;
 } {
-  if (!previous) {
+  if (!rows) {
     return { previousTotals: null, previousByKey: null };
   }
-  const rows: FactRow[] = applyFilters(
-    excludeReportRows(previous.rows, exclusions),
-    spec.filters,
-    dataset,
-    spec.grain
-  );
   const agg = aggregate(rows, dataset, { ...spec, limit: null });
   // Comparar fila a fila solo tiene sentido si no se agrupa por fecha.
   const byDate = dataset.dimensions.some(
@@ -405,8 +399,22 @@ function loadReportPeriods(
   });
 }
 
-function resultNotes(current: LoadResult, scoped: boolean, spec: ReportSpec) {
+function resultNotes(
+  current: LoadResult,
+  scoped: boolean,
+  spec: ReportSpec,
+  periods: { current: FactRow[]; previous: FactRow[] | null }
+) {
   const notes = reportNotes(current, scoped);
+  const estimated = (row: FactRow) => row.__estimated_sales_measure === 1;
+  if (
+    spec.measures.some((key) =>
+      ["kilos", "cumplimiento_kilos"].includes(key)
+    ) &&
+    (periods.current.some(estimated) || periods.previous?.some(estimated))
+  ) {
+    notes.push(ESTIMATED_SALES_MEASURES_NOTE);
+  }
   if (hasSellerGoals(spec)) {
     notes.push(
       "Se suma la meta mensual completa de cada mes incluido, incluso si el período contiene días parciales. El cumplimiento usa la fecha y el importe del reporte, que pueden diferir de Mi progreso."
@@ -470,7 +478,15 @@ export async function runReport(
       userId: access.userId,
     });
   }
-  const comparison = compareWith(previous, dataset, spec, exclusions);
+  const previousRows = previous
+    ? applyFilters(
+        excludeReportRows(previous.rows, exclusions),
+        spec.filters,
+        dataset,
+        spec.grain
+      )
+    : null;
+  const comparison = compareWith(previousRows, dataset, spec);
   omitGoalComparison(comparison, spec);
 
   return {
@@ -492,6 +508,9 @@ export async function runReport(
     groupCount: result.groupCount,
     factCount: filtered.length,
     filterOptions: filterOptions(visibleRows, dataset),
-    notes: resultNotes(current, scoped, spec),
+    notes: resultNotes(current, scoped, spec, {
+      current: filtered,
+      previous: previousRows,
+    }),
   };
 }

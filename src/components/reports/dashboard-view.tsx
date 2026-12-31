@@ -470,7 +470,7 @@ export function DashboardView({ orgSlug }: { orgSlug: string }) {
             <KpiCard
               expected={expected}
               format={(value) => formatValue(value, "decimal")}
-              hint="Peso vendido de productos medidos en KG."
+              hint="Kilos vendidos, incluidos los calculados por pieza."
               progress={data.kilos}
               title="Kilos"
               unit="kg"
