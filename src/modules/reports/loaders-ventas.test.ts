@@ -117,7 +117,9 @@ describe("Ventas: unidades y kilos por cliente", () => {
           id: "item-2",
           sales_order_id: "sale-1",
           product_id: "p-un",
-          quantity: 4,
+          quantity: 48,
+          product_unit_snapshot: "UN",
+          product_weight_per_unit_snapshot: 0.25,
         },
         {
           id: "item-foreign",
@@ -129,7 +131,7 @@ describe("Ventas: unidades y kilos por cliente", () => {
       ],
       products: [
         { id: "p-kg", unit_of_measure: "KG" },
-        { id: "p-un", unit_of_measure: "UN" },
+        { id: "p-un", unit_of_measure: "UN", weight_per_unit: 0.4 },
       ],
       customers: [
         {
@@ -207,8 +209,9 @@ describe("Ventas: unidades y kilos por cliente", () => {
     expect(result.rows[0]).toMatchObject({
       cliente: "Cliente propio",
       total: 100,
-      unidades: 6,
-      kilos: 3.5,
+      unidades: 50,
+      kilos: 15.5,
+      __estimated_sales_measure: 0,
     });
     expect(result.rows[1]).toMatchObject({
       total: 50,
@@ -240,5 +243,71 @@ describe("Ventas: unidades y kilos por cliente", () => {
     expect(
       tables.filter((table) => table === "sales_order_items")
     ).toHaveLength(itemReads);
+  });
+});
+
+describe("Ventas por producto: kilos y litros", () => {
+  it("mantiene las piezas, suma el peso estimado y separa los litros del KG del tablero", async () => {
+    const sale = { sale_date: "2026-12-01", currency: "ARS" };
+    const responses: Record<string, unknown[]> = {
+      sales_order_items: [
+        {
+          sales_order_id: "sale-1",
+          sales_orders: sale,
+          product_id: "dulce",
+          quantity: 48,
+          product_unit_snapshot: "UN",
+          product_weight_per_unit_snapshot: null,
+        },
+        {
+          sales_order_id: "sale-1",
+          sales_orders: sale,
+          product_id: "bebida",
+          quantity: 2,
+          unit_quantity: 3,
+          product_unit_snapshot: "LT",
+          product_weight_per_unit_snapshot: 0.75,
+        },
+      ],
+      products: [
+        { id: "dulce", unit_of_measure: "UN", weight_per_unit: 0.4 },
+        { id: "bebida", unit_of_measure: "LT", weight_per_unit: 0.75 },
+      ],
+      get_organization_members_with_users: [{ user_id: "seller-1" }],
+    };
+    const db = createClient("https://example.invalid", "test", {
+      global: {
+        fetch: (url) => {
+          const table = new URL(String(url)).pathname.split("/").at(-1) ?? "";
+          return Promise.resolve(Response.json(responses[table] ?? []));
+        },
+      },
+    });
+    const read = createDatasetReader({
+      db,
+      userDb: db,
+      organizationId: "org-1",
+      orgSlug: "demo",
+      today: "2026-12-03",
+      restrictToUserId: null,
+    });
+
+    const { rows } = await read("ventas_productos", {
+      from: "2026-12-01",
+      to: "2026-12-03",
+    });
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      unidades: 48,
+      kilos: expect.closeTo(19.2),
+      kilos_kg: expect.closeTo(19.2),
+      __estimated_sales_measure: 1,
+    });
+    expect(rows[1]).toMatchObject({
+      kilos: 3,
+      kilos_kg: 0,
+      __estimated_sales_measure: 0,
+    });
   });
 });

@@ -7,9 +7,16 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { agingBucket, type FactRow } from "./aggregate";
-import { salesLineMeasures } from "./dashboard-measures";
+import {
+  type SalesLinePresentation,
+  type SalesLineSnapshot,
+  salesLineMeasures,
+} from "./dashboard-measures";
 import { addDays, type DateRange } from "./periods";
-import { saleQuantitiesByOrder } from "./sales-quantities";
+import {
+  type OrderQuantities,
+  saleQuantitiesByOrder,
+} from "./sales-quantities";
 
 /**
  * Generador de reportes · lectura de datos. Cada fuente devuelve filas planas
@@ -108,13 +115,11 @@ type CustomerInfo = {
   taxCondition: string | null;
 };
 
-type ProductInfo = {
+type ProductInfo = SalesLinePresentation & {
   name: string;
   brand: string | null;
   category: string | null;
   supplier: string | null;
-  unit: string | null;
-  unitsPerBox: number | null;
   sku: string | null;
 };
 
@@ -214,12 +219,14 @@ class Lookups {
         supplier_id: string | null;
         unit_of_measure: string | null;
         units_per_box: number | null;
+        weight_per_unit: number | null;
+        tracks_stock_units: boolean | null;
         sku: string | null;
       }>((from, to) =>
         this.ctx.db
           .from("products")
           .select(
-            "id, name, brand, category_id, supplier_id, unit_of_measure, units_per_box, sku"
+            "id, name, brand, category_id, supplier_id, unit_of_measure, units_per_box, weight_per_unit, tracks_stock_units, sku"
           )
           .eq("organization_id", this.ctx.organizationId)
           .order("id")
@@ -243,6 +250,8 @@ class Lookups {
           unit: p.unit_of_measure,
           unitsPerBox:
             p.units_per_box === null ? null : Number(p.units_per_box),
+          weightPerUnit: p.weight_per_unit,
+          tracksStockUnits: p.tracks_stock_units,
           sku: p.sku,
         },
       ])
@@ -385,20 +394,48 @@ type Loader = (
   measures?: string[]
 ) => Promise<LoadResult>;
 
+const SALES_LINE_QUANTITIES_SELECT =
+  "quantity, unit_quantity, product_unit_snapshot, product_units_per_box_snapshot, product_tracks_stock_units_snapshot, product_weight_per_unit_snapshot";
+
+function readSalesLineQuantities(item: Record<string, unknown>) {
+  const snapshot: SalesLineSnapshot = {
+    unit:
+      typeof item.product_unit_snapshot === "string"
+        ? item.product_unit_snapshot
+        : null,
+    unitsPerBox:
+      item.product_units_per_box_snapshot == null
+        ? null
+        : Number(item.product_units_per_box_snapshot),
+    tracksStockUnits:
+      typeof item.product_tracks_stock_units_snapshot === "boolean"
+        ? item.product_tracks_stock_units_snapshot
+        : null,
+    weightPerUnit:
+      item.product_weight_per_unit_snapshot == null
+        ? null
+        : Number(item.product_weight_per_unit_snapshot),
+  };
+  return {
+    quantity: Number(item.quantity) || 0,
+    unitQuantity:
+      item.unit_quantity == null ? null : Number(item.unit_quantity),
+    snapshot,
+  };
+}
+
 async function saleQuantities(
   ctx: LoaderContext,
   orderIds: string[]
-): Promise<Map<string, { unidades: number; kilos: number }>> {
+): Promise<Map<string, OrderQuantities>> {
   if (!orderIds.length) {
     return new Map();
   }
-  const items: {
+  const items: (ReturnType<typeof readSalesLineQuantities> & {
     saleId: string;
     productId: string | null;
-    quantity: number;
-    unitQuantity: number | null;
     isAdjustment: boolean;
-  }[] = [];
+  })[] = [];
   for (let index = 0; index < orderIds.length; index += SALE_ID_BATCH) {
     const ids = orderIds.slice(index, index + SALE_ID_BATCH);
     const { rows, truncated } = await fetchAll<Record<string, unknown>>(
@@ -406,7 +443,7 @@ async function saleQuantities(
         let query = ctx.db
           .from("sales_order_items")
           .select(
-            "id, sales_order_id, product_id, quantity, unit_quantity, is_adjustment, sales_orders!inner(user_id)"
+            `id, sales_order_id, product_id, ${SALES_LINE_QUANTITIES_SELECT}, is_adjustment, sales_orders!inner(user_id)`
           )
           .eq("organization_id", ctx.organizationId)
           .in("sales_order_id", ids);
@@ -425,9 +462,7 @@ async function saleQuantities(
       ...rows.map((item) => ({
         saleId: String(item.sales_order_id),
         productId: item.product_id ? String(item.product_id) : null,
-        quantity: Number(item.quantity) || 0,
-        unitQuantity:
-          item.unit_quantity == null ? null : Number(item.unit_quantity) || 0,
+        ...readSalesLineQuantities(item),
         isAdjustment: item.is_adjustment === true,
       }))
     );
@@ -437,15 +472,17 @@ async function saleQuantities(
       items.flatMap((item) => (item.productId ? [item.productId] : []))
     ),
   ];
-  const units = new Map<string, string | null>();
+  const products = new Map<string, SalesLinePresentation>();
   for (let index = 0; index < productIds.length; index += SALE_ID_BATCH) {
     const { rows, truncated } = await fetchAll<{
       id: string;
       unit_of_measure: string | null;
+      weight_per_unit: number | null;
+      tracks_stock_units: boolean | null;
     }>((from, to) =>
       ctx.db
         .from("products")
-        .select("id, unit_of_measure")
+        .select("id, unit_of_measure, weight_per_unit, tracks_stock_units")
         .eq("organization_id", ctx.organizationId)
         .in("id", productIds.slice(index, index + SALE_ID_BATCH))
         .order("id")
@@ -455,10 +492,14 @@ async function saleQuantities(
       throw new Error("Hay demasiados productos para calcular las cantidades.");
     }
     for (const product of rows) {
-      units.set(product.id, product.unit_of_measure);
+      products.set(product.id, {
+        unit: product.unit_of_measure,
+        weightPerUnit: product.weight_per_unit,
+        tracksStockUnits: product.tracks_stock_units,
+      });
     }
   }
-  return saleQuantitiesByOrder(items, units);
+  return saleQuantitiesByOrder(items, products);
 }
 
 const loadVentas: Loader = async (ctx, lookups, range, measures) => {
@@ -490,12 +531,13 @@ const loadVentas: Loader = async (ctx, lookups, range, measures) => {
         ctx,
         orders.rows.map((order) => String(order.id))
       )
-    : new Map<string, { unidades: number; kilos: number }>();
+    : new Map<string, OrderQuantities>();
   const rows: FactRow[] = [];
   for (const o of orders.rows) {
     const customer = customers.get(String(o.customer_id));
     const currency = o.currency as string;
     const rate = o.exchange_rate;
+    const quantity = quantities.get(String(o.id));
     rows.push({
       fecha: period.day(o),
       ...customerFields(customer, members, o.customer_id as string),
@@ -505,8 +547,9 @@ const loadVentas: Loader = async (ctx, lookups, range, measures) => {
       deposito: warehouses.get(String(o.warehouse_id)) ?? null,
       estado: STATUS_TEXT[String(o.status)] ?? (o.status as string),
       total: toArs(o.total_amount, currency, rate),
-      unidades: quantities.get(String(o.id))?.unidades ?? 0,
-      kilos: quantities.get(String(o.id))?.kilos ?? 0,
+      unidades: quantity?.unidades ?? 0,
+      kilos: quantity?.kilos ?? 0,
+      __estimated_sales_measure: quantity?.estimated ? 1 : 0,
       neto: toArs(o.sub_total ?? o.total_amount, currency, rate),
       impuestos: toArs(o.total_tax_amount, currency, rate),
       descuento: toArs(o.global_discount_amount, currency, rate),
@@ -529,28 +572,23 @@ function saleProductRow(
   const order = item.sales_orders as Record<string, unknown>;
   const customer = customers.get(String(order.customer_id));
   const product = products.get(String(item.product_id));
-  const byMeasure = product?.unit === "KG" || product?.unit === "LT";
-  const quantity = Number(item.quantity) || 0;
-  const measures = salesLineMeasures({
-    unit: product?.unit,
-    quantity,
-    unitQuantity:
-      item.unit_quantity == null ? null : Number(item.unit_quantity),
-    unitsPerBox: product?.unitsPerBox ?? null,
-  });
+  const line = readSalesLineQuantities(item);
+  const measures = salesLineMeasures({ ...line, product });
   const currency = order.currency as string;
   return {
     fecha: period.day(order),
     venta_id: item.sales_order_id as string,
     ...productFields(product, item.product_id as string),
+    unidad_medida: measures.unit,
     ...customerFields(customer, members, order.customer_id as string),
     deposito: warehouses.get(String(order.warehouse_id)) ?? null,
     importe: toArs(item.subtotal, currency, order.exchange_rate),
-    unidades: quantity,
+    unidades: line.quantity,
     __goal_units_actual:
-      product?.unit === "UN" || product?.unit === "CAJA" ? quantity : 0,
-    kilos: byMeasure ? Number(item.unit_quantity ?? item.quantity) || 0 : 0,
+      measures.unit === "UN" || measures.unit === "CAJA" ? line.quantity : 0,
+    kilos: measures.kilos + measures.litros,
     kilos_kg: measures.kilos,
+    __estimated_sales_measure: measures.estimated ? 1 : 0,
     cajas: measures.cajas,
     descuento: toArs(item.discount_amount, currency, order.exchange_rate),
   };
@@ -564,7 +602,7 @@ const loadVentasProductos: Loader = async (ctx, lookups, range) => {
       let query = ctx.db
         .from("sales_order_items")
         .select(
-          "id, sales_order_id, product_id, quantity, unit_quantity, subtotal, discount_amount, is_adjustment, sales_orders!inner(sale_date, dispatched_at, customer_id, user_id, status, currency, exchange_rate, warehouse_id)"
+          `id, sales_order_id, product_id, ${SALES_LINE_QUANTITIES_SELECT}, subtotal, discount_amount, is_adjustment, sales_orders!inner(sale_date, dispatched_at, customer_id, user_id, status, currency, exchange_rate, warehouse_id)`
         )
         .eq("organization_id", ctx.organizationId)
         .in("sales_orders.status", period.statuses)

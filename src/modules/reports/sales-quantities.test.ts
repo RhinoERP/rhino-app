@@ -42,13 +42,21 @@ describe("unidades de ventas por comprobante", () => {
         },
       ],
       new Map([
-        ["un", "UN"],
-        ["kg", "KG"],
-        ["lt", "LT"],
+        ["un", { unit: "UN", weightPerUnit: 0.5 }],
+        ["kg", { unit: "KG" }],
+        ["lt", { unit: "LT" }],
       ])
     );
-    expect(totals.get("sale-1")).toEqual({ unidades: 9, kilos: 12.75 });
-    expect(totals.get("sale-2")).toEqual({ unidades: 1, kilos: 1 });
+    expect(totals.get("sale-1")).toEqual({
+      unidades: 9,
+      kilos: 14.25,
+      estimated: true,
+    });
+    expect(totals.get("sale-2")).toEqual({
+      unidades: 1,
+      kilos: 1,
+      estimated: false,
+    });
   });
 
   it("conserva las unidades de productos sin ficha y no les inventa kg/lt", () => {
@@ -65,6 +73,6 @@ describe("unidades de ventas por comprobante", () => {
         ],
         new Map()
       ).get("sale-1")
-    ).toEqual({ unidades: 2, kilos: 0 });
+    ).toEqual({ unidades: 2, kilos: 0, estimated: false });
   });
 });
