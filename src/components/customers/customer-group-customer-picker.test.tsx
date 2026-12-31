@@ -62,12 +62,35 @@ const customers: GroupPickerCustomer[] = [
     province: "Córdoba",
     isActive: false,
   },
+  {
+    id: "3",
+    name: "Cliente tres",
+    fantasyName: null,
+    clientNumber: "3",
+    cuit: null,
+    sellerId: "vendedor-2",
+    city: "Córdoba",
+    province: "Córdoba",
+    isActive: true,
+  },
+  {
+    id: "4",
+    name: "Cliente sin vendedor",
+    fantasyName: null,
+    clientNumber: "4",
+    cuit: null,
+    sellerId: null,
+    city: "Rosario",
+    province: "Santa Fe",
+    isActive: true,
+  },
 ];
 
 function Fixture() {
   const [selection, setSelection] = useState<string[]>([]);
   return (
     <CustomerGroupCustomerPicker
+      canFilterBySeller={true}
       customers={customers}
       mode="create"
       onSelectionChange={setSelection}
@@ -113,8 +136,9 @@ describe("selector de clientes del grupo", () => {
     choose(0, "vendedor-2");
     choose(1, "Córdoba");
     choose(2, "Córdoba");
-    choose(3, "inactive");
-    expect(container.textContent).toContain("Cliente dos");
+    expect(container.querySelectorAll("select")).toHaveLength(3);
+    expect(container.textContent).toContain("Cliente tres");
+    expect(container.textContent).not.toContain("Cliente dos");
     expect(container.textContent).not.toContain("Cliente uno");
     expect(container.textContent).toContain("1 seleccionado");
 
@@ -124,6 +148,7 @@ describe("selector de clientes del grupo", () => {
         ?.click();
     });
     expect(container.textContent).toContain("Cliente uno");
+    expect(container.textContent).not.toContain("Cliente dos");
     expect(
       container.querySelector<HTMLInputElement>('input[type="checkbox"]')
         ?.checked
@@ -149,6 +174,7 @@ describe("selector de clientes del grupo", () => {
     act(() =>
       root.render(
         <CustomerGroupCustomerPicker
+          canFilterBySeller={true}
           customers={customers}
           mode="add"
           onAdd={onAdd}
@@ -158,16 +184,18 @@ describe("selector de clientes del grupo", () => {
       )
     );
     choose(0, "vendedor-2");
+    expect(container.textContent).not.toContain("Cliente dos");
     const add = [...container.querySelectorAll("button")].find(
       (button) => button.textContent === "Agregar"
     );
     expect(add?.textContent).toBe("Agregar");
     act(() => add?.click());
-    expect(onAdd).toHaveBeenCalledWith("2");
+    expect(onAdd).toHaveBeenCalledWith("3");
 
     act(() =>
       root.render(
         <CustomerGroupCustomerPicker
+          canFilterBySeller={true}
           customers={customers}
           mode="add"
           onAdd={onAdd}
@@ -181,5 +209,28 @@ describe("selector de clientes del grupo", () => {
         (button) => button.textContent === "Agregar"
       )?.disabled
     ).toBe(true);
+  });
+
+  it("oculta el selector de vendedores en la cartera del vendedor", () => {
+    const eligible = customers.filter(
+      (customer) => !customer.sellerId || customer.sellerId === "vendedor-1"
+    );
+    act(() =>
+      root.render(
+        <CustomerGroupCustomerPicker
+          canFilterBySeller={false}
+          customers={eligible}
+          mode="add"
+          onAdd={vi.fn()}
+          orgSlug="empresa"
+          pending={false}
+        />
+      )
+    );
+    expect(container.querySelectorAll("select")).toHaveLength(2);
+    expect(container.textContent).toContain("Cliente uno");
+    expect(container.textContent).toContain("Cliente sin vendedor");
+    expect(container.textContent).not.toContain("Cliente tres");
+    expect(container.textContent).not.toContain("Cliente dos");
   });
 });

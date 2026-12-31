@@ -23,6 +23,7 @@ import { useOrgSellers } from "@/modules/organizations/hooks/use-org-sellers";
 type SharedProps = {
   customers: GroupPickerCustomer[];
   orgSlug: string;
+  canFilterBySeller: boolean;
 };
 
 type Props = SharedProps &
@@ -44,19 +45,22 @@ const initialFilters: GroupCustomerFilters = {
   sellerId: ALL_CUSTOMERS,
   city: ALL_CUSTOMERS,
   province: ALL_CUSTOMERS,
-  status: "all",
 };
 
 export function CustomerGroupCustomerPicker(props: Props) {
-  const { customers, orgSlug } = props;
+  const { customers, orgSlug, canFilterBySeller } = props;
   const [filters, setFilters] = useState<GroupCustomerFilters>(initialFilters);
   const { data: sellers = [] } = useOrgSellers(orgSlug);
+  const activeCustomers = useMemo(
+    () => customers.filter((customer) => customer.isActive),
+    [customers]
+  );
   const sellerNames = new Map(
     sellers.map((seller) => [seller.id, seller.name])
   );
   const sellerIds = [
     ...new Set(
-      customers.flatMap((customer) =>
+      activeCustomers.flatMap((customer) =>
         customer.sellerId ? [customer.sellerId] : []
       )
     ),
@@ -66,28 +70,27 @@ export function CustomerGroupCustomerPicker(props: Props) {
   const provinceCustomers = useMemo(
     () =>
       filters.province === ALL_CUSTOMERS
-        ? customers
-        : filterGroupCustomers(customers, {
+        ? activeCustomers
+        : filterGroupCustomers(activeCustomers, {
             ...initialFilters,
             province: filters.province,
           }),
-    [customers, filters.province]
+    [activeCustomers, filters.province]
   );
   const cities = useMemo(
     () => getLocationOptions(provinceCustomers, "city"),
     [provinceCustomers]
   );
   const provinces = useMemo(
-    () => getLocationOptions(customers, "province"),
-    [customers]
+    () => getLocationOptions(activeCustomers, "province"),
+    [activeCustomers]
   );
-  const filtered = filterGroupCustomers(customers, filters);
+  const filtered = filterGroupCustomers(activeCustomers, filters);
   const hasFilters =
     filters.search.trim() ||
     filters.sellerId !== ALL_CUSTOMERS ||
     filters.city !== ALL_CUSTOMERS ||
-    filters.province !== ALL_CUSTOMERS ||
-    filters.status !== "all";
+    filters.province !== ALL_CUSTOMERS;
 
   function updateFilter<Key extends keyof GroupCustomerFilters>(
     key: Key,
@@ -105,25 +108,29 @@ export function CustomerGroupCustomerPicker(props: Props) {
         value={filters.search}
       />
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <Select
-          onValueChange={(value) => updateFilter("sellerId", value)}
-          value={filters.sellerId}
-        >
-          <SelectTrigger aria-label="Filtrar por vendedor" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_CUSTOMERS}>Todos los vendedores</SelectItem>
-            {customers.some((customer) => !customer.sellerId) && (
-              <SelectItem value={UNASSIGNED_SELLER}>Sin vendedor</SelectItem>
-            )}
-            {sellerIds.map((id) => (
-              <SelectItem key={id} value={id}>
-                {sellerNames.get(id) ?? id}
+        {canFilterBySeller && (
+          <Select
+            onValueChange={(value) => updateFilter("sellerId", value)}
+            value={filters.sellerId}
+          >
+            <SelectTrigger aria-label="Filtrar por vendedor" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_CUSTOMERS}>
+                Todos los vendedores
               </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+              {activeCustomers.some((customer) => !customer.sellerId) && (
+                <SelectItem value={UNASSIGNED_SELLER}>Sin vendedor</SelectItem>
+              )}
+              {sellerIds.map((id) => (
+                <SelectItem key={id} value={id}>
+                  {sellerNames.get(id) ?? id}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         <Select
           onValueChange={(value) =>
             setFilters((current) => ({
@@ -146,37 +153,29 @@ export function CustomerGroupCustomerPicker(props: Props) {
             ))}
           </SelectContent>
         </Select>
-        <Select
-          onValueChange={(value) => updateFilter("city", value)}
-          value={filters.city}
-        >
-          <SelectTrigger aria-label="Filtrar por localidad" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_CUSTOMERS}>Todas las localidades</SelectItem>
-            {cities.map((city) => (
-              <SelectItem key={city} value={city}>
-                {city}
+        <div className={canFilterBySeller ? "sm:col-span-2" : ""}>
+          <Select
+            onValueChange={(value) => updateFilter("city", value)}
+            value={filters.city}
+          >
+            <SelectTrigger
+              aria-label="Filtrar por localidad"
+              className="w-full"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_CUSTOMERS}>
+                Todas las localidades
               </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          onValueChange={(value: GroupCustomerFilters["status"]) =>
-            updateFilter("status", value)
-          }
-          value={filters.status}
-        >
-          <SelectTrigger aria-label="Filtrar por estado" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Todos los estados</SelectItem>
-            <SelectItem value="active">Activos</SelectItem>
-            <SelectItem value="inactive">Inactivos</SelectItem>
-          </SelectContent>
-        </Select>
+              {cities.map((city) => (
+                <SelectItem key={city} value={city}>
+                  {city}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
       <div className="flex items-center justify-between gap-2 text-muted-foreground text-xs">
         <span>{filtered.length} clientes encontrados</span>

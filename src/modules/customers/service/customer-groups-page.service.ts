@@ -1,5 +1,6 @@
 import { getGroupReceivablesByOrgSlug } from "@/modules/collections/service/collections.service";
 import { getCustomerGroups } from "@/modules/customers/service/customer-groups.service";
+import { canViewAllCustomers } from "@/modules/customers/service/customer-visibility";
 import { getVisibleCustomersByOrgSlug } from "@/modules/customers/service/customers.service";
 import type { GroupPickerCustomer } from "@/modules/customers/utils/customer-group-customer-filters";
 import { READ_PERMISSIONS } from "@/modules/organizations/utils/permission-groups";
@@ -19,6 +20,7 @@ export async function getCustomerGroupsPageData(
     READ_PERMISSIONS.collections.some((permission) =>
       access.permissions.includes(permission)
     );
+  const canFilterBySeller = canViewAllCustomers(access.permissions);
   const visibleNames = new Map(
     customers.map((customer) => [customer.id, customer.business_name])
   );
@@ -45,23 +47,33 @@ export async function getCustomerGroupsPageData(
   return {
     groups: groupData.groups,
     members,
-    customers: customers.map(
-      (customer): GroupPickerCustomer => ({
-        id: customer.id,
-        name: customer.business_name,
-        fantasyName: customer.fantasy_name,
-        clientNumber: customer.client_number,
-        cuit: customer.cuit,
-        sellerId: customer.assigned_seller_id,
-        city: customer.city,
-        province: customer.province,
-        isActive: customer.is_active === true,
-      })
-    ),
+    customers: customers
+      .filter(
+        (customer) =>
+          customer.is_active === true &&
+          (canFilterBySeller ||
+            (Boolean(access.userId) &&
+              (!customer.assigned_seller_id ||
+                customer.assigned_seller_id === access.userId)))
+      )
+      .map(
+        (customer): GroupPickerCustomer => ({
+          id: customer.id,
+          name: customer.business_name,
+          fantasyName: customer.fantasy_name,
+          clientNumber: customer.client_number,
+          cuit: customer.cuit,
+          sellerId: customer.assigned_seller_id,
+          city: customer.city,
+          province: customer.province,
+          isActive: customer.is_active === true,
+        })
+      ),
     accounts,
     canManage:
       access.isOrganizationAdmin ||
       access.permissions.includes("customers.manage"),
     canReadCollections,
+    canFilterBySeller,
   };
 }

@@ -11,7 +11,10 @@ import type {
   CustomerWithStats,
   PaginatedResult,
 } from "../types";
-import { customerSellerScopeFilter } from "./customer-visibility";
+import {
+  canViewAllCustomers,
+  customerSellerScopeFilter,
+} from "./customer-visibility";
 import { canOpenCustomerSale } from "./recent-sales-visibility";
 
 export type CustomerChannel = "DISTRIBUIDORA" | "POS" | "MIXTO";
@@ -44,16 +47,6 @@ function canReadCustomers(permissions: string[]): boolean {
     permissions.includes("customers.read") ||
     permissions.includes("customers.read.all") ||
     permissions.includes("customers.manage")
-  );
-}
-
-function canViewAllCustomers(permissions: string[]): boolean {
-  return (
-    permissions.includes("organization.admin") ||
-    permissions.includes("clients.read.all") ||
-    permissions.includes("customers.read.all") ||
-    permissions.includes("sales.read.all") ||
-    permissions.includes("sales.manage.all")
   );
 }
 

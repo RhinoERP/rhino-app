@@ -62,6 +62,7 @@ type Props = {
   accounts: GroupAccount[];
   canManage: boolean;
   canReadCollections: boolean;
+  canFilterBySeller: boolean;
 };
 
 type Change = Parameters<typeof changeCustomerGroupAction>[1];
@@ -88,7 +89,11 @@ function DebtOverview({
     );
   }
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div
+      className={
+        summary.length > 1 ? "grid gap-4 lg:grid-cols-2" : "grid gap-4"
+      }
+    >
       {summary.map((bucket) => (
         <Card key={bucket.currency}>
           <CardHeader className="pb-2">
@@ -584,6 +589,7 @@ export function CustomerGroupDetail({
   accounts,
   canManage,
   canReadCollections,
+  canFilterBySeller,
 }: Props) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -745,7 +751,7 @@ export function CustomerGroupDetail({
                   Agregar integrante
                 </Button>
               </DialogTrigger>
-              <DialogContent className="sm:max-w-lg">
+              <DialogContent className="grid-cols-1 sm:max-w-lg">
                 <DialogHeader>
                   <DialogTitle>Agregar integrante</DialogTitle>
                   <DialogDescription>
@@ -754,6 +760,7 @@ export function CustomerGroupDetail({
                   </DialogDescription>
                 </DialogHeader>
                 <CustomerGroupCustomerPicker
+                  canFilterBySeller={canFilterBySeller}
                   customers={customers}
                   mode="add"
                   onAdd={(customerId) =>

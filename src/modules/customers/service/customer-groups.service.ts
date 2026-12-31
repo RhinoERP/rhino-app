@@ -1,6 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+import {
+  canViewAllCustomers,
+  customerSellerScopeFilter,
+} from "@/modules/customers/service/customer-visibility";
 import { getOrganizationBySlug } from "@/modules/organizations/service/organizations.service";
+import { getSalesAccessContext } from "@/modules/sales/service/sales.service";
 
 export type CustomerGroup = { id: string; name: string };
 export type GroupMember = {
@@ -17,6 +22,36 @@ async function context(orgSlug: string) {
   // La migración nueva todavía no forma parte de los tipos generados de Supabase.
   const db = (await createClient()) as unknown as SupabaseClient;
   return { db, organizationId: org.id };
+}
+
+async function ensureActiveCustomers(
+  db: SupabaseClient,
+  organizationId: string,
+  customerIds: string[],
+  orgSlug: string
+) {
+  const access = await getSalesAccessContext(orgSlug);
+  const canViewAll = canViewAllCustomers(access.permissions);
+  if (!(canViewAll || access.userId)) {
+    throw new Error("No se pueden agregar clientes fuera de tu cartera");
+  }
+  let query = db
+    .from("customers")
+    .select("id")
+    .eq("organization_id", organizationId)
+    .eq("is_active", true)
+    .in("id", customerIds);
+  if (!canViewAll && access.userId) {
+    query = query.or(customerSellerScopeFilter(access.userId));
+  }
+  const { data, error } = await query;
+  if (error || data?.length !== customerIds.length) {
+    throw new Error(
+      canViewAll
+        ? "Solo se pueden agregar clientes activos de esta organización"
+        : "Solo se pueden agregar clientes activos de tu cartera o sin vendedor"
+    );
+  }
 }
 
 export async function getCustomerGroups(orgSlug: string) {
@@ -64,6 +99,7 @@ export async function createCustomerGroup(
   ) {
     throw new Error("Seleccioná clientes sin repetir");
   }
+  await ensureActiveCustomers(db, organizationId, customerIds, orgSlug);
 
   const { data: group, error } = await db
     .from("customer_groups")
@@ -98,6 +134,7 @@ export async function addCustomerToGroup(
   customerId: string
 ) {
   const { db, organizationId } = await context(orgSlug);
+  await ensureActiveCustomers(db, organizationId, [customerId], orgSlug);
   const { error } = await db.from("customer_group_members").insert({
     organization_id: organizationId,
     group_id: groupId,
